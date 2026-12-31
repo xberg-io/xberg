@@ -134,7 +134,78 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
             decided[index] = true;
         }
     }
+    if std::env::var_os("XBERG_PROOF_6136_WORD_OWNERSHIP").is_some() {
+        report_two_table_word_ownership(tables, &reads, &numbers, &filled, &widest, &leaves);
+    }
     leaves
+}
+
+// The proof uses two fixed fixtures. Emit only counts from the existing retention decision. ~keep
+#[allow(clippy::print_stderr, reason = "Local scalar-only table ownership diagnostic")]
+fn report_two_table_word_ownership(
+    tables: &[Table],
+    reads: &[Option<&OcrTableRead>],
+    numbers: &[Vec<Option<usize>>],
+    filled: &[usize],
+    widest: &[usize],
+    leaves: &[bool],
+) {
+    if tables.len() != 2 || tables[0].page_number != tables[1].page_number {
+        return;
+    }
+    let [Some(first), Some(second)] = reads else {
+        eprintln!(
+            "proof6136 word_ownership=missing_read present={}",
+            reads.iter().flatten().count()
+        );
+        return;
+    };
+    let pair = [*first, *second];
+    if pair
+        .iter()
+        .any(|read| read.cell_words.len() > 256 || read.cell_words.iter().any(|word| word.text.len() > 256))
+        || tables.iter().any(|table| {
+            table.cells.len() > 256
+                || table
+                    .cells
+                    .iter()
+                    .any(|row| row.len() > 256 || row.iter().any(|cell| cell.len() > 4096))
+        })
+    {
+        eprintln!("proof6136 word_ownership=above_probe_limit");
+        return;
+    }
+    let same_cells = same_cells(&tables[0], &tables[1]);
+    for (index, read) in pair.into_iter().enumerate() {
+        let other = 1 - index;
+        let other_words = &pair[other].cell_words;
+        let with_same_text = read
+            .cell_words
+            .iter()
+            .filter(|word| other_words.iter().any(|candidate| word.text == candidate.text))
+            .count();
+        let with_same_position = read
+            .cell_words
+            .iter()
+            .filter(|word| other_words.iter().any(|candidate| same_word(word, candidate)))
+            .count();
+        let shared_numbers = numbers[index]
+            .iter()
+            .filter(|number| number.is_some() && numbers[other].contains(number))
+            .count();
+        eprintln!(
+            "proof6136 word_ownership index={index} is_layout={} complete={} words={} layout_rows={} rows={} filled={} widest={} text_matches={with_same_text} position_matches={with_same_position} shared_numbers={shared_numbers} ambiguous={} same_cells={same_cells} leaves={}",
+            read.layout_words.is_some(),
+            read.cell_words_complete,
+            read.cell_words.len(),
+            read.layout_words.as_ref().map_or(0, Vec::len),
+            tables[index].cells.len(),
+            filled[index],
+            widest[index],
+            numbers[index].iter().filter(|number| number.is_none()).count(),
+            leaves[index],
+        );
+    }
 }
 
 /// Whether two tables print the same text in each cell, at the same row and column. A row or a column
