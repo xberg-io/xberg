@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   reviewer-order:
-    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/4799-reviewer-order-current-main' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/4799-paired-input-exit' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           submodules: true
 
@@ -43,9 +43,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          previous=2a32e7b4f74fddab70035050d24cb5a3742dd2f8
+          test "$(git show -s --format=%P HEAD)" = "$previous"
+          test "$(git show -s --format=%P "$previous")" = "$PRODUCT"
           test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
-          test "$(git rev-parse HEAD~3)" = "$BASELINE"
+          test "$(git rev-parse HEAD~4)" = "$BASELINE"
           test "$(git -C paired-main rev-parse HEAD)" = "$BASELINE"
           test "$(git -C paired-main rev-parse 'HEAD^{tree}')" = "$BASELINE_TREE"
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
@@ -178,14 +180,29 @@ jobs:
               print(f"verified_fixture_aliases={len(paths)} distinct_fixture_digests={len({digest for _, digest in FIXTURES.values()})}", flush=True)
               return paths
 
-          def extract(binary, fixture, fmt):
+          def extract(binary, fixture, role, fmt, key):
+              require(binary.is_file() and os.access(binary, os.X_OK), f"cli_unavailable={role}")
+              require(fixture.is_file() and os.access(fixture, os.R_OK), f"fixture_unavailable={key}")
+              context = f"role={role} format={fmt} case={key}"
+              config = json.dumps({"ocr_mode": {"mode": "disabled"}, "pages": {"extract_pages": True}})
               result = subprocess.run(
                   [binary, "extract", str(fixture), "--format", "json", "--content-format", fmt,
                    "--no-cache", "--no-config-discovery", "--config-json",
-                   '{"ocr_mode":"disabled","pages":{"extract_pages":true}}'],
+                   config],
                   capture_output=True, timeout=360, check=False,
               )
-              require(result.returncode == 0, f"extraction_exit={result.returncode}")
+              if result.returncode:
+                  stderr = result.stderr.decode(errors="replace").casefold()
+                  signatures = {
+                      "config": ("invalid configuration", "invalid config", "parse config"),
+                      "invalid_type": ("invalid type", "expected internally tagged"),
+                      "missing_input": ("no such file", "file not found"),
+                      "pdf_parse": ("pdf parse", "parse pdf", "invalid pdf"),
+                      "loader": ("error while loading shared libraries", "symbol lookup error"),
+                      "panic": ("panicked at", "stack overflow"),
+                  }
+                  flags = ",".join(label for label, terms in signatures.items() if any(term in stderr for term in terms))
+                  raise SystemExit(f"{context} extraction_exit={result.returncode} classified={flags or 'unknown'}")
               data = json.loads(result.stdout)["result"]
               if isinstance(data, list):
                   (data,) = data
@@ -195,7 +212,12 @@ jobs:
               )
               pages = data.get("pages") or []
               page_map = {page["page_number"]: page["content"] for page in pages}
-              require(len(page_map) == len(pages) and bool(pages), "invalid_page_inventory")
+              require(len(page_map) == len(pages) and bool(pages), f"{context} invalid_page_inventory")
+              first, last = min(page_map), max(page_map)
+              require(first == 1 and last == len(page_map), f"{context} noncontiguous_page_inventory")
+              selected = sum(bool(page_map.get(number, "").strip()) for number in PAGES[key])
+              print(f"{context} native_pages={len(page_map)} selected_nonempty={selected} expected={len(PAGES[key])}", flush=True)
+              require(selected == len(PAGES[key]), f"{context} selected_page_inventory_incomplete")
               return page_map
 
           def measure(key, page_no, text):
@@ -235,12 +257,17 @@ jobs:
           def main():
               fixtures = verify_fixtures()
               receipts = {}
+              totals = {}
               runner = Path(os.environ["RUNNER_TEMP"])
               for role in ("baseline", "candidate"):
                   binary = runner / f"4799-{role}-target/debug/xberg"
                   for fmt in ("plain", "markdown"):
                       for key, path in fixtures.items():
-                          pages = extract(binary, path, fmt)
+                          pages = extract(binary, path, role, fmt, key)
+                          if role == "baseline":
+                              totals[fmt, key] = len(pages)
+                          else:
+                              require(totals[fmt, key] == len(pages), f"page_count_changed={fmt}:{key}")
                           for page_no in PAGES[key]:
                               require(bool(pages.get(page_no, "").strip()), f"missing_selected_page={key}:{page_no}")
                               receipt = measure(key, page_no, pages[page_no])
