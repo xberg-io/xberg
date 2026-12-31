@@ -1333,15 +1333,21 @@ fn extract_final_spans_from_page(
     page_index: usize,
     script_geometry: ScriptGeometry,
 ) -> Result<Vec<xberg_native_pdf::layout::TextSpan>> {
-    extract_final_spans_from_page_with_primes(doc, page_index, script_geometry, None, None, None)
+    extract_final_spans_from_page_with_primes(doc, page_index, script_geometry, NativeSpanWitnesses::default(), None)
+}
+
+#[derive(Default)]
+struct NativeSpanWitnesses<'a> {
+    primes: Option<&'a mut Vec<script_evidence::LiteralPrimeWitness>>,
+    cmsy: Option<&'a mut Vec<xberg_native_pdf::layout::TextSpan>>,
+    table_source: Option<&'a mut Option<super::table::repeated_numeric_halves::CapturedSourceOrder>>,
 }
 
 fn extract_final_spans_from_page_with_primes(
     doc: &NativeDocument,
     page_index: usize,
     script_geometry: ScriptGeometry,
-    prime_witnesses: Option<&mut Vec<script_evidence::LiteralPrimeWitness>>,
-    cmsy_witnesses: Option<&mut Vec<xberg_native_pdf::layout::TextSpan>>,
+    witnesses: NativeSpanWitnesses<'_>,
     math: Option<super::math_latex::Delimiters>,
 ) -> Result<Vec<xberg_native_pdf::layout::TextSpan>> {
     let reading_order = xberg_native_pdf::document::ReadingOrder::TopToBottom;
@@ -1355,7 +1361,7 @@ fn extract_final_spans_from_page_with_primes(
         reading_order,
         excluded_layers,
         preserve_script_geometry,
-        if preserve_script_geometry { cmsy_witnesses } else { None },
+        if preserve_script_geometry { witnesses.cmsy } else { None },
     );
     let mut page_text_data = match extracted {
         Ok(data) => data,
@@ -1367,7 +1373,10 @@ fn extract_final_spans_from_page_with_primes(
             return Ok(Vec::new());
         }
     };
-    if let Some(witnesses) = prime_witnesses {
+    if let Some(source) = witnesses.table_source {
+        *source = super::table::repeated_numeric_halves::CapturedSourceOrder::read(&page_text_data.spans, page_index);
+    }
+    if let Some(witnesses) = witnesses.primes {
         let captured = capture_literal_primes_as_typed(doc, page_index, &page_text_data);
         if !captured.is_empty() && matches!(doc.doc.get_page_rotation(page_index), Ok(0)) {
             *witnesses = captured;
@@ -2384,42 +2393,31 @@ fn reliable_heading_content(
     Some(all_page_content)
 }
 
-/// Extract text segments from all pages of a PDF document using xberg_native_pdf.
-///
-/// Attempts structure tree extraction first for tagged PDFs. Falls back to
-/// plain font-metric extraction when the structure tree is unavailable or
-/// unreliable.
-///
-/// Returns `(segments, used_structure_tree)` where the flag indicates whether
-/// heading roles were pre-assigned from the structure tree.
-///
-/// # Arguments
-///
-/// * `doc` - Mutable reference to the native document
-/// * `artifacts` - Which tagged `/Artifact` spans to keep
-///
-/// # Returns
-///
-/// Tuple of (per-page segment vectors, structure-tree-used flag).
+#[derive(Debug, Default)]
+pub(super) struct TablePageSegments {
+    pub(super) segments: Vec<SegmentData>,
+    pub(super) source_order: Option<super::table::repeated_numeric_halves::CapturedSourceOrder>,
+}
+
 #[cfg(test)]
 pub(crate) fn extract_all_segments(
     doc: &mut NativeDocument,
     artifacts: ArtifactRetention,
 ) -> Result<(Vec<Vec<SegmentData>>, bool)> {
-    extract_all_segments_inner(doc, artifacts, ScriptGeometry::Preserve, &|_: usize| false, None)
+    let (pages, used_tree) =
+        extract_all_segments_inner(doc, artifacts, ScriptGeometry::Preserve, &|_: usize| false, None)?;
+    Ok((pages.into_iter().map(|page| page.segments).collect(), used_tree))
 }
 
 /// Heuristic table cells carry their sub/superscripts as table-cell sentinels until table
 /// reconstruction lifts them into `cell_annotations`.
-///
-/// Pages for which `skip_page` (0-based) holds get an empty segment list without
-/// being read, so the result still has one slot per page. See [`read_pages`] for `cancel`.
-pub(crate) fn extract_all_segments_for_tables(
+/// Pages skipped by `skip_page` have empty slots. See [`read_pages`] for cancellation.
+pub(super) fn extract_all_segments_for_tables(
     doc: &NativeDocument,
     artifacts: ArtifactRetention,
     skip_page: impl Fn(usize) -> bool + Sync,
     cancel: Option<&CancellationToken>,
-) -> Result<(Vec<Vec<SegmentData>>, bool)> {
+) -> Result<(Vec<TablePageSegments>, bool)> {
     extract_all_segments_inner(doc, artifacts, ScriptGeometry::FlattenTableScripts, &skip_page, cancel)
 }
 
@@ -2429,11 +2427,18 @@ fn extract_all_segments_inner(
     script_geometry: ScriptGeometry,
     skip_page: &(impl Fn(usize) -> bool + Sync),
     cancel: Option<&CancellationToken>,
-) -> Result<(Vec<Vec<SegmentData>>, bool)> {
+) -> Result<(Vec<TablePageSegments>, bool)> {
     let (tree_segments, used_tree) =
         extract_segments_with_structure_tree(doc, artifacts, script_geometry, skip_page, cancel)?;
     if used_tree && !tree_segments.is_empty() {
-        return Ok((tree_segments, true));
+        let pages = tree_segments
+            .into_iter()
+            .map(|segments| TablePageSegments {
+                segments,
+                source_order: None,
+            })
+            .collect();
+        return Ok((pages, true));
     }
 
     let page_count = doc.doc.page_count().map_err(|e| {
@@ -2443,9 +2448,16 @@ fn extract_all_segments_inner(
     let no_roles = HashMap::new();
     let all_pages = read_pages(page_count, cancel, |page_idx| {
         if skip_page(page_idx) {
-            return Ok(Vec::new());
+            return Ok(TablePageSegments::default());
         }
-        extract_segments_from_page_inner(doc, page_idx, &no_roles, artifacts, script_geometry)
+        let mut source_order = None;
+        let witnesses = NativeSpanWitnesses {
+            table_source: (script_geometry == ScriptGeometry::FlattenTableScripts).then_some(&mut source_order),
+            ..Default::default()
+        };
+        let spans = extract_final_spans_from_page_with_primes(doc, page_idx, script_geometry, witnesses, None)?;
+        let segments = project_final_spans(spans, &no_roles, artifacts, script_geometry);
+        Ok(TablePageSegments { segments, source_order })
     })?;
 
     Ok((all_pages, false))
