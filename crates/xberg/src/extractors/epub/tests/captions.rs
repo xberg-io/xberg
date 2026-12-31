@@ -1,5 +1,6 @@
 //! The `<caption>` of a table.
 
+use super::options::{epub_with_label_chapter, extract_epub};
 use super::*;
 use crate::types::builder::{bold, italic};
 
@@ -235,5 +236,44 @@ async fn should_not_number_the_text_after_a_table_in_an_ordered_list_item() {
     assert!(
         !content.contains("2. after") && !content.contains("1. after"),
         "{content}"
+    );
+}
+
+// A picture in a caption (`<caption>Stock <img> in May</caption>`) stands between the two halves
+// of the caption, inside the item, and not at the document root before the caption is written.
+#[tokio::test]
+async fn should_keep_a_picture_in_a_caption_between_the_caption_and_the_table_in_an_item() {
+    let body = format!(
+        r#"<ul><li>Parts<table><caption>Stock <img src="label.png" alt="pic"/> in May</caption>{ROW}</table>after</li><li>Next</li></ul>"#
+    );
+
+    let document = extract_epub(&epub_with_label_chapter(&body), &uncached(OutputFormat::Markdown)).await;
+    let content = crate::rendering::render_markdown(&document);
+
+    let places = ["Parts", "*Stock*", "pic", "*in May*", "| Bolt", "after", "Next"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+}
+
+// `<a href><img></a>` after a table in an item has no text to carry the link, and no paragraph
+// to own the picture.
+#[tokio::test]
+async fn should_keep_the_link_and_the_item_of_a_picture_alone_after_a_table() {
+    let body = format!(
+        r#"<ul><li>Parts<table>{ROW}</table><a href="https://example.org/u"><img src="label.png" alt="pic"/></a></li><li>Next</li></ul>"#
+    );
+
+    let document = extract_epub(&epub_with_label_chapter(&body), &uncached(OutputFormat::Markdown)).await;
+    let content = crate::rendering::render_markdown(&document);
+
+    assert!(
+        content.contains("[![pic](label.png)](https://example.org/u)"),
+        "{content}"
+    );
+    let places = ["Parts", "| Bolt", "![pic]", "Next"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+    assert!(
+        document.uris.iter().any(|uri| uri.url == "https://example.org/u"),
+        "{:?}",
+        document.uris
     );
 }

@@ -252,7 +252,13 @@ impl HtmlWalker<'_, '_> {
     /// Write the open caption, if any, as an italic paragraph before its table, as the HTML
     /// conversion does.
     pub(super) fn write_caption(&mut self) {
-        let Some((text, mut annotations)) = self.table.as_mut().and_then(TableAccumulator::close_caption) else {
+        self.write_caption_text(true);
+    }
+
+    /// Write the caption text read so far; `close` ends the caption, otherwise a picture of it
+    /// follows and the rest is written after the picture.
+    pub(super) fn write_caption_text(&mut self, close: bool) {
+        let Some((text, mut annotations)) = self.table.as_mut().and_then(|table| table.take_caption(close)) else {
             return;
         };
         if text.is_empty() {

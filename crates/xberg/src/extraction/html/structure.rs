@@ -295,13 +295,16 @@ impl TableAccumulator {
         }
     }
 
-    /// The text of the open caption and its annotations, if one is open.
-    fn close_caption(&mut self) -> Option<(String, Vec<TextAnnotation>)> {
+    /// The text of the open caption and its annotations, if one is open. `close` ends the
+    /// caption; without it the caption goes on after the text taken (a picture in its line).
+    fn take_caption(&mut self, close: bool) -> Option<(String, Vec<TextAnnotation>)> {
         if !self.in_caption {
             return None;
         }
-        self.in_caption = false;
-        self.in_cell = false;
+        if close {
+            self.in_caption = false;
+            self.in_cell = false;
+        }
         Some(self.take_cell_text())
     }
 
@@ -1019,6 +1022,9 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         let text = normalize_annotated_whitespace(&self.list_item_text, &mut annotations);
         let images = std::mem::take(&mut self.item_images);
         let line = lines::Line::read(text, annotations, images);
+        // A picture alone after a table has no text to hold the link around it, so an empty
+        // paragraph of the item stands for the line. ~keep
+        let picture_only = continued && line.text.is_empty() && !line.images.is_empty();
         let mut element = None;
         if !continued
             && (!line.text.is_empty() || !line.images.is_empty())
@@ -1026,13 +1032,18 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         {
             let item_idx = self.write_list_item(list_idx, &line.text, line.annotations);
             element = Some(item_idx);
-        } else if (self.inline_images || continued) && !line.text.is_empty() {
+        } else if (self.inline_images || continued) && (!line.text.is_empty() || picture_only) {
             // An item outside a list, such as one `data-as` names, keeps its text. ~keep
             let paragraph = self.builder.push_paragraph(&line.text, line.annotations, None, None);
             self.keep_in_open_item(paragraph);
             element = Some(paragraph);
         }
-        self.push_line_images(element, line.marked, line.images);
+        let pictures = self.push_line_images(element, line.marked, line.images);
+        if continued {
+            for picture in pictures {
+                self.keep_in_open_item(picture);
+            }
+        }
         self.list_item_text.clear();
         self.inline_stack.clear();
     }

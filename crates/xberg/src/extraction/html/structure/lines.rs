@@ -304,7 +304,16 @@ impl HtmlWalker<'_, '_> {
             || self.in_dd;
         if in_block {
             self.flush_paragraph();
-            self.push_image_node(image);
+            // The caption text before the picture is written first, so the picture keeps its
+            // place in the caption instead of landing before all of it.
+            let in_caption = self.nested_table_depth == 0 && self.table.as_ref().is_some_and(|table| table.in_caption);
+            if in_caption {
+                self.write_caption_text(false);
+            }
+            let picture = self.push_image_node(image);
+            if in_caption {
+                self.keep_in_open_item(picture);
+            }
         } else if self.in_list_item {
             self.list_item_text.push(INLINE_IMAGE_MARK);
             self.item_images.push(image);
@@ -337,14 +346,15 @@ impl HtmlWalker<'_, '_> {
         element: Option<NodeIndex>,
         marked: String,
         images: Vec<(PendingImage, Option<LinkTarget>)>,
-    ) {
+    ) -> Vec<NodeIndex> {
         if images.is_empty() {
-            return;
+            return Vec::new();
         }
-        let images = images
+        let images: Vec<(u32, Option<LinkTarget>)> = images
             .into_iter()
             .map(|(image, link)| (self.push_image_node(image).0, link))
             .collect();
+        let nodes = images.iter().map(|(node, _)| NodeIndex(*node)).collect();
         if let Some(element) = element {
             self.inline_lines.push(InlineLine {
                 node: element.0,
@@ -352,6 +362,7 @@ impl HtmlWalker<'_, '_> {
                 images,
             });
         }
+        nodes
     }
 
     pub(super) fn flush_heading_images(&mut self) {
