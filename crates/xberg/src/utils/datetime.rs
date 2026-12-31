@@ -143,11 +143,17 @@ pub(crate) fn filetime_to_rfc3339(filetime: u64) -> Option<String> {
     .to_rfc3339()
 }
 
-/// Howard Hinnant's `civil_from_days`, for days since 1970-01-01.
+/// The year, month and day of a day on or after 1970-01-01.
 fn civil_from_days(days: u64) -> (u64, u32, u32) {
+    let (year, month, day) = civil_from_unix_days(days.cast_signed());
+    (year.cast_unsigned(), month, day)
+}
+
+/// Howard Hinnant's `civil_from_days`, for days since 1970-01-01, which may be negative.
+pub(crate) fn civil_from_unix_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
-    let era = z / 146_097;
-    let day_of_era = z % 146_097;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
     let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let shifted_month = (5 * day_of_year + 2) / 153;
@@ -157,7 +163,7 @@ fn civil_from_days(days: u64) -> (u64, u32, u32) {
     } else {
         shifted_month - 9
     } as u32;
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
     (year, month, day)
 }
 
