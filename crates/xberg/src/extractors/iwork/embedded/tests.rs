@@ -287,6 +287,16 @@ async fn a_theme_or_template_slide_in_an_ordinary_member_places_nothing() {
     assert_eq!(paths(&doc), ["Data/one.txt"]);
     assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
 
+    // A slide that is placed counts, although a slide placed nowhere names it as its template. ~keep
+    let doc = edited(&[
+        archive(&(1, 1, vec![5], Vec::new()), None),
+        archive(&(5, 5, vec![11], Vec::new()), None),
+        archive(&(7, 5, vec![12, 5], reference(17, 5)), None),
+    ])
+    .await;
+    assert_eq!(paths(&doc), ["Data/one.txt"]);
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+
     for app in [IworkApp::Pages, IworkApp::Numbers] {
         let content = package(&[
             (

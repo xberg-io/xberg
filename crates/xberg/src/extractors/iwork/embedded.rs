@@ -369,14 +369,15 @@ impl Objects {
     /// The identifiers of every object the document holds, directly or through other objects.
     /// What an uncertain object holds counts only when `with_uncertain` is set.
     fn placed(&self, with_uncertain: bool, budget: &mut SecurityBudget) -> Result<HashSet<u64>> {
-        let messages = self.0.values().flat_map(|object| &object.messages);
-        let templates: HashSet<u64> = messages.flat_map(|message| &message.templates).copied().collect();
         let mut placed = HashSet::from([DOCUMENT_IDENTIFIER]);
         let mut pending = vec![DOCUMENT_IDENTIFIER];
         while let Some(object) = pending.pop().map(|identifier| self.0.get(&identifier)) {
             let Some(object) = object.filter(|object| with_uncertain || !object.uncertain) else {
                 continue;
             };
+            // An object leaves out only its own template. What another object uses as one may be
+            // placed here. ~keep
+            let templates: HashSet<&u64> = object.messages.iter().flat_map(|message| &message.templates).collect();
             let held = object.messages.iter().flat_map(|message| &message.held);
             for identifier in held.chain(&object.patched) {
                 budget.step()?;
