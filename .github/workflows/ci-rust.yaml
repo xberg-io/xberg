@@ -1,59 +1,147 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  spacing-boundary:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5803-space-insertion-input' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact spacing refactor and corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=fdc03961c6910dc1389c3365dc17e9e5d6a1858f
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = c01af2054b2eb2e19cfcd6925f247170ba6ca570
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: native-pdf-space-insertion-input
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Verify space decisions and native spacing integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_group() {
+            local label=$1 floor=$2 filter=$3 work
+            shift 3
+            work="$RUNNER_TEMP/space-$label"
+            mkdir -p "$work"
+            cargo test --locked -p xberg-native-pdf "$@" -- "$filter" --list > "$work/list.txt"
+            sed -nE 's/^([^ ]+): test$/\1/p' "$work/list.txt" | sort > "$work/collected.txt"
+            test "$(wc -l < "$work/collected.txt")" -ge "$floor"
+            cargo test --locked -p xberg-native-pdf "$@" -- "$filter" | tee "$work/results.txt"
+            sed -nE 's/^test ([^ ]+) \.\.\. ok$/\1/p' "$work/results.txt" | sort > "$work/passed.txt"
+            diff -u "$work/collected.txt" "$work/passed.txt"
+            printf '%s collected_and_passed=%s\n' "$label" "$(wc -l < "$work/passed.txt")"
+          }
+          run_group decisions 15 should_insert_space --lib
+          run_group boundaries 2 test_space_decision_ --lib
+          run_group integration 7 test_spacing_integration:: --test extraction
+
+      - name: Require all-target Clippy coverage and removal of the spacing warning
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-clippy.jsonl"
+          clippy_status=0
+          cargo clippy --locked -p xberg-native-pdf --all-features --all-targets --message-format=json \
+            -- --force-warn clippy::too_many_arguments > "$log" || clippy_status=$?
+          python3 - "$log" "$clippy_status" <<'PY'
+          import json
+          import re
+          import sys
+
+          from pathlib import Path
+
+          status = int(sys.argv[2])
+          if status:
+              root = Path.cwd()
+              errors = 0
+              with open(sys.argv[1], encoding="utf-8") as log:
+                  for line in log:
+                      item = json.loads(line)
+                      if item.get("reason") != "compiler-message":
+                          continue
+                      message = item["message"]
+                      if message.get("level") not in {"error", "failure-note"}:
+                          continue
+                      errors += 1
+                      code = (message.get("code") or {}).get("code") or "uncoded"
+                      span = next((span for span in message["spans"] if span["is_primary"]), None)
+                      location = "unknown"
+                      if span:
+                          filename = Path(span["file_name"]).resolve()
+                          if filename.is_relative_to(root):
+                              location = f"{filename.relative_to(root)}:{span['line_start']}:{span['column_start']}"
+                      headline = message["message"].splitlines()[0]
+                      headline = headline.replace(str(root) + "/", "")
+                      print(f"compiler {code} at {location}: {headline}")
+              print(f"clippy_exit={status} compiler_errors={errors}")
+              raise SystemExit(status)
+
+          targets = set()
+          sites = set()
+          finished = False
+          with open(sys.argv[1], encoding="utf-8") as log:
+              for line in log:
+                  item = json.loads(line)
+                  if item["reason"] == "build-finished":
+                      finished = item["success"]
+                  if "/crates/xberg-native-pdf#" not in item.get("package_id", ""):
+                      continue
+                  if item["reason"] == "compiler-artifact":
+                      targets.add(item["target"]["name"])
+                  if item["reason"] != "compiler-message":
+                      continue
+                  message = item["message"]
+                  if (message.get("code") or {}).get("code") != "clippy::too_many_arguments":
+                      continue
+                  for span in message["spans"]:
+                      if not span["is_primary"]:
+                          continue
+                      declaration = " ".join(line["text"] for line in span["text"])
+                      name = re.search(r"\bfn (\w+)\s*\(", declaration)
+                      if not name:
+                          raise SystemExit("Unclassified forced argument-count diagnostic")
+                      sites.add((span["file_name"].split("xberg-native-pdf/", 1)[-1], name[1]))
+
+          removed = {("src/extractors/text/mod.rs", "should_insert_space")}
+          required = {"xberg_native_pdf", "extraction", "rendering", "gh1900_jpx_dict_size_disagrees_with_codestream"}
+          if not finished or not required <= targets:
+              raise SystemExit(f"Missing native target coverage: {sorted(required - targets)}")
+          if ("src/extractors/images.rs", "with_spatial") not in sites:
+              raise SystemExit("The surviving forced argument-count control did not fire")
+          if remaining := sites & removed:
+              raise SystemExit(f"Argument-count regressions: {sorted(remaining)}")
+          for filename, name in sorted(sites):
+              print(f"remaining_argument_site={filename}:{name}")
+          print(f"native_clippy_targets={len(targets)} remaining_argument_sites={len(sites)} removed_sites={len(removed)}")
+          PY
