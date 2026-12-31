@@ -267,7 +267,16 @@ fn recovers_the_diagram_corpus() {
         return;
     };
 
-    let mut scored = 0;
+    let expected_originals = fixtures
+        .iter()
+        .filter(|fixture| !fixture.ground_truths.is_empty())
+        .count();
+    let expected_geometry = fixtures
+        .iter()
+        .filter(|fixture| !fixture.ground_truths.is_empty() && fixture.geometry_variant.is_some())
+        .count();
+    let mut originals = 0;
+    let mut geometry = 0;
     let mut failures: Vec<String> = Vec::new();
 
     for fixture in &fixtures {
@@ -282,15 +291,17 @@ fn recovers_the_diagram_corpus() {
         // A fixture that states its own graph is scored twice: as emitted, and
         // with the producer's metadata stripped. Reading the metadata is
         // correct behaviour, but only the stripped copy measures geometry. ~keep
-        let variants = [Some(fixture.path.clone()), fixture.geometry_variant.clone()];
-        for variant in variants.into_iter().flatten() {
-            let Some(dot) = extract_dot(&variant) else {
-                continue;
-            };
-            scored += 1;
+        let variants = [
+            (Some(fixture.path.as_str()), &mut originals),
+            (fixture.geometry_variant.as_deref(), &mut geometry),
+        ];
+        for (variant, count) in variants {
+            let Some(variant) = variant else { continue };
+            let Some(dot) = extract_dot(variant) else { continue };
+            *count += 1;
 
             let result = score(&dot, &want);
-            let name = variant.rsplit('/').next().unwrap_or(&variant);
+            let name = variant.rsplit('/').next().unwrap_or(variant);
             println!(
                 "{:<40} nodes {:>3}/{:<3} ({:>3.0}%)  edges {:>3}/{:<3} ({:>3.0}%)  [{}]",
                 name,
@@ -320,9 +331,15 @@ fn recovers_the_diagram_corpus() {
         }
     }
 
-    if scored == 0 {
+    if originals + geometry == 0 {
         helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", "the diagram corpus");
         return;
+    }
+    if helpers::require_test_fixtures() {
+        println!("diagram corpus: originals={originals}/{expected_originals} stripped={geometry}/{expected_geometry}");
+        assert_eq!(originals, expected_originals, "original diagram corpus coverage");
+        assert!(expected_geometry > 0, "diagram manifest selected no geometry variants");
+        assert_eq!(geometry, expected_geometry, "stripped diagram corpus coverage");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -339,10 +356,11 @@ fn drawings_that_are_not_diagrams_recover_nothing() {
         return;
     };
 
+    let negatives = || fixtures.iter().filter(|f| f.ground_truths.is_empty());
     let mut checked = 0;
     let mut failures: Vec<String> = Vec::new();
 
-    for fixture in fixtures.iter().filter(|f| f.ground_truths.is_empty()) {
+    for fixture in negatives() {
         let Some(dot) = extract_dot(&fixture.path) else {
             continue;
         };
@@ -358,6 +376,11 @@ fn drawings_that_are_not_diagrams_recover_nothing() {
     if checked == 0 {
         helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", "the diagram corpus");
         return;
+    }
+    if helpers::require_test_fixtures() {
+        let expected = negatives().count();
+        println!("diagram corpus: negatives={checked}/{expected}");
+        assert_eq!(checked, expected, "non-diagram corpus coverage");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
