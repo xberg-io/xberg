@@ -335,6 +335,17 @@ impl Slide {
         text
     }
 
+    fn render_title(text: &TextElement, config: &ParserConfig) -> String {
+        let mut title = String::new();
+        for (index, paragraph) in text.paragraphs().enumerate() {
+            if index != 0 {
+                title.push('\n');
+            }
+            title.push_str(&Self::render_paragraph(paragraph, config));
+        }
+        title
+    }
+
     fn render_text_markdown(builder: &mut ContentBuilder, text: &TextElement, config: &ParserConfig) {
         for paragraph in text.paragraphs() {
             builder.add_text(&Self::render_paragraph(paragraph, config));
@@ -442,7 +453,7 @@ impl Slide {
         if let Some(tidx) = title_idx
             && let SlideElement::Text(text, _) = &self.elements[tidx]
         {
-            builder.add_title(&Self::render_runs(&text.runs, config));
+            builder.add_title(&Self::render_title(text, config));
         }
 
         for &idx in &element_indices {
@@ -493,7 +504,7 @@ impl Slide {
         if let Some(tidx) = title_idx
             && let SlideElement::Text(text, _) = &self.elements[tidx]
         {
-            let title = Self::render_runs(&text.runs, config).trim().to_string();
+            let title = Self::render_title(text, config).trim().to_string();
             if !title.is_empty() {
                 internal_elements.push(PptxInternalSlideElement::Title(title));
             }

@@ -1434,13 +1434,13 @@ fn has_hard_line_breaks(attributes: Option<&ahash::AHashMap<String, String>>) ->
 }
 
 /// Build the inlines of `text` with each `\n` a `line_break` node: every line is built on its own with
-/// the annotations clipped to it, since a text node folds a newline into a space. Blank lines add no
-/// break. ~keep
+/// the annotations clipped to it, since a text node folds a newline into a space. ~keep
 fn build_inlines_with_breaks<'a>(
     arena: &'a comrak::Arena<'a>,
     parent: &'a AstNode<'a>,
     text: &str,
     annotations: &[TextAnnotation],
+    preserve_blank_lines: bool,
     line_break: impl Fn() -> NodeValue,
 ) {
     let mut first = true;
@@ -1449,7 +1449,7 @@ fn build_inlines_with_breaks<'a>(
         let line_start = offset;
         offset += line.len() + 1;
         let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() && !preserve_blank_lines {
             continue;
         }
         let start = (line_start + line.len() - line.trim_start().len()) as u32;
@@ -1831,7 +1831,7 @@ fn build_table<'a>(arena: &'a comrak::Arena<'a>, input: &TableInput<'_>) -> Opti
                 if line_breaks || ((br_in_tables || mode == TableRenderMode::Html) && content.contains('\n')) {
                     // A GFM cell cannot hold a newline and comrak allows no line break node in a cell, so
                     // both Markdown and HTML write a cell's line break as `<br>`. ~keep
-                    build_inlines_with_breaks(arena, cell_node, content, cell_annotations, || {
+                    build_inlines_with_breaks(arena, cell_node, content, cell_annotations, false, || {
                         NodeValue::HtmlInline("<br>".into())
                     });
                 } else {
@@ -2017,7 +2017,7 @@ fn append_grid_html_cell<'a>(
     html.push('>');
     let inline_parent = mk(arena, NodeValue::Paragraph);
     if line_breaks || cell.content.contains('\n') {
-        build_inlines_with_breaks(arena, inline_parent, &cell.content, annotations, || {
+        build_inlines_with_breaks(arena, inline_parent, &cell.content, annotations, false, || {
             NodeValue::LineBreak
         });
     } else {
@@ -2378,7 +2378,14 @@ fn build_comrak_ast_with_table_mode<'a>(
                 {
                     append_label(arena, heading, label);
                 }
-                build_inlines(arena, heading, elem_text, elem_annotations);
+                if doc.source_format == "pptx" && elem_text.contains('\n') {
+                    // Inline breaks preserve one Markdown heading node.
+                    build_inlines_with_breaks(arena, heading, elem_text, elem_annotations, true, || {
+                        NodeValue::HtmlInline("<br>".into())
+                    });
+                } else {
+                    build_inlines(arena, heading, elem_text, elem_annotations);
+                }
                 place_inline_images(arena, heading, images);
                 let attributes = crate::rendering::common::heading_attribute_text(&doc.source_format, elem_attributes);
                 if !attributes.is_empty() {
@@ -2442,7 +2449,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                     continue;
                 }
                 if has_hard_line_breaks(elem_attributes) {
-                    build_inlines_with_breaks(arena, para, elem_text, elem_annotations, || NodeValue::LineBreak);
+                    build_inlines_with_breaks(arena, para, elem_text, elem_annotations, false, || NodeValue::LineBreak);
                 } else {
                     build_inlines(arena, para, elem_text, elem_annotations);
                 }
@@ -2491,7 +2498,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 }
                 let (item_text, item_annotations) = strip_redundant_list_marker(elem_text, elem_annotations, ordered);
                 if has_hard_line_breaks(elem_attributes) {
-                    build_inlines_with_breaks(arena, item_para, item_text, item_annotations.as_ref(), || {
+                    build_inlines_with_breaks(arena, item_para, item_text, item_annotations.as_ref(), false, || {
                         NodeValue::LineBreak
                     });
                 } else {

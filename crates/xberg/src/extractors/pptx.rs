@@ -1177,6 +1177,7 @@ mod tests {
             <p:nvSpPr><p:cNvPr id="1" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
             <p:txBody>
                 <a:p><a:r><a:t>First</a:t></a:r><a:br/><a:r><a:t>Second</a:t></a:r></a:p>
+                <a:p/>
                 <a:p><a:r><a:t>Third</a:t></a:r></a:p>
             </p:txBody>
         </p:sp>"#;
@@ -1200,6 +1201,10 @@ mod tests {
                 };
                 let config = ExtractionConfig {
                     output_format,
+                    pages: Some(crate::core::config::PageConfig {
+                        extract_pages: true,
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 };
                 let document = PptxExtractor::new()
@@ -1218,7 +1223,16 @@ mod tests {
                     .collect();
                 let mut expected = vec![("paragraph", expected_body), ("paragraph", "Last paragraph")];
                 if !title_xml.is_empty() {
-                    expected.insert(0, ("heading", "First\nSecond\nThird"));
+                    expected.insert(0, ("heading", "First\nSecond\n\nThird"));
+                    let page = &document.prebuilt_pages.as_ref().unwrap()[0].content;
+                    if config.output_format == OutputFormat::Markdown {
+                        let title = "First<br>Second<br><br>Third";
+                        assert!(page.contains(&format!("# {title}\n")), "{page}");
+                        let markdown = crate::rendering::render_markdown(&document);
+                        assert!(markdown.contains(&format!("## {title}\n")), "{markdown}");
+                    } else {
+                        assert!(page.contains("First\nSecond\n\nThird\n"), "{page}");
+                    }
                 }
                 assert_eq!(elements, expected);
             }

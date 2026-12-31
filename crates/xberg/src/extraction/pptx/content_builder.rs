@@ -118,11 +118,15 @@ impl ContentBuilder {
     }
 
     pub(super) fn add_title(&mut self, title: &str) {
-        if !title.trim().is_empty() {
-            if !self.plain {
+        let title = title.trim();
+        if !title.is_empty() {
+            if self.plain {
+                self.content.push_str(title);
+            } else {
+                // An ATX heading occupies one Markdown line.
                 self.content.push_str("# ");
+                self.content.push_str(&title.replace('\n', "<br>"));
             }
-            self.content.push_str(title.trim());
             self.content.push_str("\n\n");
         }
     }
