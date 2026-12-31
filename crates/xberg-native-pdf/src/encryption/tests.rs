@@ -1192,15 +1192,39 @@ mod crypt_filters {
         let key = algorithms::compute_encryption_key(b"", &[1u8; 32], PERMISSIONS, FILE_ID, 2, 5, true).unwrap();
         let mut user = algorithms::compute_user_password_hash(&key, FILE_ID, 2).unwrap();
         assert!(
-            algorithms::authenticate_user_password(b"", &user, &[1u8; 32], PERMISSIONS, FILE_ID, 2, 5, true, None)
-                .is_some()
+            algorithms::authenticate_user_password(
+                b"",
+                &user,
+                &[1u8; 32],
+                algorithms::PasswordParameters {
+                    permissions: PERMISSIONS,
+                    file_id: FILE_ID,
+                    revision: 2,
+                    key_length: 5,
+                    encrypt_metadata: true
+                },
+                None
+            )
+            .is_some()
         );
 
         user[24] ^= 0xFF;
 
         assert!(
-            algorithms::authenticate_user_password(b"", &user, &[1u8; 32], PERMISSIONS, FILE_ID, 2, 5, true, None)
-                .is_none()
+            algorithms::authenticate_user_password(
+                b"",
+                &user,
+                &[1u8; 32],
+                algorithms::PasswordParameters {
+                    permissions: PERMISSIONS,
+                    file_id: FILE_ID,
+                    revision: 2,
+                    key_length: 5,
+                    encrypt_metadata: true
+                },
+                None
+            )
+            .is_none()
         );
     }
 

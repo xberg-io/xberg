@@ -116,23 +116,35 @@ pub fn pad_password(password: &[u8]) -> Vec<u8> {
     padded
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct PasswordParameters<'a> {
+    pub(super) permissions: i32,
+    pub(super) file_id: &'a [u8],
+    pub(super) revision: u32,
+    pub(super) key_length: usize,
+    pub(super) encrypt_metadata: bool,
+}
+
 /// Authenticate the user password (Algorithm 4/5 for R<=4, Algorithm 11 for R>=5).
 ///
 /// PDF Spec: Section 7.6.3.4 - Algorithm 4/5: User password authentication
 /// PDF 2.0 Spec: Algorithm 11 - Authenticating user password for R>=5
 ///
 /// Returns the encryption key if authentication succeeds.
-pub fn authenticate_user_password(
+pub(super) fn authenticate_user_password(
     password: &[u8],
     user_key: &[u8],
     owner_key: &[u8],
-    permissions: i32,
-    file_id: &[u8],
-    revision: u32,
-    key_length: usize,
-    encrypt_metadata: bool,
+    parameters: PasswordParameters<'_>,
     user_encryption: Option<&[u8]>,
 ) -> Option<Vec<u8>> {
+    let PasswordParameters {
+        permissions,
+        file_id,
+        revision,
+        key_length,
+        encrypt_metadata,
+    } = parameters;
     // R>=5 uses SHA-256 based verification (Algorithm 11 for R5, Algorithm 2.A for R6) ~keep
     if revision >= 5 {
         return authenticate_user_password_r5_r6(password, user_key, revision, user_encryption);
@@ -663,17 +675,20 @@ fn truncate_password_utf8(password: &[u8]) -> Vec<u8> {
 /// PDF 2.0 Spec: Algorithm 12 - Authenticating owner password for R>=5
 ///
 /// Returns the encryption key if authentication succeeds.
-pub fn authenticate_owner_password(
+pub(super) fn authenticate_owner_password(
     owner_password: &[u8],
     user_key: &[u8],
     owner_key: &[u8],
-    permissions: i32,
-    file_id: &[u8],
-    revision: u32,
-    key_length: usize,
-    encrypt_metadata: bool,
+    parameters: PasswordParameters<'_>,
     owner_encryption: Option<&[u8]>,
 ) -> crate::Result<Option<Vec<u8>>> {
+    let PasswordParameters {
+        permissions,
+        file_id,
+        revision,
+        key_length,
+        encrypt_metadata,
+    } = parameters;
     if revision >= 5 {
         return Ok(authenticate_owner_password_r5_r6(
             owner_password,
@@ -729,11 +744,7 @@ pub fn authenticate_owner_password(
         &user_password_padded,
         user_key,
         owner_key,
-        permissions,
-        file_id,
-        revision,
-        key_length,
-        encrypt_metadata,
+        parameters,
         None,
     ))
 }
