@@ -34,7 +34,9 @@ class MarkdownCorpusReceiptTests(unittest.TestCase):
             "GITHUB_STEP_SUMMARY": str(self.summary),
         }
 
-    def shard(self, index: int, documents: str, *, graded: bool = True, outcome: str = "success") -> None:
+    def shard(
+        self, index: int, documents: str, *, graded: bool = True, outcome: str = "success", unread_scans: int = 0
+    ) -> None:
         part = self.root / f"markdown-corpus-shard-{index}-attempt-1"
         part.mkdir()
         words = part / "markdown-words"
@@ -58,8 +60,11 @@ class MarkdownCorpusReceiptTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+        checker = part / "checker"
+        if outcome != "skipped":
+            checker.write_text(f"{int(outcome != 'success')} {unread_scans}\n", encoding="utf-8")
         subprocess.run(
-            [sys.executable, SCRIPT, "shard", words, self.reference, part / "markdown-receipt.json"],
+            [sys.executable, SCRIPT, "shard", words, self.reference, checker, part / "markdown-receipt.json"],
             env={**self.env, "SHARD": f"{index}/2", "READ_OUTCOME": outcome},
             capture_output=True,
             text=True,
@@ -85,7 +90,7 @@ class MarkdownCorpusReceiptTests(unittest.TestCase):
         self.shard(1, "b.txt\tok\n", graded=False)
         result = self.aggregate()
         assert result.returncode == 1
-        assert "| 1/2 | success | 1 | 0 | 0 | False |" in result.stdout
+        assert "| 1/2 | success | 0 | 1 | 0 | 0 | False |" in result.stdout
         assert "Complete receipts: 1/2." in result.stdout
 
     def test_skipped_and_missing_shards_stay_visible(self) -> None:
@@ -99,6 +104,15 @@ class MarkdownCorpusReceiptTests(unittest.TestCase):
         result = self.aggregate()
         assert result.returncode == 1
         assert "| 1/2 | Missing receipt |" in result.stdout
+
+    def test_failed_checker_reports_unread_scans_without_a_finding_row(self) -> None:
+        self.shard(0, "a.txt\tok\nc.txt\terror\n")
+        self.shard(1, "b.txt\tok\n", outcome="failure", unread_scans=1)
+        result = self.aggregate()
+        assert result.returncode == 1
+        assert "| 1/2 | failure | 1 | 1 | 0 | 0 | True | 1 | 0 | 1 |" in result.stdout
+        assert "Unread scan findings: 1." in result.stdout
+        assert "Complete receipts: 2/2. Successful shards: 1/2." in result.stdout
 
 
 if __name__ == "__main__":

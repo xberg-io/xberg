@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Grade against the pinned reference or publish reference lists without grading
+        description: Start a fresh run to grade against a reference or publish new reference lists
         type: choice
         options: [grade, baseline]
         default: grade
@@ -45,7 +45,7 @@ env:
 
 jobs:
   build-cli:
-    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/main'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     outputs:
@@ -63,6 +63,14 @@ jobs:
           [[ "$corpus" =~ ^[0-9a-f]{40}$ ]]
           echo "corpus=$corpus" >> "$GITHUB_OUTPUT"
           echo "Candidate $GITHUB_SHA, corpus $corpus"
+
+      - name: Verify the Markdown receipt controls
+        run: |
+          python3 scripts/ci/test_markdown_corpus_receipts.py -v \
+            MarkdownCorpusReceiptTests.test_complete_comparison_reports_inherited_read_error \
+            MarkdownCorpusReceiptTests.test_ungrounded_grade_cannot_pass_even_when_both_reads_succeed \
+            MarkdownCorpusReceiptTests.test_skipped_and_missing_shards_stay_visible \
+            MarkdownCorpusReceiptTests.test_failed_checker_reports_unread_scans_without_a_finding_row
 
       - name: Verify and download the immutable Markdown reference
         if: inputs.mode == 'grade'
@@ -134,6 +142,7 @@ jobs:
           if-no-files-found: error
 
   check:
+    if: github.run_attempt == '1'
     needs: build-cli
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -192,6 +201,38 @@ jobs:
           tessdata=$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
+      # Match the Plain cache selection. The grader independently validates each reading against the checked-out
+      # document digest and scan-rule version. Markdown never publishes these cache entries. ~keep
+      - name: Download the cached scan readings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p readings
+          touch readings.txt
+          for part in 0 1; do
+            if ! pages="$(gh api --paginate --slurp \
+              "repos/$GH_REPO/actions/artifacts?name=corpus-readings-$part&per_page=100")"; then
+              echo "::warning::The artifacts corpus-readings-$part cannot be listed. The run reads those scans again."
+              continue
+            fi
+            jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
+              and .head_repository_id != null and .head_repository_id == .repository_id))]
+              | sort_by(.created_at) | .[]
+              | "\(.created_at) \(.workflow_run.id) \(.name)"' <<<"$pages" >> readings.txt
+          done
+          # The newest set of a shard can miss a scan that moved to the other shard, or that was copied before a
+          # cancel. Every live set of both shards is merged oldest first, so the newest reading of each scan wins.
+          sort -o readings.txt readings.txt
+          while read -r _ run_id name; do
+            folder="parts/$name-$run_id"
+            if gh run download "$run_id" --name "$name" --dir "$folder" </dev/null; then
+              cp -R "$folder/." readings/
+            else
+              echo "::warning::$name of run $run_id cannot be downloaded. The run reads those scans again."
+            fi
+          done < readings.txt
+
       - name: Read and grade Markdown
         id: read
         run: |
@@ -203,7 +244,10 @@ jobs:
           status=0
           python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root test_documents \
             --out "$RUNNER_TEMP/markdown-words" --output-format markdown --shard "$SHARD" --jobs "$(nproc)" \
-            --time-limit 5400 --scan-limit 600 "${args[@]}" > "$log" 2>&1 || status=$?
+            --time-limit 5400 --scan-limit 600 --readings readings "${args[@]}" > "$log" 2>&1 || status=$?
+          unread_scans=$(awk '/^UNREAD-SCAN / { ++n } END { print n + 0 }' "$log")
+          printf '%s %s\n' "$status" "$unread_scans" > "$RUNNER_TEMP/markdown-checker-status"
+          echo "Markdown checker exit=$status, unread scan findings=$unread_scans"
           grep -E '^READ ok=[0-9]+ error=[0-9]+ timeout=[0-9]+$' "$log" || true
           exit "$status"
 
@@ -213,7 +257,8 @@ jobs:
           READ_OUTCOME: ${{ steps.read.outcome }}
         run: |
           python3 scripts/ci/markdown-corpus-receipts.py shard "$RUNNER_TEMP/markdown-words" \
-            "$RUNNER_TEMP/markdown-reference" "$RUNNER_TEMP/markdown-receipt.json"
+            "$RUNNER_TEMP/markdown-reference" "$RUNNER_TEMP/markdown-checker-status" \
+            "$RUNNER_TEMP/markdown-receipt.json"
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -250,14 +295,24 @@ jobs:
         with:
           persist-credentials: false
 
+      # An immutable reference must come from one dispatch, with both shards from the same attempt. ~keep
+      - name: Require a fresh dispatch
+        if: github.run_attempt != '1'
+        run: |
+          message='Start a new Markdown Corpus workflow dispatch with the same inputs. Job reruns do not reuse shard or reference artifacts from an earlier attempt.'
+          echo "::error::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
       - uses: actions/download-artifact@v8
+        if: github.run_attempt == '1'
         continue-on-error: true
         with:
           pattern: markdown-corpus-shard-*-attempt-${{ github.run_attempt }}
           path: receipts
 
       - name: Report both shard outcomes and require complete comparison
-        if: always()
+        if: always() && github.run_attempt == '1'
         run: python3 scripts/ci/markdown-corpus-receipts.py aggregate receipts
 
       - uses: actions/download-artifact@v8

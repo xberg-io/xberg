@@ -19,17 +19,22 @@ def manifest(path: Path) -> tuple[list[str], dict[str, str]]:
     return lines, documents
 
 
-def record(words: Path, reference: Path, output: Path) -> None:
+def record(words: Path, reference: Path, checker: Path, output: Path) -> None:
     mode, shard = os.environ["MODE"], os.environ["SHARD"]
     corpus, candidate = os.environ["CORPUS"], os.environ["GITHUB_SHA"]
     reference_commit = os.environ["REFERENCE_BUILD"] if mode == "grade" else None
     outcome = os.environ.get("READ_OUTCOME") or "skipped"
+    checker_exit = unread_scans = None
+    if checker.is_file():
+        checker_exit, unread_scans = map(int, checker.read_text(encoding="utf-8").split())
     receipt = {
         "candidate": candidate,
         "corpus": corpus,
         "shard": shard,
         "mode": mode,
         "outcome": outcome,
+        "checker_exit": checker_exit,
+        "unread_scans": unread_scans,
         "universe": None,
         "statuses": {},
         "words_graded": False,
@@ -57,7 +62,8 @@ def record(words: Path, reference: Path, output: Path) -> None:
                 in_reference = documents.keys() <= expected.keys()
                 receipt["comparable"] = sum(expected.get(path) == status == "ok" for path, status in documents.items())
             receipt["complete"] = (
-                len(sizes) == 1
+                checker_exit is not None
+                and len(sizes) == 1
                 and sizes[0] > 0
                 and bool(statuses["ok"])
                 and f"# documents {len(documents)}" in lines
@@ -80,11 +86,11 @@ def aggregate(directory: Path) -> None:
     documents: set[str] = set()
     universes: set[int] = set()
     reference_sizes: set[int] = set()
-    complete = successful = 0
+    complete = successful = unread_scans = 0
     rows = [
         f"Markdown corpus {mode} at `{candidate}`. Corpus `{corpus or 'unavailable'}`.",
-        "| Shard | Outcome | Read OK | Read errors | Timed out | Words graded | Comparable reads | Findings |",
-        "| --- | --- | ---: | ---: | ---: | --- | ---: | ---: |",
+        "| Shard | Outcome | Checker exit | Read OK | Read errors | Timed out | Words graded | Comparable reads | Finding rows | Unread scans |",
+        "| --- | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |",
     ]
     if mode == "grade":
         rows[1:1] = [f"Reference build `{os.environ['REFERENCE_BUILD']}`.", ""]
@@ -94,18 +100,23 @@ def aggregate(directory: Path) -> None:
         part = directory / f"markdown-corpus-shard-{index}-attempt-{attempt}"
         path = part / "markdown-receipt.json"
         if not path.is_file():
-            rows.append(f"| {shard} | Missing receipt | — | — | — | — | — | — |")
+            rows.append(f"| {shard} | Missing receipt | — | — | — | — | — | — | — | — |")
             continue
         receipt = json.loads(path.read_text(encoding="utf-8"))
         statuses = Counter(receipt["statuses"])
         counts.update(statuses)
+        exit_status, unread = receipt["checker_exit"], receipt["unread_scans"]
+        unread_scans += unread or 0
+        checker = exit_status if exit_status is not None else "—"
+        scan_count = unread if unread is not None else "—"
         if statuses:
             rows.append(
-                f"| {shard} | {receipt['outcome']} | {statuses['ok']} | {statuses['error']} | {statuses['timeout']} | "
-                f"{receipt['words_graded']} | {receipt['comparable']} | {receipt['findings']} |"
+                f"| {shard} | {receipt['outcome']} | {checker} | {statuses['ok']} | {statuses['error']} | "
+                f"{statuses['timeout']} | {receipt['words_graded']} | {receipt['comparable']} | "
+                f"{receipt['findings']} | {scan_count} |"
             )
         else:
-            rows.append(f"| {shard} | {receipt['outcome']} | — | — | — | — | — | — |")
+            rows.append(f"| {shard} | {receipt['outcome']} | {checker} | — | — | — | — | — | — | {scan_count} |")
         if receipt["universe"] is not None:
             universes.add(receipt["universe"])
         if receipt["reference_size"] is not None:
@@ -122,19 +133,22 @@ def aggregate(directory: Path) -> None:
             and documents.isdisjoint(current)
         ):
             complete += 1
-            successful += receipt["outcome"] == "success"
+            successful += receipt["outcome"] == "success" and exit_status == 0 and unread == 0
         documents.update(current)
     skipped = next(iter(universes)) - len(documents) if len(universes) == 1 else None
     rows.append("")
     rows.append(f"Complete receipts: {complete}/{len(SHARDS)}. Successful shards: {successful}/{len(SHARDS)}.")
     unreported = skipped if skipped is not None else "unknown"
     rows.append(f"Read totals: {dict(sorted(counts.items()))}. Unreported documents: {unreported}.")
+    rows.append(f"Unread scan findings: {unread_scans}.")
     summary = "\n".join(rows) + "\n"
     print(summary, end="")
     with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as report:
         report.write(summary)
     same_corpus = mode == "baseline" or reference_sizes == {len(documents)}
-    if not (complete == successful == len(SHARDS) and skipped == 0 and same_corpus):
+    if complete != len(SHARDS):
+        raise SystemExit("Incomplete Markdown receipts. Fix the shard error and start a fresh workflow dispatch.")
+    if not (successful == len(SHARDS) and skipped == 0 and same_corpus):
         raise SystemExit("Markdown corpus reads were incomplete or returned findings")
 
 
@@ -142,12 +156,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     shard = commands.add_parser("shard")
-    for name in ("words", "reference", "output"):
+    for name in ("words", "reference", "checker", "output"):
         shard.add_argument(name, type=Path)
     commands.add_parser("aggregate").add_argument("directory", type=Path)
     args = parser.parse_args()
     if args.command == "shard":
-        record(args.words, args.reference, args.output)
+        record(args.words, args.reference, args.checker, args.output)
     else:
         aggregate(args.directory)
 
