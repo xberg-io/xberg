@@ -78,6 +78,66 @@ fn paddle_accel_builder_fn(
 }
 
 #[cfg(feature = "paddle-ocr-ort")]
+fn detector_memory_pattern_proof() -> Option<bool> {
+    use crate::core::config::acceleration::ExecutionProviderType;
+
+    let stock_memory = PADDLE_TL_OPTIONS.with(|cell| {
+        let options = cell.borrow();
+        options.memory_pattern && options.cpu_arena
+    });
+    let explicitly_cpu = PADDLE_TL_ACCEL.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|accel| accel.provider == ExecutionProviderType::Cpu)
+    });
+    if !stock_memory || !explicitly_cpu {
+        return None;
+    }
+    match std::env::var("XBERG_PROOF_PADDLE_DETECTOR_MEMORY_PATTERN").as_deref() {
+        Ok("stock") => Some(true),
+        Ok("off") => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
+fn paddle_detector_memory_proof_builder(
+    builder: ort::session::builder::SessionBuilder,
+) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
+    let builder = paddle_accel_builder_fn(builder)?;
+    let Some(memory_pattern) = detector_memory_pattern_proof() else {
+        return Ok(builder);
+    };
+    let builder = if memory_pattern {
+        builder
+    } else {
+        builder
+            .with_memory_pattern(false)
+            .map_err(|error| ort::Error::new(error.message()))?
+    };
+    tracing::debug!(target: "xberg::paddle::memory_proof", memory_pattern, "proof6090 detector builder");
+    Ok(builder)
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
+fn paddle_classifier_memory_proof_builder(
+    builder: ort::session::builder::SessionBuilder,
+) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
+    let builder = paddle_accel_builder_fn(builder)?;
+    tracing::debug!(target: "xberg::paddle::memory_proof", memory_pattern = true, "proof6090 classifier builder");
+    Ok(builder)
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
+fn paddle_recognizer_memory_proof_builder(
+    builder: ort::session::builder::SessionBuilder,
+) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
+    let builder = paddle_accel_builder_fn(builder)?;
+    tracing::debug!(target: "xberg::paddle::memory_proof", memory_pattern = true, "proof6090 recognizer builder");
+    Ok(builder)
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
 fn paddle_ort_acceleration(
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
 ) -> std::result::Result<
@@ -1741,13 +1801,22 @@ impl PaddleOcrBackend {
             &PADDLE_TL_OPTIONS.with(|cell| cell.borrow().clone()),
         );
 
+        let builders = if detector_memory_pattern_proof().is_some() {
+            [
+                Some(paddle_detector_memory_proof_builder as PaddleBuilderHook),
+                Some(paddle_classifier_memory_proof_builder as PaddleBuilderHook),
+                Some(paddle_recognizer_memory_proof_builder as PaddleBuilderHook),
+            ]
+        } else {
+            [builder_fn; 3]
+        };
         ocr_engine.init_models_with_optional_classifier_custom(
             det_model_path,
             cls_model_path,
             rec_model_path,
             dict_path,
             paddle_inference_thread_count(),
-            builder_fn,
+            builders,
         )
     }
 
