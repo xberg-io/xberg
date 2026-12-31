@@ -346,19 +346,22 @@ mod tests {
     }
 
     #[test]
-    fn sparse_heading_order_leaves_lexical_hyphens_to_the_shared_policy() {
+    fn sparse_centered_compound_retains_its_lexical_hyphen_without_a_page_witness() {
         let mut spans = sparse_centered_heading(78.0, 101.0);
         read_stacked_header_bands(&mut spans);
         let [head, tail, ..] = spans.as_slice() else {
             unreachable!();
         };
-        let mut witnesses = HyphenWitnesses::default();
-        assert_eq!(classify_wrap(&head.text, &tail.text, &witnesses), WrapHyphen::Weld);
-        crate::pdf::structure::pipeline::record_hyphen_witnesses("Physician-administered", &mut witnesses);
+        let witnesses = HyphenWitnesses::default();
         assert_eq!(
             classify_wrap(&head.text, &tail.text, &witnesses),
             WrapHyphen::KeepHyphen
         );
+        assert_eq!(
+            classify_wrap("Physician\u{00ad}", &tail.text, &witnesses),
+            WrapHyphen::Weld
+        );
+        assert_eq!(classify_wrap("adminis-", "tered", &witnesses), WrapHyphen::Weld);
     }
 
     /// NIST FIPS 197 page 38: the `After` / `ROTWORD()` cell spells its small-caps label as the
