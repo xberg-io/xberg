@@ -1,5 +1,6 @@
 //! A scanned page read with OCR, table detection and the layout model prints each word of a table as
-//! often as the page has it (GH#4825).
+//! often as the page has it (GH#4825). The last test is a guard for a page that is read from its
+//! text layer, without OCR.
 
 #![cfg(all(
     feature = "ocr",
@@ -134,11 +135,10 @@ fn an_amount_in_two_cells_and_in_a_sentence_is_printed_three_times() {
     assert_eq!(document.tables.len(), 1, "{}", document.content);
 }
 
-/// A table without cell borders in a column of a Federal Register page. Only the layout model
-/// builds a table there. The page has a text layer, so the automatic mode reads that layer and
-/// runs no OCR. ~keep
+/// A guard for a read without OCR. A Federal Register page with a text layer and a table without
+/// cell borders: the automatic mode reads the text layer, runs no OCR, and prints one table. ~keep
 #[test]
-fn a_table_that_only_the_layout_model_builds_is_printed_once_in_automatic_mode() {
+fn a_page_with_a_text_layer_prints_each_word_of_its_table_once_in_automatic_mode() {
     let page = helpers::get_test_file_path("pdf/regression_pages/fr-2025-04604-nofa-p5.pdf");
     let pdf = std::fs::read(&page).expect("the page must be in the test documents");
     let mut config = config();
@@ -151,4 +151,5 @@ fn a_table_that_only_the_layout_model_builds_is_printed_once_in_automatic_mode()
     ] {
         assert_eq!(counts.get(word), Some(&1), "{word}: {}", document.content);
     }
+    assert_eq!(document.tables.len(), 1, "{}", document.content);
 }
