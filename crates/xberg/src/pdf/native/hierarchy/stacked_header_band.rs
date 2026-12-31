@@ -228,6 +228,42 @@ mod tests {
         );
     }
 
+    fn sparse_centered_heading(middle_x: f32, tail_x: f32) -> Vec<TextSpan> {
+        vec![
+            span("Physician-", 104.0, BAND_TOP, 24.0),
+            span("Header", 146.0, BAND_TOP, 17.0),
+            span("Code", middle_x, BAND_TOP - BAND_STEP, 12.0),
+            span("administered", tail_x, BAND_TOP - 2.0 * BAND_STEP, 30.0),
+            span("Amount", 146.0, BAND_TOP - 2.0 * BAND_STEP, 18.0),
+        ]
+    }
+
+    #[test]
+    fn a_sparse_centered_heading_reads_its_continuation_before_unrelated_ink() {
+        let mut spans = sparse_centered_heading(78.0, 101.0);
+
+        read_stacked_header_bands(&mut spans);
+
+        assert_eq!(
+            texts(&spans),
+            ["Physician-", "administered", "Header", "Code", "Amount"]
+        );
+    }
+
+    #[test]
+    fn an_intervening_owner_or_an_off_center_tail_keeps_native_order() {
+        for (middle_x, tail_x) in [(110.0, 101.0), (78.0, 116.0)] {
+            let mut spans = sparse_centered_heading(middle_x, tail_x);
+
+            read_stacked_header_bands(&mut spans);
+
+            assert_eq!(
+                texts(&spans),
+                ["Physician-", "Header", "Code", "administered", "Amount"]
+            );
+        }
+    }
+
     /// NIST FIPS 197 page 38: the `After` / `ROTWORD()` cell spells its small-caps label as the
     /// touching runs `RO`, ` TWO R D` and `()`, and `After` starts right of `RO`. Each run read
     /// as its own column split the word around `After`.
