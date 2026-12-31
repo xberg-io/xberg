@@ -60,3 +60,39 @@ fn test_jbig2_magic_detection() {
     assert!(!is_jbig2(&[]));
     assert!(!is_jbig2(&[0x97, 0x4A]));
 }
+
+const JBIG2_PAGE: &[u8] = include_bytes!("../../../tests/fixtures/jbig2/two-lines.jb2");
+
+#[test]
+fn jbig2_metadata_is_read_with_and_without_a_pixel_decode() {
+    let limits = SecurityLimits::default();
+    for metadata in [
+        extract_image_metadata_for_processing(JBIG2_PAGE, &limits, |_, _| true).expect("header metadata"),
+        extract_image_metadata_with_security_limits(JBIG2_PAGE, &limits).expect("validated metadata"),
+    ] {
+        assert_eq!((metadata.width, metadata.height), (900, 300));
+        assert_eq!(metadata.format, "JBIG2");
+    }
+}
+
+#[test]
+fn jbig2_metadata_respects_the_decode_limit() {
+    let limits = SecurityLimits {
+        max_content_size: 900 * 300,
+        ..Default::default()
+    };
+    for result in [
+        extract_image_metadata_for_processing(JBIG2_PAGE, &limits, |_, _| true),
+        extract_image_metadata_with_security_limits(JBIG2_PAGE, &limits),
+    ] {
+        let error = result.expect_err("the decoded page and its encoded bytes exceed the limit");
+        assert!(matches!(error, XbergError::Validation { .. }), "{error}");
+    }
+}
+
+#[test]
+fn a_jbig2_file_without_a_page_is_a_parsing_error() {
+    let error = extract_image_metadata_for_processing(JBIG2_MAGIC, &SecurityLimits::default(), |_, _| true)
+        .expect_err("a bare signature has no page");
+    assert!(error.to_string().contains("JBIG2 decode failed"), "{error}");
+}

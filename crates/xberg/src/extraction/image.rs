@@ -400,23 +400,81 @@ pub(crate) fn is_jbig2(bytes: &[u8]) -> bool {
     bytes.len() >= JBIG2_MAGIC.len() && bytes[..JBIG2_MAGIC.len()] == *JBIG2_MAGIC
 }
 
+/// The first page of a JBIG2 file, once its grayscale decode fits the security limits.
+#[cfg(feature = "ocr")]
+fn admit_first_jbig2_page<'a>(
+    file: &'a hayro_jbig2::File<'_>,
+    encoded_bytes: usize,
+    limits: &SecurityLimits,
+) -> Result<hayro_jbig2::Page<'a>> {
+    let page = file
+        .page(0)
+        .ok_or_else(|| jbig2_error(hayro_jbig2::FormatError::MissingPageInfo.into()))?;
+    let (width, height) = (page.width(), page.height());
+    let peak_live_bytes = jbig2_gray_peak_live_bytes(width, height, encoded_bytes)?;
+    ImageDecodeBudget::from_security_limits(limits).validate(width, height, peak_live_bytes)?;
+    Ok(page)
+}
+
+#[cfg(feature = "ocr")]
+fn jbig2_error(error: hayro_jbig2::DecodeError) -> XbergError {
+    XbergError::parsing(format!("JBIG2 decode failed: {error}"))
+}
+
+/// What the segment headers of a JBIG2 file state, read without decoding pixels.
+#[cfg(feature = "ocr")]
+struct Jbig2Header {
+    /// Width of the first page in pixels.
+    width: u32,
+    /// Height of the first page in pixels.
+    height: u32,
+    page_count: usize,
+}
+
+#[cfg(feature = "ocr")]
+fn read_jbig2_header(bytes: &[u8], limits: &SecurityLimits) -> Result<Jbig2Header> {
+    use hayro_jbig2::{DecodeSettings, File};
+
+    validate_encoded_image_input(bytes, limits)?;
+    let jbig2_file = File::new(bytes, &DecodeSettings::default()).map_err(jbig2_error)?;
+    let page = admit_first_jbig2_page(&jbig2_file, bytes.len(), limits)?;
+    Ok(Jbig2Header {
+        width: page.width(),
+        height: page.height(),
+        page_count: jbig2_file.page_count(),
+    })
+}
+
+/// The warning for a JBIG2 file with pages after the first, which are not read.
+#[cfg(feature = "ocr")]
+pub(crate) fn jbig2_unread_pages_warning(
+    bytes: &[u8],
+    limits: &SecurityLimits,
+) -> Option<crate::types::ProcessingWarning> {
+    if !is_jbig2(bytes) {
+        return None;
+    }
+    let page_count = read_jbig2_header(bytes, limits).ok()?.page_count;
+    (page_count > 1).then(|| crate::types::ProcessingWarning {
+        source: std::borrow::Cow::Borrowed("image"),
+        message: std::borrow::Cow::Owned(format!(
+            "The JBIG2 file has {page_count} pages; only the first page was read"
+        )),
+    })
+}
+
 /// Decode JBIG2 image bytes to a grayscale image using hayro-jbig2.
 ///
 /// JBIG2 is a bi-level (1-bit) image compression format commonly used in scanned PDFs.
 /// The decoder converts black/white pixels to grayscale (0/255) for OCR processing.
 #[cfg(feature = "ocr")]
 fn decode_jbig2_to_gray_with_security_limits(bytes: &[u8], limits: &SecurityLimits) -> Result<image::GrayImage> {
-    use hayro_jbig2::{DecodeSettings, File, FormatError::MissingPageInfo};
+    use hayro_jbig2::{DecodeSettings, File};
 
     validate_encoded_image_input(bytes, limits)?;
-    let jbig2_error = |e: hayro_jbig2::DecodeError| XbergError::parsing(format!("JBIG2 decode failed: {e}"));
     let jbig2_file = File::new(bytes, &DecodeSettings::default()).map_err(jbig2_error)?;
-    let jbig2_image = jbig2_file.page(0).ok_or_else(|| jbig2_error(MissingPageInfo.into()))?;
-    let width = jbig2_image.width();
-    let height = jbig2_image.height();
-    decoded_byte_count(width, height, u64::from(image::ColorType::L8.bytes_per_pixel()))?;
-    let peak_live_bytes = jbig2_gray_peak_live_bytes(width, height, bytes.len())?;
-    ImageDecodeBudget::from_security_limits(limits).validate(width, height, peak_live_bytes)?;
+    let jbig2_image = admit_first_jbig2_page(&jbig2_file, bytes.len(), limits)?;
+    let (width, height) = (jbig2_image.width(), jbig2_image.height());
 
     let pixels = jbig2_image
         .decode()
@@ -771,6 +829,23 @@ fn read_image_metadata(
             decode_jp2_to_rgb_with_security_limits(bytes, limits)?;
         }
         return Ok(metadata);
+    }
+
+    #[cfg(feature = "ocr")]
+    if is_jbig2(bytes) {
+        let (width, height) = match pixel_check {
+            PixelCheck::Header => {
+                let header = read_jbig2_header(bytes, limits)?;
+                (header.width, header.height)
+            }
+            PixelCheck::Decode => decode_jbig2_to_gray_with_security_limits(bytes, limits)?.dimensions(),
+        };
+        return Ok(ExtractedImageMetadata {
+            width,
+            height,
+            format: "JBIG2".to_string(),
+            exif_data: HashMap::new(),
+        });
     }
 
     if is_heif_container(bytes) {
