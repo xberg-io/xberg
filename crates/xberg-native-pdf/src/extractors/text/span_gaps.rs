@@ -375,6 +375,9 @@ fn gaps_around_ink(
             // The point is drawn after its digit: a point in the room is later than the string,
             // and a string of points is later than the number in its room. ~keep
             .filter(|ink| (ink.first == '.') == (ink.sequence > span.sequence))
+            // The glyph before the room keeps a width: under a very narrow glyph, ink within the
+            // fit of the room can start at or before that glyph. ~keep
+            .filter(|ink| room.from.min(ink.left) > room.before)
             .min_by(|a, b| a.left.total_cmp(&b.left));
         if let Some(ink) = filling {
             gaps.push(Gap {
@@ -866,6 +869,26 @@ mod tests {
         let spans = cut_around(vec![points(".."), filler(2.2, 20.0)]);
         assert!((spans[0].bbox.width - 2.2).abs() < 0.01, "{}", spans[0].bbox.width);
         assert_eq!(spans[0].ink_x_range(), Some((0.0, spans[0].bbox.width)));
+    }
+
+    /// A glyph 0.02 em wide leaves a room that ink at or before its origin still fits. A cut there
+    /// would leave the glyph no width, or less than none.
+    #[test]
+    fn cut_around_ink_leaves_a_narrow_glyph_that_the_ink_in_its_room_does_not_follow() {
+        for left in [-0.2, 0.0] {
+            let mut narrow = points("..");
+            narrow.set_ink_rooms(vec![room(0.0, 0.2, 37.0)]);
+            assert_eq!(
+                texts(&cut_around(vec![narrow, filler(left, 20.0)])),
+                ["..", "1"],
+                "{left}"
+            );
+        }
+        let mut narrow = points("..");
+        narrow.set_ink_rooms(vec![room(0.0, 0.2, 37.0)]);
+        let spans = cut_around(vec![narrow, filler(0.1, 20.0)]);
+        assert_eq!(texts(&spans), [".", ".", "1"]);
+        assert!((spans[0].bbox.width - 0.1).abs() < 0.01, "{}", spans[0].bbox.width);
     }
 
     #[test]
