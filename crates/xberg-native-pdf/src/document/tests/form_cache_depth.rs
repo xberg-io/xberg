@@ -1,6 +1,45 @@
 use super::super::PdfDocument;
 use super::pdf_fixtures::build_catalog_test_pdf;
 
+#[test]
+fn reversed_scopes_do_not_cache_forms_with_depth_dependent_repairs() {
+    let page = |contents| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] \
+             /Contents {contents} 0 R /Resources << /XObject << /Shared 7 0 R >> >> >>"
+        )
+    };
+    let deep = format!("{} /Shared Do {}", "/ReversedChars BMC ".repeat(32), "EMC ".repeat(32));
+    let form = "/ReversedChars BMC BT /F1 12 Tf 40 700 Td (CacheSentinel) Tj ET EMC";
+    let deep_stream = stream("", &deep);
+    let shallow_stream = stream("", "/Shared Do");
+    let form_stream = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources << /Font << /F1 8 0 R >> >>",
+        form,
+    );
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        &[
+            (3, page(5).as_bytes()),
+            (4, page(6).as_bytes()),
+            (5, &deep_stream),
+            (6, &shallow_stream),
+            (7, &form_stream),
+            (
+                8,
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            ),
+        ],
+    );
+    let document = PdfDocument::from_bytes(pdf.clone()).unwrap();
+    assert_eq!(raw_span_text(&document, 0), "CacheSentinel");
+    assert_eq!(document.xobject_spans_cache.lock().unwrap().len(), 0);
+    let fresh = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(raw_span_text(&document, 1), raw_span_text(&fresh, 1));
+    assert_eq!(document.xobject_spans_cache.lock().unwrap().len(), 1);
+}
+
 const ANCESTOR_TEXT: &str = "AncestorSentinel";
 const PARTIAL_TEXT: &str = "PartialSentinel";
 
@@ -541,4 +580,44 @@ fn ctm_key_keeps_small_components_of_mixed_scale_matrices_apart() {
 fn ctm_key_folds_rotation_noise_into_zero() {
     assert_eq!(ctm_key(0.01, 1.0e-9, 0.01), ctm_key(0.01, 0.0, 0.01));
     assert_eq!(ctm_key(0.01, -1.0e-9, 0.01), ctm_key(0.01, 0.0, 0.01));
+}
+
+#[test]
+fn cached_form_replays_only_its_marked_sequences_at_the_new_offset() {
+    use super::super::{CachedFormSpans, FormDescendantPlacements};
+    use crate::layout::TextSpan;
+    use std::collections::HashMap;
+
+    let spans = vec![
+        TextSpan {
+            sequence: 41,
+            ..Default::default()
+        },
+        TextSpan {
+            sequence: 42,
+            ..Default::default()
+        },
+    ];
+    let cached = CachedFormSpans::new(
+        1,
+        Some(spans),
+        40..44,
+        FormDescendantPlacements {
+            caller_ctm_bits: [0; 6],
+            placements: Vec::new(),
+        },
+        &Default::default(),
+        &Default::default(),
+    )
+    .with_reversed_chars(&HashMap::from([(41, 41), (42, 41), (90, 90)]), 40);
+    let mut next = 100;
+    let replayed = cached.replay(&mut next);
+    let mut marked = HashMap::new();
+    cached.replay_reversed_chars(&mut marked, 100);
+    assert_eq!(next, 104);
+    assert_eq!(
+        replayed.iter().map(|span| span.sequence).collect::<Vec<_>>(),
+        [101, 102]
+    );
+    assert_eq!(marked, HashMap::from([(101, 101), (102, 101)]));
 }

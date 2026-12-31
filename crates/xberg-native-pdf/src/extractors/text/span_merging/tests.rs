@@ -152,3 +152,63 @@ fn should_keep_the_facts_of_the_last_word_as_text_is_appended() {
         ]
     );
 }
+
+#[test]
+fn unmarked_logical_rtl_spans_merge_normally_on_a_page_with_a_marked_scope() {
+    fn merged(with_marked_scope: bool) -> Vec<TextSpan> {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = ["שלום", "עולם"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| TextSpan {
+                text: text.to_string(),
+                bbox: Rect::new(100.0 + index as f32 * 24.0, 700.0, 20.0, 10.0),
+                font_size: 10.0,
+                sequence: index,
+                rtl_draw_logical: true,
+                ..Default::default()
+            })
+            .collect();
+        if with_marked_scope {
+            // A separate marked run must not change this unmarked pair's folding.
+            extractor.reversed_chars_sequences.insert(99, 99);
+        }
+        extractor.merge_adjacent_spans();
+        extractor.spans
+    }
+    let control = merged(false);
+    let marked = merged(true);
+    assert_eq!(control.len(), 1);
+    assert_eq!(marked.len(), control.len());
+    assert_eq!(marked[0].text, control[0].text);
+}
+
+#[test]
+fn arabic_spacing_uses_the_last_source_scope_after_an_unmarked_prefix() {
+    fn fold(scopes: &[(usize, usize)]) -> String {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = [0.0, 5.0, 14.0, 19.0]
+            .into_iter()
+            .enumerate()
+            .map(|(sequence, x)| TextSpan {
+                text: "ا".to_string(),
+                bbox: Rect::new(x, 700.0, 5.0, 10.0),
+                font_size: 10.0,
+                sequence,
+                char_widths: vec![5.0],
+                ..Default::default()
+            })
+            .collect();
+        extractor.reversed_chars_sequences.extend(scopes.iter().copied());
+        extractor.merge_adjacent_spans();
+        extractor
+            .spans
+            .iter()
+            .map(|span| span.text.as_str())
+            .collect::<String>()
+    }
+    let one_scope = fold(&[(1, 1), (2, 1), (3, 1)]);
+    assert_eq!(one_scope, "اااا");
+    let separate_scopes = fold(&[(1, 1), (2, 2), (3, 2)]);
+    assert_ne!(separate_scopes, one_scope);
+}

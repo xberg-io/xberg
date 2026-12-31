@@ -2804,16 +2804,14 @@ pub struct TextExtractor<'doc> {
     /// Tracks nested marked content tags to enable artifact filtering.
     /// When content is marked as `/Artifact`, it should be excluded from text extraction.
     marked_content_stack: Vec<MarkedContentContext>,
+    /// Span and visibility-record offsets at entry to each /ReversedChars scope.
+    reversed_chars_starts: Vec<(usize, usize)>,
     /// Entries of `marked_content_stack` below this belong to an enclosing content stream, so
     /// `EMC` does not pop them. ~keep
     marked_content_floor: usize,
-    /// True once a `/ReversedChars` marked-content sequence (ISO 32000-1
-    /// §14.8.2.3.3) has been seen on this page. Such producers draw RTL glyphs
-    /// individually with explicit positioning and mark real word boundaries with
-    /// explicit space glyphs — so oxide must NOT additionally insert geometric
-    /// word spaces between cursively-adjacent Arabic letters (which would shatter
-    /// words, e.g. `إسبريسو` → `إس بر يسو`).
-    saw_reversed_chars: bool,
+    /// Original sequences inside /ReversedChars scopes. These remain scoped to
+    /// their spans, including when a cached Form is replayed.
+    reversed_chars_sequences: HashMap<usize, usize>,
     /// Whether we're currently inside an /Artifact marked content context
     ///
     /// Per PDF Spec Section 14.6, artifact content should be excluded from text extraction.

@@ -227,6 +227,8 @@ pub(crate) struct CachedFormSpans {
     /// `paints_invisible_text`), relative to the Form's first sequence, so a hit drops the same
     /// unpainted white text as the walk that stored it.
     invisible: Vec<(usize, crate::geometry::Rect)>,
+    /// Marked-scope sequences relative to the Form's first sequence.
+    reversed_chars: Vec<(usize, usize)>,
     sequence_len: usize,
     pub(crate) descendants: FormDescendantPlacements,
     /// Weak references retain allocation identity without retaining font data.
@@ -278,6 +280,7 @@ impl CachedFormSpans {
             nonpainting: Vec::new(),
             caller_render_mode,
             invisible: Vec::new(),
+            reversed_chars: Vec::new(),
             sequence_len: sequence.len(),
             descendants,
             fonts,
@@ -365,6 +368,28 @@ impl CachedFormSpans {
             self.invisible
                 .iter()
                 .map(|&(sequence, bbox)| (sequence + sequence_start, bbox)),
+        );
+    }
+
+    pub(crate) fn with_reversed_chars(mut self, sequences: &HashMap<usize, usize>, sequence_start: usize) -> Self {
+        self.reversed_chars = self
+            .spans
+            .iter()
+            .flatten()
+            .filter_map(|span| {
+                let relative = span.sequence;
+                let scope = sequences.get(&(relative + sequence_start))?;
+                Some((relative, scope.checked_sub(sequence_start)?))
+            })
+            .collect();
+        self
+    }
+
+    pub(crate) fn replay_reversed_chars(&self, destination: &mut HashMap<usize, usize>, sequence_start: usize) {
+        destination.extend(
+            self.reversed_chars
+                .iter()
+                .map(|&(sequence, scope)| (sequence + sequence_start, scope + sequence_start)),
         );
     }
 

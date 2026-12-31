@@ -160,6 +160,8 @@ impl<'doc> TextExtractor<'doc> {
     fn interpret_text_spans(&mut self, content_stream: &[u8]) -> Result<()> {
         self.extract_spans = true;
         self.spans.clear();
+        self.reversed_chars_starts.clear();
+        self.reversed_chars_sequences.clear();
         self.span_sequence_counter = 0;
         self.word_spaced_spans.clear();
         self.stretched_spans.clear();
@@ -179,6 +181,7 @@ impl<'doc> TextExtractor<'doc> {
         self.settle_span_holds();
         self.drop_unpainted_invisible_text();
         self.keep_shown_placed_spans();
+        self.repair_visible_reversed_glyph_runs();
 
         // Detect RTL glyph DRAW DIRECTION on the raw stream order, BEFORE the
         // reading-order sort destroys it (ISO 32000-1 §14.8.2.3.3 method 1). ~keep
@@ -488,6 +491,8 @@ impl<'doc> TextExtractor<'doc> {
         self.extract_spans = false;
         self.chars.clear();
         self.spans.clear(); // Ensure spans are clear so they don't poison xobject_spans_cache ~keep
+        self.reversed_chars_starts.clear();
+        self.reversed_chars_sequences.clear();
         self.begin_placed_page(content_stream);
 
         self.run_content_stream(content_stream)?;
