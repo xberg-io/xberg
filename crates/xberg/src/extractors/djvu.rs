@@ -33,6 +33,9 @@ const DIRECTORY_BUNDLED: u8 = 0x80;
 const DIRECTORY_VERSION: u8 = 1;
 const DIRECTORY_HEADER_BYTES: usize = 3;
 const DIRECTORY_OFFSET_BYTES: usize = 4;
+const DIRECTORY_SIZE_BYTES: usize = 3;
+const COMPONENT_KIND_MASK: u8 = 0x3f;
+const COMPONENT_PAGE: u8 = 1;
 const TEXT_LENGTH_BYTES: usize = 3;
 /// Characters that end a column, a region and a paragraph in the stored text.
 const BLOCK_SEPARATORS: [char; 3] = ['\u{b}', '\u{1d}', '\u{1f}'];
@@ -130,7 +133,8 @@ fn page_text<'a>(page: &Chunk<'a>, budget: &mut SecurityBudget) -> std::result::
     let text = loop {
         budget.step()?;
         let Some(chunk) = Chunk::read(&mut chunks) else {
-            return Ok(if page.truncated {
+            // Bytes left over are a chunk header that was cut.
+            return Ok(if page.truncated || !chunks.is_empty() {
                 PageText::Damaged
             } else {
                 PageText::Missing
@@ -166,29 +170,47 @@ fn stored_text(chunk: Cow<'_, [u8]>) -> Option<Cow<'_, [u8]>> {
     })
 }
 
-/// The offsets of a bundled document's components, in directory order.
-fn component_offsets(mut chunks: &[u8]) -> Result<impl Iterator<Item = usize>> {
-    let directory = Chunk::read(&mut chunks)
-        .filter(|chunk| chunk.id == b"DIRM")
-        .ok_or_else(|| XbergError::parsing("DjVu document has no component directory"))?;
-    let damaged = || XbergError::parsing("DjVu component directory is damaged");
-    let (header, offsets) = directory
-        .data
-        .split_at_checked(DIRECTORY_HEADER_BYTES)
-        .ok_or_else(damaged)?;
-    if header[0] & !DIRECTORY_BUNDLED != DIRECTORY_VERSION {
-        return Err(XbergError::parsing("Unsupported DjVu component directory version"));
+/// The component directory of a bundled document.
+struct Directory<'a> {
+    offsets: &'a [[u8; DIRECTORY_OFFSET_BYTES]],
+    /// Compressed component sizes, flags and names.
+    details: &'a [u8],
+}
+
+impl<'a> Directory<'a> {
+    fn read(mut chunks: &'a [u8]) -> Result<Self> {
+        let directory = Chunk::read(&mut chunks)
+            .filter(|chunk| chunk.id == b"DIRM")
+            .ok_or_else(|| XbergError::parsing("DjVu document has no component directory"))?;
+        let damaged = || XbergError::parsing("DjVu component directory is damaged");
+        let (header, entries) = directory
+            .data
+            .split_at_checked(DIRECTORY_HEADER_BYTES)
+            .ok_or_else(damaged)?;
+        if header[0] & !DIRECTORY_BUNDLED != DIRECTORY_VERSION {
+            return Err(XbergError::parsing("Unsupported DjVu component directory version"));
+        }
+        if header[0] & DIRECTORY_BUNDLED == 0 {
+            return Err(XbergError::parsing(
+                "Indirect DjVu documents store their pages in separate files; convert the document to a bundled file first",
+            ));
+        }
+        let (offsets, details) = entries
+            .split_at_checked(big_endian(&header[1..]) * DIRECTORY_OFFSET_BYTES)
+            .ok_or_else(damaged)?;
+        Ok(Self {
+            offsets: offsets.as_chunks().0,
+            details,
+        })
     }
-    if header[0] & DIRECTORY_BUNDLED == 0 {
-        return Err(XbergError::parsing(
-            "Indirect DjVu documents store their pages in separate files; convert the document to a bundled file first",
-        ));
+
+    /// The flags of every component, or nothing when they cannot be read.
+    fn flags(&self, budget: &mut SecurityBudget) -> std::result::Result<Vec<u8>, SecurityError> {
+        let mut details = bzz::decode(self.details, budget)?.unwrap_or_default();
+        details.drain(..details.len().min(self.offsets.len() * DIRECTORY_SIZE_BYTES));
+        details.truncate(self.offsets.len());
+        Ok(details)
     }
-    let offsets = offsets
-        .get(..big_endian(&header[1..]) * DIRECTORY_OFFSET_BYTES)
-        .ok_or_else(damaged)?;
-    let (offsets, _) = offsets.as_chunks::<DIRECTORY_OFFSET_BYTES>();
-    Ok(offsets.iter().map(|offset| big_endian(offset)))
 }
 
 #[derive(Default)]
@@ -196,6 +218,8 @@ struct PageCounts {
     total: usize,
     missing: usize,
     damaged: usize,
+    /// Pages cut after their text, which is complete.
+    cut: usize,
 }
 
 fn push_page(
@@ -206,7 +230,10 @@ fn push_page(
     budget: &mut SecurityBudget,
 ) -> Result<()> {
     let bytes = match page_text(page, budget)? {
-        PageText::Stored(bytes) => bytes,
+        PageText::Stored(bytes) => {
+            counts.cut += usize::from(page.truncated);
+            bytes
+        }
         PageText::Missing => {
             counts.missing += 1;
             return Ok(());
@@ -249,13 +276,29 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
             push_page(&root, &mut builder, &mut counts, &mut lossy, &mut budget)?;
         }
         (b"DJVM", chunks) => {
-            for offset in component_offsets(chunks)? {
+            let directory = Directory::read(chunks)?;
+            let mut flags = None;
+            for (index, offset) in directory.offsets.iter().enumerate() {
                 budget.step()?;
-                let component = content.get(offset..).and_then(|mut input| Chunk::read(&mut input));
+                let component = content
+                    .get(big_endian(offset)..)
+                    .and_then(|mut input| Chunk::read(&mut input));
                 let form = component.as_ref().and_then(Chunk::form);
-                // Shared data and thumbnails are not pages. A component that cannot be read counts
-                // as one, so the pages after it keep their numbers.
-                if form.is_some_and(|(kind, _)| kind != b"DJVU") {
+                // Shared data and thumbnails are not pages. The directory tells what a component that
+                // cannot be read was; without its flags, it counts as a page.
+                let is_page = match form {
+                    Some((kind, _)) => kind == b"DJVU",
+                    None => {
+                        if flags.is_none() {
+                            flags = Some(directory.flags(&mut budget)?);
+                        }
+                        flags
+                            .as_ref()
+                            .and_then(|flags| flags.get(index))
+                            .is_none_or(|flag| flag & COMPONENT_KIND_MASK == COMPONENT_PAGE)
+                    }
+                };
+                if !is_page {
                     continue;
                 }
                 counts.total += 1;
@@ -307,6 +350,16 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
             format!(
                 "Skipped {} of {} DjVu pages because they are damaged or truncated",
                 counts.damaged, counts.total
+            ),
+        );
+    }
+    if counts.cut > 0 {
+        push_warning(
+            warnings,
+            WARNING_SOURCE,
+            format!(
+                "{} of {} DjVu pages are truncated after their text layer; the text is complete",
+                counts.cut, counts.total
             ),
         );
     }
