@@ -138,9 +138,7 @@ fn the_budget_covers_the_coded_size_and_the_encoded_data() {
     assert_eq!((info.coded_width, info.coded_height), (912, 304));
 
     let config_len = picture.config().expect("avcC property").len();
-    let (_, encoded) = picture
-        .payload(config_len, &SecurityLimits::default())
-        .expect("payload");
+    let encoded = picture.encoded_charge(config_len).expect("encoded charge");
     assert!(encoded > SEQUENCE.len() as u64);
     // Three sets of 4:2:0 planes and two sets of macroblock data. ~keep
     let bytes = 57 * 19 * (3 * 384 + 2 * MACROBLOCK_STATE_BYTES) + encoded;
@@ -336,16 +334,35 @@ fn avc_metadata_stays_available_when_the_payload_exceeds_the_decode_budget() {
             ..Default::default()
         };
         let config_len = descriptor.config().expect("AVC configuration").len();
+        let charge = descriptor.encoded_charge(config_len).expect("encoded charge");
         let error = descriptor
-            .payload(config_len, &limits)
+            .payload(charge, &limits)
             .expect_err("encoded material budget");
         assert!(matches!(error, XbergError::Validation { .. }), "{error:?}");
         assert!(
             !descriptor
-                .payload(config_len, &SecurityLimits::default())
+                .payload(charge, &SecurityLimits::default())
                 .expect("payload")
-                .0
                 .is_empty()
         );
+    }
+}
+
+/// The decoder rounds the chroma planes of an odd-sized monochrome picture down.
+#[test]
+fn an_odd_sized_monochrome_picture_converts() {
+    let bt601 = matrix(6, 1, true).expect("BT.601");
+    for (width, height) in [(5u32, 3u32), (3, 1), (1, 1)] {
+        let chroma = vec![128; ((width / 2) * (height / 2)) as usize];
+        let odd = Frame {
+            width,
+            height,
+            y: vec![200; (width * height) as usize],
+            u: chroma.clone(),
+            v: chroma,
+            ..frame([0; 3], 8, ChromaFormat::Yuv420)
+        };
+        let image = frame_to_rgba(&odd, (width, height), bt601).expect("convert");
+        assert!(image.pixels().all(|pixel| pixel.0 == [200, 200, 200, 255]));
     }
 }

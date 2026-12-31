@@ -99,8 +99,7 @@ impl AvcPicture<'_> {
     }
 
     /// Bound direct extents before asking the parser to borrow or concatenate them.
-    /// Returns the data with the encoded bytes that stay live during the decode.
-    fn payload(&self, config_len: usize, limits: &SecurityLimits) -> Result<(std::borrow::Cow<'_, [u8]>, u64)> {
+    fn encoded_charge(&self, config_len: usize) -> Result<u64> {
         let file_size = self.file.file_size();
         let loc = self
             .file
@@ -129,27 +128,45 @@ impl AvcPicture<'_> {
             .ok_or_else(|| invalid("invalid AVC image data extents"))?;
         let concat_bytes = if loc.extents.len() > 1 { payload_size } else { 0 };
         let extent_bytes = if loc.extents.len() > 1 {
-            (loc.extents.len() as u64).saturating_mul(std::mem::size_of::<&[u8]>() as u64)
+            (loc.extents.len() as u64)
+                .checked_mul(std::mem::size_of::<&[u8]>() as u64)
+                .ok_or_else(|| invalid("AVC extent size overflow"))?
         } else {
             0
         };
         // Input, retained avcC property, parameter sets, and the copies of one sample NAL at a time.
+        let copied_bytes = payload_size
+            .checked_mul(NAL_COPIES)
+            .ok_or_else(|| invalid("AVC encoded size overflow"))?;
+        let config_bytes = (config_len as u64)
+            .checked_mul(2)
+            .ok_or_else(|| invalid("AVC configuration size overflow"))?;
         let nal_index_bytes = (31 + 255 + 4) * std::mem::size_of::<NalUnit<'_>>() as u64;
-        let encoded_bytes = file_size
-            .saturating_add((config_len as u64).saturating_mul(2))
-            .saturating_add(nal_index_bytes)
-            .saturating_add(concat_bytes)
-            .saturating_add(payload_size.saturating_mul(NAL_COPIES).max(extent_bytes));
+        [
+            config_bytes,
+            nal_index_bytes,
+            concat_bytes,
+            copied_bytes.max(extent_bytes),
+        ]
+        .into_iter()
+        .try_fold(file_size, u64::checked_add)
+        .ok_or_else(|| invalid("AVC encoded size overflow"))
+    }
+
+    fn payload(&self, encoded_bytes: u64, limits: &SecurityLimits) -> Result<std::borrow::Cow<'_, [u8]>> {
         ImageDecodeBudget::from_security_limits(limits).validate(self.size.0, self.size.1, encoded_bytes)?;
-        let data = self.file.item_data(self.file.primary_id).map_err(container_error)?;
-        Ok((data, encoded_bytes))
+        self.file.item_data(self.file.primary_id).map_err(container_error)
     }
 
     /// Decode to opaque RGBA8 pixels. The budget covers the encoded material, and with it the
     /// coded size that the bitstream declares, which can be larger than the size in the container.
     pub(crate) fn decode_rgba8(&self, limits: &SecurityLimits) -> Result<RgbaImage> {
+        if let Some(coding) = self.coding {
+            ycbcr_matrix(coding)?;
+        }
         let config_bytes = self.config()?;
-        let (payload, encoded_bytes) = self.payload(config_bytes.len(), limits)?;
+        let encoded_bytes = self.encoded_charge(config_bytes.len())?;
+        let payload = self.payload(encoded_bytes, limits)?;
         let config = parse_avcc_config(config_bytes).map_err(invalid)?;
         let sps = sequence_parameters(&config)?;
         let frame = decode_picture(&config, &sps, &payload, encoded_bytes, limits)?;
@@ -455,7 +472,6 @@ fn frame_to_rgba(frame: &Frame, (width, height): (u32, u32), matrix: YcbcrMatrix
     let chroma_bytes = chroma_width * chroma_height * frame.bytes_per_sample();
     if width > frame.width
         || height > frame.height
-        || chroma_bytes == 0
         || frame.y.len() < stride * frame.height as usize * frame.bytes_per_sample()
         || frame.u.len() < chroma_bytes
         || frame.v.len() < chroma_bytes
@@ -482,11 +498,18 @@ fn frame_to_rgba(frame: &Frame, (width, height): (u32, u32), matrix: YcbcrMatrix
     rgba.try_reserve_exact(w * h * 4)
         .map_err(|error| invalid(format!("no memory for the pixels: {error}")))?;
     for y in 0..h {
-        let above = (y / row_step) * chroma_width;
-        let below = y.div_ceil(row_step).min(chroma_height - 1) * chroma_width;
+        // A monochrome picture can have an odd size, for which the decoder rounds its neutral
+        // chroma planes down, to nothing at one pixel. ~keep
+        let last_row = chroma_height.saturating_sub(1);
+        let above = (y / row_step).min(last_row) * chroma_width;
+        let below = y.div_ceil(row_step).min(last_row) * chroma_width;
         for x in 0..w {
-            let (left, right) = (x / 2, x.div_ceil(2).min(chroma_width - 1));
+            let last_column = chroma_width.saturating_sub(1);
+            let (left, right) = ((x / 2).min(last_column), x.div_ceil(2).min(last_column));
             let chroma = |plane: &[u8]| {
+                if chroma_bytes == 0 {
+                    return 0.0;
+                }
                 let sum = [above + left, above + right, below + left, below + right]
                     .into_iter()
                     .map(|index| f32::from(frame.sample(plane, index)))

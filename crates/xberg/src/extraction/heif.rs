@@ -32,7 +32,10 @@ pub(crate) fn heifer_options(limits: &SecurityLimits) -> heifer::Options {
 }
 
 /// The displayed size (after crop, rotation and mirror) of a HEIF file, from its headers.
-#[cfg(feature = "heic")]
+#[cfg(all(
+    feature = "heic",
+    any(test, feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
 pub(crate) fn heifer_image_size(bytes: &[u8]) -> Result<(u32, u32)> {
     if let Some(picture) = avc::primary_picture(bytes)? {
         return Ok(picture.displayed_size());
