@@ -10,6 +10,15 @@ fn extract(content: &[u8]) -> String {
 
 /// A one-page document that shows `content` in Times-Roman with `encoding`.
 fn extract_in(content: &[u8], encoding: &[u8]) -> String {
+    extract_on(content, encoding, "0 0 612 792")
+}
+
+/// The same, on a page of the given `/MediaBox`.
+fn extract_on(content: &[u8], encoding: &[u8], media_box: &str) -> String {
+    let page = format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [{media_box}] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+    );
     let font = [
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding ".as_slice(),
         encoding,
@@ -19,8 +28,7 @@ fn extract_in(content: &[u8], encoding: &[u8]) -> String {
     let objects: [&[u8]; 5] = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
-          /Resources << /Font << /F1 5 0 R >> >> >>",
+        page.as_bytes(),
         &[
             format!("<< /Length {} >>\nstream\n", content.len()).as_bytes(),
             content,
@@ -366,4 +374,25 @@ fn a_point_over_a_digit_of_a_form_cut_at_its_box_does_not_cut_the_number() {
     let [cold, warm] = extract_from_a_shared_form_in(content, "110 490 300 520");
     assert_eq!(cold.trim(), "23.");
     assert_eq!(warm, cold);
+}
+
+/// The formula above a long baseline of `count` strings, each with a room that nothing fills. Each
+/// room looks at every string of the baseline, so the comparisons grow with the square of `count`.
+fn formula_above_a_long_baseline(count: usize) -> String {
+    let mut content = format!("BT /F1 1 Tf 10 0 0 10 378 395 Tm (D =) Tj {DIGITS} {POINTS} ");
+    for index in 0..count {
+        content.push_str(&format!("4 0 0 4 {} 100 Tm [(0) -978.2 (0)] TJ ", 20 + 12 * index));
+    }
+    content.push_str("ET");
+    extract_on(content.as_bytes(), b"/WinAnsiEncoding", "0 0 40000 792")
+}
+
+/// 3,300 strings take more than the 10,000,000 comparisons that one call may make, and 100 do not.
+#[test]
+fn a_page_over_the_comparison_bound_keeps_its_text_as_drawn() {
+    let under = formula_above_a_long_baseline(100);
+    assert!(under.contains("D = 0.0044 + 0.018 Re"), "{:?}", under.lines().next());
+    let over = formula_above_a_long_baseline(3300);
+    assert!(!over.contains("0.0044"), "{:?}", over.lines().next());
+    assert!(over.contains("0044"), "{:?}", over.lines().next());
 }

@@ -150,7 +150,10 @@ const MAX_CUT_GAPS: usize = 1000;
 
 /// The most comparisons with other ink that one call of the second cut may make: each room looks at
 /// every ink of its baseline, and so does each inferred space, three times. A call over it keeps the
-/// spans that it got. PROVISIONAL: the largest real count is not measured yet. ~keep
+/// spans that it got, so its page prints without this cut. One page of the public test documents goes
+/// over it: page 145 of An Introduction to Statistical Learning, a plot with its marks drawn as text.
+/// It needs 149,387,690 comparisons, 0.32 s of a release build, and its text is the same with no
+/// bound. The next largest call makes 3,673,856. At the bound a call takes about 20 ms. ~keep
 const MAX_INK_COMPARES: usize = 10_000_000;
 
 /// Cut each span between two glyphs when the room that its pen left free there holds a number
