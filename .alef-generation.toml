@@ -11,4 +11,4 @@
 # Do not hand-edit; it is rewritten by `alef generate`/`alef all` on every successful run.
 
 [crates]
-xberg = "1a6716cf81041907417c949890c32530054fe7417e624ee5771f0d4fa10b06eb"
+xberg = "7c41157338d40d0d98f2ce779bf734615b1189cf261557ebd72efa5b49aa1ce8"

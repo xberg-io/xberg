@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:105b313e7ff722798ea4c2c87314ffccd62c1778ff67b125a497ef9fae0f0df8
-Source-Hash: blake3:86fd45b29856beeac5a96eb1ecf9b67a4260d673f842625c7cbb25eb6452a05c
+Content-Hash: blake3:9e35ecca656f0e8d1faed1dd91758c463abae0023166cf525120bc2e12432f9d
+Source-Hash: blake3:ca7834c0ccbe32edbfa8522ae330b72bb72177cf0ab4c6d7516a56771a85b442
 Schema-Version: v1
 -->
 
 # Supported Formats Reference
 
-The Xberg engine registry lists 138 formats across 170 unique file extensions and accepts 72 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+The Xberg engine registry lists 139 formats across 171 unique file extensions and accepts 74 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -80,6 +80,7 @@ The Xberg engine registry lists 138 formats across 170 unique file extensions an
 | STEP                 | `.stp`, `.step`              | `model/step`                     | Header, product names and entity counts                           |
 | SQLite               | `.sqlite`, `.sqlite3`, `.db` | `application/vnd.sqlite3`        | Bounded table extraction and schema metadata                      |
 | GeoPackage           | `.gpkg`, `.gpkx`             | `application/geopackage+sqlite3` | SQLite table extraction with application-ID detection             |
+| Parquet              | `.parquet`                   | `application/vnd.apache.parquet` | Rows of top-level scalar columns; nested columns are left out     |
 
 ### Hangul
 

@@ -322,6 +322,7 @@ pub(crate) const JSON_MIME_TYPE: &str = "application/json";
 pub(crate) const GEOJSON_MIME_TYPE: &str = "application/geo+json";
 pub(crate) const SQLITE_MIME_TYPE: &str = "application/vnd.sqlite3";
 pub(crate) const GEOPACKAGE_MIME_TYPE: &str = "application/geopackage+sqlite3";
+pub(crate) const PARQUET_MIME_TYPE: &str = "application/vnd.apache.parquet";
 pub(crate) const XML_MIME_TYPE: &str = "application/xml";
 pub(crate) const KML_MIME_TYPE: &str = "application/vnd.google-earth.kml+xml";
 pub(crate) const KMZ_MIME_TYPE: &str = "application/vnd.google-earth.kmz";
@@ -332,6 +333,9 @@ pub(crate) const GML_MIME_TYPE: &str = "application/gml+xml";
 pub(crate) const DJVU_MIME_TYPE: &str = "image/vnd.djvu";
 pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
 const DXF_SNIFF_BYTES: usize = 4096;
+/// The Parquet magic, then the header of the first field of the page header or footer that follows it.
+/// Text can start with the four letters alone.
+const PARQUET_PREFIX: &[u8] = b"PAR1\x15";
 const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF\r\n\x1a\x00";
 pub(crate) const IGES_MIME_TYPE: &str = "model/iges";
 const IGES_RECORD_BYTES: usize = 80;
@@ -661,6 +665,11 @@ static FORMATS: &[FormatEntry] = &[
         extensions: &["gpkg", "gpkx"],
         mime_type: GEOPACKAGE_MIME_TYPE,
         aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["parquet"],
+        mime_type: PARQUET_MIME_TYPE,
+        aliases: &["application/x-parquet", "application/parquet"],
     },
     FormatEntry {
         extensions: &["hwp"],
@@ -2632,6 +2641,9 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
     if content.starts_with(b"SQLite format 3\0") {
         return Ok(SQLITE_MIME_TYPE.to_string());
+    }
+    if content.starts_with(PARQUET_PREFIX) {
+        return Ok(PARQUET_MIME_TYPE.to_string());
     }
     if content.starts_with(J2C_CODESTREAM_MAGIC) {
         return Ok("image/j2c".to_string());

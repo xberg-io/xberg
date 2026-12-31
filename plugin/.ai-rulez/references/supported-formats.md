@@ -1,6 +1,6 @@
 # Supported Formats Reference
 
-The Xberg engine registry lists 138 formats across 170 unique file extensions and accepts 72 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+The Xberg engine registry lists 139 formats across 171 unique file extensions and accepts 74 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -73,6 +73,7 @@ The Xberg engine registry lists 138 formats across 170 unique file extensions an
 | STEP                 | `.stp`, `.step`              | `model/step`                     | Header, product names and entity counts                           |
 | SQLite               | `.sqlite`, `.sqlite3`, `.db` | `application/vnd.sqlite3`        | Bounded table extraction and schema metadata                      |
 | GeoPackage           | `.gpkg`, `.gpkx`             | `application/geopackage+sqlite3` | SQLite table extraction with application-ID detection             |
+| Parquet              | `.parquet`                   | `application/vnd.apache.parquet` | Rows of top-level scalar columns; nested columns are left out     |
 
 ### Hangul
 

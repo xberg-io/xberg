@@ -1,9 +1,9 @@
-//! Process-wide limit on the pages whose rasters OCR holds at once.
+//! Process-wide limit on native PDF raster work shared by OCR and layout.
 //!
 //! Each extraction sizes its batch against the host's free memory on its own, so without a shared
 //! limit N concurrent extractions hold N batches of rasters. A permit covers one page. Only the call
-//! that renders a batch takes permits, and it holds them until that batch is processed; a read of
-//! pages the caller rendered takes none, so no holder ever waits for a second permit.
+//! that renders a batch takes permits. OCR holds them until the batch is processed, and layout
+//! holds them while its render window runs. A read of caller-rendered pages takes none.
 //!
 //! A render thread can outlive the caller that stopped waiting for it, so each one holds the permits
 //! of its batch too and returns them behind its rasters.
@@ -16,15 +16,16 @@ use std::sync::{Arc, LazyLock};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::cancellation::CancellationToken;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use crate::core::config::ExtractionConfig;
 use crate::extractors::pdf::check_pdf_blocking_stop;
 #[cfg(feature = "ocr")]
 use crate::ocr::tesseract_backend::TesseractBackend;
 
 /// The permits of one batch's pages, shared by the batch and every thread that renders for it.
-pub(super) type PageHold = Option<Arc<OwnedSemaphorePermit>>;
+pub(in crate::extractors::pdf) type PageHold = Option<Arc<OwnedSemaphorePermit>>;
 
-pub(super) struct PageRasterPool {
+pub(in crate::extractors::pdf) struct PageRasterPool {
     semaphore: Arc<Semaphore>,
     capacity: usize,
 }
@@ -39,12 +40,12 @@ impl PageRasterPool {
     }
 
     /// The most pages that can hold a permit at once, and so the widest batch that can render.
-    pub(super) fn capacity(&self) -> usize {
+    pub(in crate::extractors::pdf) fn capacity(&self) -> usize {
         self.capacity
     }
 
-    #[cfg(all(test, feature = "ocr"))]
-    pub(super) fn available(&self) -> usize {
+    #[cfg(all(test, any(feature = "ocr", feature = "layout-detection")))]
+    pub(in crate::extractors::pdf) fn available(&self) -> usize {
         self.semaphore.available_permits()
     }
 
@@ -52,7 +53,11 @@ impl PageRasterPool {
     ///
     /// The wait ends with [`crate::XbergError::Cancelled`] or [`crate::XbergError::Timeout`] when
     /// `cancel` is cancelled or its time limit is reached.
-    pub(super) async fn acquire(&self, pages: usize, cancel: Option<&CancellationToken>) -> crate::Result<PageHold> {
+    pub(in crate::extractors::pdf) async fn acquire(
+        &self,
+        pages: usize,
+        cancel: Option<&CancellationToken>,
+    ) -> crate::Result<PageHold> {
         let wanted = u32::try_from(pages.min(self.capacity)).unwrap_or(u32::MAX);
         if wanted == 0 {
             return Ok(None);
@@ -154,19 +159,24 @@ fn budget_capacity() -> usize {
 static PROCESS_POOL: LazyLock<Arc<PageRasterPool>> =
     LazyLock::new(|| Arc::new(PageRasterPool::new(process_capacity())));
 
+pub(in crate::extractors::pdf) fn process_page_raster_pool() -> Arc<PageRasterPool> {
+    Arc::clone(&PROCESS_POOL)
+}
+
 /// A pool that replaces the process one for extractions of the named OCR backend.
-#[cfg(test)]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) static TEST_PAGE_RASTER_POOL: std::sync::Mutex<Option<(&str, Arc<PageRasterPool>)>> =
     std::sync::Mutex::new(None);
 
 #[cfg(test)]
-pub(super) fn test_pool(capacity: usize) -> Arc<PageRasterPool> {
+pub(in crate::extractors::pdf) fn test_pool(capacity: usize) -> Arc<PageRasterPool> {
     Arc::new(PageRasterPool::new(capacity))
 }
 
 /// The pool that the pages `config` renders for OCR are admitted by.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) fn page_raster_pool(config: &ExtractionConfig) -> Arc<PageRasterPool> {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "ocr"))]
     if let Some((backend, pool)) = TEST_PAGE_RASTER_POOL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -175,9 +185,9 @@ pub(super) fn page_raster_pool(config: &ExtractionConfig) -> Arc<PageRasterPool>
     {
         return Arc::clone(pool);
     }
-    #[cfg(not(test))]
+    #[cfg(not(all(test, feature = "ocr")))]
     let _ = config;
-    Arc::clone(&PROCESS_POOL)
+    process_page_raster_pool()
 }
 
 #[cfg(test)]
