@@ -1,59 +1,224 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
+env:
+  PRODUCT: dc84efad080b1a6d6c0988612cd979a1b67eec51
+  PRODUCT_TREE: c55ce3efd9e4279fd2d792c945ff298736c5225e
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  onenote-exact:
+    name: Exact OneNote parser and public extraction
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6100-onenote-current' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: target/onenote-proof
+      CARGO_TERM_COLOR: never
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact sources and three bundled fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git rev-parse HEAD:test_documents)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          sha256sum --check <<'SUMS'
+          749dc24e354a989aeb47755dbbc871b78476e7f7fa6bce41cda2c56c15675211  fixtures/format_specific/format_onenote.json
+          83a8d47025dc5329420c48066ed96453aaf98568ee917454d00329d9f53655f2  crates/xberg/tests/fixtures/onenote/testOneNote3.one
+          8cd245ed549043534118a00ce29715147c880c38ca88c3481acc19ae28e980c2  crates/xberg/tests/fixtures/onenote/testOneNoteFromOffice365-2.one
+          SUMS
+          printf 'product=%s tree=%s synthetic_fixtures=1 public_real_fixtures=2\n' "$PRODUCT" "$PRODUCT_TREE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6100-onenote-current
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Run the 34 OneNote library controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/6100-onenote-library.log"
+          status=0
+          cargo test --locked -p xberg --features office --lib -- onenote >"$log" 2>&1 || status=$?
+          printf 'library exit=%d expected_passes=34\n' "$status"
+          grep -E '^error(\[E[0-9]+\]|: could not compile)' "$log" | cut -d ':' -f 1 || true
+          grep -E '^running [0-9]+ tests?$|^test [[:alnum:]_:]+ \.\.\. (ok|FAILED|ignored)$|^test result:' "$log" || true
+          test "$status" -eq 0
+          test "$(grep -Ec '^test [[:alnum:]_:]+ \.\.\. ok$' "$log")" -eq 34
+          test "$(grep -Ec '^test result: ok\. 34 passed; 0 failed; 0 ignored;' "$log")" -eq 1
+          for name in desktop_section_returns_only_the_current_revision \
+                      packaged_section_returns_only_the_current_revision \
+                      edited_text_and_version_history_do_not_reach_the_output \
+                      a_loop_of_revisions_skips_only_its_page \
+                      configured_limits_end_the_extraction \
+                      truncated_and_damaged_files_never_panic \
+                      public_extraction_detects_sections_by_content_and_by_extension; do
+            test "$(grep -Ec "^test [[:alnum:]_:]+::$name \.\.\. ok$" "$log")" -eq 1
+          done
+
+      - name: Verify the synthetic fixture through CLI detection and extraction
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p xberg-cli --no-default-features --features xberg/office --bin xberg
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          path = Path("fixtures/format_specific/format_onenote.json")
+          fixture = json.loads(path.read_text())
+          source = fixture["input"]
+          if source["kind"] != "bytes" or fixture["id"] != "format_onenote" or len(source["bytes"]) == 0:
+              raise SystemExit("unexpected synthetic OneNote fixture")
+          fixture_path = Path(os.environ["RUNNER_TEMP"]) / "synthetic-onenote"
+          fixture_path.write_bytes(bytes(source["bytes"]))
+          cli = Path(os.environ["CARGO_TARGET_DIR"]) / "debug/xberg"
+
+          detected = json.loads(subprocess.check_output([cli, "detect", fixture_path, "--format", "json"]))
+          if detected["mime_type"] != "application/onenote":
+              raise SystemExit("extensionless OneNote fixture did not route by content")
+
+          output = json.loads(subprocess.check_output([
+              cli, "extract", fixture_path, "--format", "json", "--no-config-discovery",
+          ]))["result"]
+          if output["mime_type"] != "application/onenote":
+              raise SystemExit("CLI extraction used the wrong OneNote MIME type")
+          assertions = [a for a in fixture["assertions"] if a.get("field") == "results[0].content"]
+          if [a["type"] for a in assertions] != ["contains", "contains", "not_contains"]:
+              raise SystemExit("unexpected synthetic current-text controls")
+          for assertion in assertions:
+              contains = assertion["value"] in output["content"]
+              if contains != (assertion["type"] == "contains"):
+                  raise SystemExit(f"synthetic extraction failed a {assertion['type']} control")
+          print("synthetic_fixture=1 public_cli_controls=5")
+          PYTHON
+
+  alef-verify-exact:
+    name: Exact Alef 1.2 generation freshness
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6100-onenote-current' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      POLY_TRUST: "1"
+      NO_COLOR: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact Alef inputs and tracked generation record
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          git ls-files --error-unmatch .alef-generation.toml
+          python3 - <<'PYTHON'
+          import hashlib
+          import tomllib
+          from pathlib import Path
+
+          raw_config = Path("alef.toml").read_bytes()
+          config = tomllib.loads(raw_config.decode())
+          config_hash = hashlib.sha256(raw_config).hexdigest()
+          if config_hash != "6be9233321b9e015895eb8a6953be1de18a2cee6a16627d0f5884d143f525042":
+              raise SystemExit(f"unexpected Alef config SHA-256: {config_hash}")
+
+          crate, = config["crates"]
+          sources = crate["sources"]
+          if config["workspace"]["alef_version"] != "1.2.0" or crate["name"] != "xberg" or len(set(sources)) != 72:
+              raise SystemExit("unexpected Alef version, crate, or direct-source count")
+          source_hash = hashlib.sha256()
+          for path in sorted(sources):
+              source_hash.update(path.encode() + b"\0" + hashlib.sha256(Path(path).read_bytes()).digest())
+          if source_hash.hexdigest() != "ae75c735d650363ed86da504042746ee1d79a492f02917fe6961cd5cc05949c2":
+              raise SystemExit(f"unexpected Alef source bundle SHA-256: {source_hash.hexdigest()}")
+
+          with Path(".alef-generation.toml").open("rb") as file:
+              records = tomllib.load(file)["crates"]
+          if records != {"xberg": "b7f28da4e8c20687c71dfd9bb4ad0b74dedf2588cd9c4ce032f23377684c7682"}:
+              raise SystemExit("unexpected xberg generation record")
+          print(f"direct_sources={len(sources)} config_sha256={config_hash} sources_sha256={source_hash.hexdigest()}")
+          PYTHON
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          components: rust-src, rustfmt, clippy
+          use-sccache: "false"
+          disable-cache: "true"
+          install-llvm-cov: "false"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: java github:polylint/polylint github:xberg-io/alef
+
+      - name: Install Java formatter chain
+        env:
+          GOOGLE_JAVA_FORMAT_VERSION: "1.36.1"
+          GOOGLE_JAVA_FORMAT_SHA256: "25b400f003089d23cc5320cdaf1a16cabee19b8aa3434d0ff021b3d9f42154b4"
+          CLANG_FORMAT_VERSION: "23.1.1"
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/google-java-format"
+          mkdir -p "$install_dir/bin"
+          jar="$install_dir/google-java-format-${GOOGLE_JAVA_FORMAT_VERSION}-all-deps.jar"
+          curl --fail --location --silent --show-error \
+            "https://github.com/google/google-java-format/releases/download/v${GOOGLE_JAVA_FORMAT_VERSION}/google-java-format-${GOOGLE_JAVA_FORMAT_VERSION}-all-deps.jar" \
+            --output "$jar"
+          echo "${GOOGLE_JAVA_FORMAT_SHA256}  ${jar}" | sha256sum --check --strict
+          printf '#!/usr/bin/env bash\nexec java -jar %q "$@"\n' "$jar" >"$install_dir/bin/google-java-format"
+          chmod +x "$install_dir/bin/google-java-format"
+          echo "$install_dir/bin" >>"$GITHUB_PATH"
+          "$install_dir/bin/google-java-format" --version
+          clang_venv="$RUNNER_TEMP/clang-format"
+          python3 -m venv "$clang_venv"
+          "$clang_venv/bin/pip" install \
+            --disable-pip-version-check \
+            --no-cache-dir \
+            --no-deps \
+            --only-binary=:all: \
+            "clang-format==${CLANG_FORMAT_VERSION}"
+          echo "$clang_venv/bin" >>"$GITHUB_PATH"
+          "$clang_venv/bin/clang-format" --version
+
+      - name: Verify the recorded inputs and generated surface
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(alef --version)"
+          echo "$version"
+          test "$version" = "alef 1.2.0"
+          log="$RUNNER_TEMP/6100-alef-verify.log"
+          status=0
+          alef verify >"$log" 2>&1 || status=$?
+          cat "$log"
+          test "$status" -eq 0
+          test "$(grep -Fxc 'Verify coverage (what this run examined):' "$log")" -eq 1
+          test "$(grep -Ec '^  managed surface: [1-9][0-9]* path\(s\)' "$log")" -eq 1
+          test "$(grep -Ec '^    [1-9][0-9]* content-verified \(' "$log")" -eq 1
+          git diff --exit-code HEAD --
