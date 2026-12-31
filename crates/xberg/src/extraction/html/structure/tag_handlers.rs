@@ -221,6 +221,9 @@ impl HtmlWalker<'_, '_> {
             self.nested_table_depth += 1;
             table.push_text(" ");
         } else {
+            // The table is written when it closes, so the item it stands in is flushed first or
+            // its text would land after the table.
+            self.flush_list_item();
             self.flush_paragraph();
             self.table = Some(TableAccumulator::new());
         }
@@ -244,7 +247,7 @@ impl HtmlWalker<'_, '_> {
 
     /// Write the open caption, if any, as an italic paragraph before its table, as the HTML
     /// conversion does.
-    fn write_caption(&mut self) {
+    pub(super) fn write_caption(&mut self) {
         let Some((text, mut annotations)) = self.table.as_mut().and_then(TableAccumulator::close_caption) else {
             return;
         };
@@ -711,6 +714,8 @@ impl HtmlWalker<'_, '_> {
                     self.cell_marks.insert(index.0, marks);
                 }
             }
+            // Text after the table still belongs to the enclosing item, as after a sublist.
+            self.in_list_item = self.list_stack.last().is_some_and(|ctx| ctx.item_open);
         }
     }
 

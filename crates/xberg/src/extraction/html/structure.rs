@@ -502,6 +502,9 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
                 self.handle_text();
             }
         }
+        // A caption left open by a truncated page lives in the table accumulator, not in the
+        // paragraph buffer; the walk only ends at the end of the source, so nothing halts it early.
+        self.write_caption();
         self.flush_paragraph();
         self.flush_heading_images();
     }

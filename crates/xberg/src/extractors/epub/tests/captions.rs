@@ -82,10 +82,11 @@ async fn should_keep_the_caption_of_a_nested_table_in_its_cell() {
 async fn should_keep_a_caption_apart_from_the_list_item_around_its_table() {
     let body = format!("<ul><li>Parts<table><caption>Stock</caption>{ROW}</table></li></ul>");
 
-    let document = extract_chapter(&body, &uncached(OutputFormat::Markdown)).await;
+    let content = rendered(&body, OutputFormat::Markdown).await;
 
-    let texts = element_texts(&document);
-    assert!(texts.contains(&"Stock") && texts.contains(&"Parts"), "{texts:?}");
+    let places = ["Parts", "*Stock*", "| Bolt"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some), "{content}");
+    assert!(places.is_sorted(), "{content}");
 }
 
 #[tokio::test]
