@@ -4,6 +4,53 @@ const SEQUENCE: &[u8] = include_bytes!("../../../../tests/fixtures/heif_sequence
 /// The same page as a monochrome (4:0:0) picture.
 const GRAYSCALE: &[u8] = include_bytes!("../../../../tests/fixtures/heif_sequence/grayscale.avcs");
 
+/// One 64x64 picture in two slices, by x264: the sequence and picture parameter sets, and the slices.
+/// White, without a colour description, so the samples are limited range.
+const TWO_SLICES: [&str; 4] = [
+    "6764000aacd94426c044000003000400000300c83c489658",
+    "68ebe3cb22c0",
+    "658884002bfffef6737c0a6b4733952e0576f696372d3cf3c1",
+    "6512221000affef6737c0a6b4733952e0576f696372d3cf3c1",
+];
+/// Sequence parameters that name PQ, but no matrix.
+const PQ_WITHOUT_MATRIX: &str = "6764000aacd94426c05a84880120000003002000000641e244b2c0";
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
+        .collect()
+}
+
+/// An `avcC` property with four-byte lengths.
+fn avcc(sps: &str, pps: &str) -> Vec<u8> {
+    let (sps, pps) = (unhex(sps), unhex(pps));
+    let mut config = vec![1, sps[1], sps[2], sps[3], 0xff, 0xe1, 0, sps.len() as u8];
+    config.extend(sps);
+    config.extend([1, 0, pps.len() as u8]);
+    config.extend(pps);
+    config
+}
+
+fn item(units: &[&str]) -> Vec<u8> {
+    let units = units.iter().map(|unit| unhex(unit));
+    units
+        .flat_map(|unit| [(unit.len() as u32).to_be_bytes().to_vec(), unit].concat())
+        .collect()
+}
+
+fn decode_item(units: &[&str]) -> Result<Frame> {
+    let config = avcc(TWO_SLICES[0], TWO_SLICES[1]);
+    let config = parse_avcc_config(&config).expect("avcC");
+    let sps = sequence_parameters(&config)?;
+    decode_picture(&config, &sps, &item(units), 0, &SecurityLimits::default())
+}
+
+fn sps(unit: &str) -> SpsInfo {
+    let config = avcc(unit, TWO_SLICES[1]);
+    sequence_parameters(&parse_avcc_config(&config).expect("avcC")).expect("SPS")
+}
+
 fn picture() -> AvcPicture<'static> {
     primary_picture(SEQUENCE)
         .expect("read the container")
@@ -11,11 +58,11 @@ fn picture() -> AvcPicture<'static> {
 }
 
 fn matrix(matrix: u16, transfer: u16, full_range: bool) -> Result<YcbcrMatrix> {
-    ycbcr_matrix(Some(Coding {
+    ycbcr_matrix(Coding {
         transfer,
         matrix,
         full_range,
-    }))
+    })
 }
 
 /// A 4x4 frame of one colour, given in 8-bit samples.
@@ -75,24 +122,120 @@ fn an_image_without_an_avc_item_is_left_to_heifer() {
     assert!(primary_picture(b"not a container").expect("no error").is_none());
 }
 
+fn budget(max_content_size: u64) -> SecurityLimits {
+    SecurityLimits {
+        max_content_size: max_content_size as usize,
+        ..Default::default()
+    }
+}
+
 #[test]
-fn the_coded_size_is_read_from_the_bitstream_and_budgeted() {
+fn the_budget_covers_the_coded_size_and_the_encoded_data() {
     let picture = picture();
     let config = parse_avcc_config(picture.config().expect("avcC property")).expect("avcC");
-    let info = parse_sps_info(&config.sps_nals[0]).expect("SPS");
+    let info = sequence_parameters(&config).expect("SPS");
     // 900x300 in whole macroblocks. ~keep
     assert_eq!((info.coded_width, info.coded_height), (912, 304));
 
-    let budget = |max_content_size| SecurityLimits {
-        max_content_size,
-        ..Default::default()
-    };
-    let bytes = 912 * 304 * 4 * AVC_DECODE_BUFFER_COUNT as usize;
+    let config_len = picture.config().expect("avcC property").len();
+    let (_, encoded) = picture
+        .payload(config_len, &SecurityLimits::default())
+        .expect("payload");
+    assert!(encoded > SEQUENCE.len() as u64);
+    // Three sets of 4:2:0 planes and two sets of macroblock data. ~keep
+    let bytes = 57 * 19 * (3 * 384 + 2 * MACROBLOCK_STATE_BYTES) + encoded;
+    assert_eq!(decode_live_bytes(&info, encoded), Some(bytes));
     picture.decode_rgba8(&budget(bytes)).expect("the picture fits");
     let error = picture
         .decode_rgba8(&budget(bytes - 1))
-        .expect_err("the coded size exceeds the budget");
+        .expect_err("the decode exceeds the budget");
     assert!(matches!(error, XbergError::Validation { .. }), "{error:?}");
+
+    let deep = SpsInfo {
+        bit_depth_luma: 10,
+        chroma_format: 2,
+        ..info
+    };
+    let deep_bytes = 57 * 19 * (3 * 1024 + 2 * MACROBLOCK_STATE_BYTES);
+    assert_eq!(decode_live_bytes(&deep, 0), Some(deep_bytes));
+    let huge = SpsInfo {
+        coded_width: u32::MAX,
+        coded_height: u32::MAX,
+        ..info
+    };
+    assert_eq!(decode_live_bytes(&huge, 0), None);
+}
+
+#[test]
+fn an_item_holds_exactly_one_picture() {
+    let [_, _, first, second] = TWO_SLICES;
+    let frame = decode_item(&[first, second]).expect("two slices of one picture");
+    assert_eq!((frame.width, frame.height), (64, 64));
+    assert!(frame.y.iter().all(|&luma| luma == 235), "both slices must be decoded");
+
+    for units in [
+        &[first, second, first, second][..],
+        &[first, first],
+        &[second, first, second, first],
+    ] {
+        let error = decode_item(units).expect_err("two pictures").to_string();
+        assert!(error.contains("more than one picture"), "{error}");
+    }
+    for units in [&[][..], &[second], &[TWO_SLICES[1]]] {
+        let error = decode_item(units).expect_err("no picture").to_string();
+        assert!(error.contains("no picture"), "{error}");
+    }
+    let mut slices = vec![second; MAX_SLICES + 1];
+    slices[0] = first;
+    let error = decode_item(&slices).expect_err("too many slices").to_string();
+    assert!(error.contains("too many slices"), "{error}");
+    let error = decode_item(&[PQ_WITHOUT_MATRIX, first, second])
+        .expect_err("other parameters")
+        .to_string();
+    assert!(error.contains("parameter sets differ"), "{error}");
+}
+
+#[test]
+fn the_bitstream_keeps_its_range_and_transfer_without_a_matrix() {
+    let plain = sps(TWO_SLICES[0]);
+    let coding = resolve_coding(None, &plain);
+    assert_eq!(
+        ycbcr_matrix(coding).expect("BT.601"),
+        matrix(6, 1, false).expect("BT.601")
+    );
+    let full = SpsInfo {
+        full_range: true,
+        ..plain
+    };
+    assert!(ycbcr_matrix(resolve_coding(None, &full)).expect("BT.601").full_range);
+
+    let pq = sps(PQ_WITHOUT_MATRIX);
+    assert_eq!((pq.transfer, pq.matrix, pq.full_range), (16, 2, false));
+    let error = ycbcr_matrix(resolve_coding(None, &pq)).expect_err("PQ").to_string();
+    assert!(error.contains("HDR"), "{error}");
+}
+
+#[test]
+fn the_container_overrides_the_bitstream_where_it_is_specified() {
+    let pq = SpsInfo {
+        matrix: 9,
+        ..sps(PQ_WITHOUT_MATRIX)
+    };
+    let container = |transfer, matrix| {
+        Some(Coding {
+            transfer,
+            matrix,
+            full_range: false,
+        })
+    };
+    let coding = |transfer, matrix| Coding {
+        transfer,
+        matrix,
+        full_range: false,
+    };
+    assert_eq!(resolve_coding(container(13, 1), &pq), coding(13, 1));
+    assert_eq!(resolve_coding(container(2, 1), &pq), coding(16, 1));
+    assert_eq!(resolve_coding(container(13, 2), &pq), coding(13, 9));
 }
 
 #[test]
@@ -168,7 +311,7 @@ fn samples_convert_with_the_declared_matrix_and_range() {
         first.get_pixel(2, 2).0
     };
     let bt601 = matrix(6, 13, true).expect("BT.601");
-    assert_eq!(ycbcr_matrix(None).expect("default"), bt601);
+    assert_eq!(matrix(UNSPECIFIED, UNSPECIFIED, true).expect("default"), bt601);
     assert_eq!(convert([76, 85, 255], bt601), [254, 0, 0, 255]);
     let bt709 = matrix(1, 1, false).expect("BT.709");
     assert_eq!(convert([235, 128, 128], bt709), [255, 255, 255, 255]);
@@ -177,40 +320,6 @@ fn samples_convert_with_the_declared_matrix_and_range() {
     assert!(matrix(9, 16, false).is_err(), "PQ needs tone mapping");
     let small = frame([0; 3], 8, ChromaFormat::Yuv420);
     assert!(frame_to_rgba(&small, (5, 4), bt601).is_err());
-}
-
-#[test]
-fn an_unspecified_matrix_preserves_avc_range_and_transfer() {
-    let picture = picture();
-    let config = parse_avcc_config(picture.config().expect("avcC property")).expect("AVC configuration");
-    let mut info = parse_sps_info(&config.sps_nals[0]).expect("sequence parameters");
-    info.matrix = UNSPECIFIED as u8;
-    info.transfer = 1;
-    info.full_range = false;
-    let coding = Some(bitstream_coding(&info));
-    let conversion = ycbcr_matrix(coding).expect("default matrix with limited range");
-    assert_eq!(conversion, matrix(6, 1, false).expect("limited BT.601"));
-    let image = frame_to_rgba(&frame([16, 128, 128], 8, ChromaFormat::Yuv420), (3, 3), conversion).expect("convert");
-    assert_eq!(image.get_pixel(1, 1).0, [0, 0, 0, 255]);
-
-    for transfer in [16, 18] {
-        info.transfer = transfer;
-        assert!(ycbcr_matrix(Some(bitstream_coding(&info))).is_err());
-    }
-}
-
-#[test]
-fn an_avc_primary_item_retains_exactly_one_completed_picture() {
-    let mut retained = None;
-    retain_primary_frame(&mut retained, None).expect("no completed picture while reading slices");
-    assert!(retained.is_none());
-    let first = frame([16, 128, 128], 8, ChromaFormat::Yuv420);
-    retain_primary_frame(&mut retained, Some(first)).expect("one completed picture");
-    retain_primary_frame(&mut retained, None).expect("no additional completed picture");
-    let second = frame([235, 128, 128], 8, ChromaFormat::Yuv420);
-    assert!(retain_primary_frame(&mut retained, Some(second)).is_err());
-    let retained = retained.expect("the first picture");
-    assert_eq!(retained.sample(&retained.y, 0), 16);
 }
 
 #[test]
@@ -235,6 +344,7 @@ fn avc_metadata_stays_available_when_the_payload_exceeds_the_decode_budget() {
             !descriptor
                 .payload(config_len, &SecurityLimits::default())
                 .expect("payload")
+                .0
                 .is_empty()
         );
     }

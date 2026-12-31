@@ -5,23 +5,33 @@
 //! applies the colour matrix and the crop, rotation and mirror properties of the item.
 //!
 //! The decoder reads 8- and 10-bit monochrome, 4:2:0 and 4:2:2 pictures. Alpha items are not read,
-//! and PQ and HLG pictures are refused because they would need tone mapping.
+//! and PQ and HLG pictures are refused because they would need tone mapping. Interlaced pictures are
+//! refused too: a still image has no use for fields, and they need more reference storage.
 
 use heifer_isobmff::boxes::{ColorInfo, ConstructionMethod, Property};
 use heifer_isobmff::{FourCC, HeifFile};
 use image::{RgbaImage, imageops};
 use rust_h264::decoder::{ChromaFormat, Decoder, Frame};
-use rust_h264::nal::{NalUnit, NalUnitType, SpsInfo, parse_avcc, parse_avcc_config, parse_sps_info};
+use rust_h264::nal::{AvccConfig, NalUnit, NalUnitType, SpsInfo, parse_avcc, parse_avcc_config, parse_sps_info};
 
 use crate::error::{Result, XbergError};
-use crate::extraction::image_decode::{ImageDecodeBudget, decoded_byte_count, image_dimension_error};
+use crate::extraction::image_decode::{ImageDecodeBudget, image_dimension_error};
 use crate::security::SecurityLimits;
 
-/// The RGBA image, its copy for a transform and the decoder's planes, as RGBA buffers.
-const AVC_DECODE_BUFFER_COUNT: u64 = 3;
+/// Pixels of a macroblock, which is 16 pixels wide and high.
+const MACROBLOCK_PIXELS: u64 = 256;
+/// What `rust_h264` holds per macroblock beside the planes: 802 bytes of modes, vectors and
+/// deblocking data and one byte of a neighbour map, rounded up.
+const MACROBLOCK_STATE_BYTES: u64 = 816;
+/// `rust_h264` clones the picture so far for each slice but the first, so many small slices are
+/// slow. One slice per macroblock row of an 8K picture is 270.
+const MAX_SLICES: usize = 512;
+/// Copies of the largest NAL unit that live at once: its payload, the slice plan's and two bit
+/// readers'.
+const NAL_COPIES: u64 = 4;
 /// MIAF allows one `clap`, one `irot` and one `imir` per item. Each one copies the image.
 const MAX_TRANSFORMS: usize = 3;
-/// `matrix_coefficients` of a bitstream that does not name its matrix.
+/// `transfer_characteristics` or `matrix_coefficients` of a file that does not name them.
 const UNSPECIFIED: u16 = 2;
 
 fn invalid(reason: impl std::fmt::Display) -> XbergError {
@@ -71,7 +81,7 @@ pub(crate) struct AvcPicture<'a> {
     size: (u32, u32),
     displayed_size: (u32, u32),
     transforms: Vec<Transform>,
-    /// Colour description of the container (`nclx`), which overrides that of the bitstream.
+    /// Colour description of the container (`nclx`).
     coding: Option<Coding>,
 }
 
@@ -89,7 +99,8 @@ impl AvcPicture<'_> {
     }
 
     /// Bound direct extents before asking the parser to borrow or concatenate them.
-    fn payload(&self, config_len: usize, limits: &SecurityLimits) -> Result<std::borrow::Cow<'_, [u8]>> {
+    /// Returns the data with the encoded bytes that stay live during the decode.
+    fn payload(&self, config_len: usize, limits: &SecurityLimits) -> Result<(std::borrow::Cow<'_, [u8]>, u64)> {
         let file_size = self.file.file_size();
         let loc = self
             .file
@@ -122,47 +133,30 @@ impl AvcPicture<'_> {
         } else {
             0
         };
-        // Input, retained avcC property, parameter sets, and one sample NAL at a time.
+        // Input, retained avcC property, parameter sets, and the copies of one sample NAL at a time.
         let nal_index_bytes = (31 + 255 + 4) * std::mem::size_of::<NalUnit<'_>>() as u64;
         let encoded_bytes = file_size
             .saturating_add((config_len as u64).saturating_mul(2))
             .saturating_add(nal_index_bytes)
             .saturating_add(concat_bytes)
-            .saturating_add(payload_size.max(extent_bytes));
+            .saturating_add(payload_size.saturating_mul(NAL_COPIES).max(extent_bytes));
         ImageDecodeBudget::from_security_limits(limits).validate(self.size.0, self.size.1, encoded_bytes)?;
-        self.file.item_data(self.file.primary_id).map_err(container_error)
+        let data = self.file.item_data(self.file.primary_id).map_err(container_error)?;
+        Ok((data, encoded_bytes))
     }
 
-    /// Decode to opaque RGBA8 pixels. Encoded material and coded image size are checked separately.
+    /// Decode to opaque RGBA8 pixels. The budget covers the encoded material, and with it the
+    /// coded size that the bitstream declares, which can be larger than the size in the container.
     pub(crate) fn decode_rgba8(&self, limits: &SecurityLimits) -> Result<RgbaImage> {
         let config_bytes = self.config()?;
-        let payload = self.payload(config_bytes.len(), limits)?;
+        let (payload, encoded_bytes) = self.payload(config_bytes.len(), limits)?;
         let config = parse_avcc_config(config_bytes).map_err(invalid)?;
-        let mut coding = self.coding;
-        let mut decoder = Decoder::new();
-        let mut frame = None;
-        let mut feed = |unit: &NalUnit<'_>| {
-            if unit.nal_unit_type == NalUnitType::Sps {
-                let info = parse_sps_info(unit).map_err(invalid)?;
-                validate_coded_size(&info, limits)?;
-                coding.get_or_insert_with(|| bitstream_coding(&info));
-            }
-            retain_primary_frame(&mut frame, decoder.decode_nal(unit).map_err(invalid)?)
-        };
-        for unit in config.sps_nals.iter().chain(&config.pps_nals) {
-            feed(unit)?;
-        }
-        let mut rest = payload.as_ref();
-        while !rest.is_empty() {
-            let (framed, next) = next_avcc_unit(rest, config.length_size)?;
-            for unit in parse_avcc(framed, config.length_size) {
-                feed(&unit)?;
-            }
-            rest = next;
-        }
-        retain_primary_frame(&mut frame, decoder.flush())?;
-        let frame = frame.ok_or_else(|| invalid("the item holds no picture"))?;
-        let mut image = frame_to_rgba(&frame, self.size, ycbcr_matrix(coding)?)?;
+        let sps = sequence_parameters(&config)?;
+        let frame = decode_picture(&config, &sps, &payload, encoded_bytes, limits)?;
+        drop(payload);
+        let matrix = ycbcr_matrix(resolve_coding(self.coding, &sps))?;
+        let mut image = frame_to_rgba(&frame, self.size, matrix)?;
+        drop(frame);
         for transform in &self.transforms {
             image = match *transform {
                 Transform::Crop { x, y, width, height } => imageops::crop_imm(&image, x, y, width, height).to_image(),
@@ -178,14 +172,88 @@ impl AvcPicture<'_> {
     }
 }
 
-fn retain_primary_frame(frame: &mut Option<Frame>, decoded: Option<Frame>) -> Result<()> {
-    if let Some(decoded) = decoded {
-        if frame.is_some() {
-            return Err(invalid("the primary item holds more than one picture"));
+/// The sequence parameters of an item. An item is one picture, so all its sets must agree.
+fn sequence_parameters(config: &AvccConfig<'_>) -> Result<SpsInfo> {
+    let mut sets = config.sps_nals.iter().map(|unit| parse_sps_info(unit).map_err(invalid));
+    let first = sets.next().ok_or_else(|| invalid("missing sequence parameter set"))??;
+    for other in sets {
+        if other? != first {
+            return Err(invalid("the sequence parameter sets differ"));
         }
-        *frame = Some(decoded);
     }
-    Ok(())
+    if !first.progressive {
+        return Err(invalid("interlaced pictures are not supported"));
+    }
+    Ok(first)
+}
+
+/// Decode the only picture of an item.
+fn decode_picture(
+    config: &AvccConfig<'_>,
+    sps: &SpsInfo,
+    data: &[u8],
+    encoded_bytes: u64,
+    limits: &SecurityLimits,
+) -> Result<Frame> {
+    validate_coded_size(sps, encoded_bytes, limits)?;
+    validate_single_picture(data, config.length_size)?;
+
+    let mut decoder = Decoder::new();
+    for unit in config.sps_nals.iter().chain(&config.pps_nals) {
+        decoder.decode_nal(unit).map_err(invalid)?;
+    }
+    let mut rest = data;
+    while !rest.is_empty() {
+        let (framed, next) = next_avcc_unit(rest, config.length_size)?;
+        rest = next;
+        for unit in parse_avcc(framed, config.length_size) {
+            if unit.nal_unit_type == NalUnitType::Sps && parse_sps_info(&unit).map_err(invalid)? != *sps {
+                return Err(invalid("the sequence parameter sets differ"));
+            }
+            // A frame before the flush means that a second picture has begun. ~keep
+            if decoder.decode_nal(&unit).map_err(invalid)?.is_some() {
+                return Err(several_pictures());
+            }
+        }
+    }
+    decoder.flush().ok_or_else(no_picture)
+}
+
+fn no_picture() -> XbergError {
+    invalid("the item holds no picture")
+}
+
+fn several_pictures() -> XbergError {
+    invalid("the item holds more than one picture")
+}
+
+/// Check that the slices of an item form one picture, before any is decoded.
+fn validate_single_picture(data: &[u8], nal_length_size: usize) -> Result<()> {
+    let (mut slices, mut pictures) = (0, 0);
+    let mut rest = data;
+    while !rest.is_empty() {
+        let (framed, next) = next_avcc_unit(rest, nal_length_size)?;
+        rest = next;
+        let [header, first, ..] = &framed[nal_length_size..] else {
+            continue;
+        };
+        if !matches!(
+            NalUnitType::from(header & 0x1f),
+            NalUnitType::Slice | NalUnitType::SliceIdr
+        ) {
+            continue;
+        }
+        slices += 1;
+        // A slice starts with `first_mb_in_slice` in Exp-Golomb code: 0, the start of a picture,
+        // is a single 1 bit. ~keep
+        pictures += usize::from(first & 0x80 != 0);
+    }
+    match pictures {
+        0 => Err(no_picture()),
+        1 if slices <= MAX_SLICES => Ok(()),
+        1 => Err(invalid("too many slices")),
+        _ => Err(several_pictures()),
+    }
 }
 
 /// The primary image of a HEIF file if it is an `avc1` item. `None` leaves the file, and any
@@ -301,35 +369,69 @@ fn next_avcc_unit(data: &[u8], length_size: usize) -> Result<(&[u8], &[u8])> {
     data.split_at_checked(end).ok_or_else(truncated)
 }
 
-/// Check the coded size, before the bitstream's own crop, that the decoder allocates.
-fn validate_coded_size(sps: &SpsInfo, limits: &SecurityLimits) -> Result<()> {
+/// Check the memory for the coded size, before the bitstream's own crop, that the decoder
+/// allocates.
+fn validate_coded_size(sps: &SpsInfo, encoded_bytes: u64, limits: &SecurityLimits) -> Result<()> {
     let (width, height) = (sps.coded_width, sps.coded_height);
-    let bytes = decoded_byte_count(width, height, u64::from(image::ColorType::Rgba8.bytes_per_pixel()))?
-        .checked_mul(AVC_DECODE_BUFFER_COUNT)
+    let bytes = decode_live_bytes(sps, encoded_bytes)
         .ok_or_else(|| image_dimension_error(width, height, u64::MAX, u64::MAX))?;
     ImageDecodeBudget::from_security_limits(limits).validate(width, height, bytes)
 }
 
-/// Range and transfer are independent of whether the bitstream names a colour matrix.
-fn bitstream_coding(sps: &SpsInfo) -> Coding {
-    Coding {
-        transfer: u16::from(sps.transfer),
-        matrix: u16::from(sps.matrix),
-        full_range: sps.full_range,
+/// Peak memory of a decode with `encoded_bytes` of live input. `None` is an overflow.
+fn decode_live_bytes(sps: &SpsInfo, encoded_bytes: u64) -> Option<u64> {
+    let sample_bytes = if sps.bit_depth_luma > 8 { 2 } else { 1 };
+    // The decoder gives a monochrome picture 4:2:0 chroma planes. ~keep
+    let samples = if sps.chroma_format == 2 {
+        2 * MACROBLOCK_PIXELS
+    } else {
+        MACROBLOCK_PIXELS + MACROBLOCK_PIXELS / 2
+    };
+    let planes = samples * sample_bytes;
+    // The decoder holds the picture and either its backup, taken before each further slice, or
+    // at the end the copy kept as a reference and the cropped output. ~keep
+    let decoder = 3 * planes + 2 * MACROBLOCK_STATE_BYTES;
+    // Then the decoder is gone, and a transform copies the RGBA image. ~keep
+    let conversion = planes + 2 * 4 * MACROBLOCK_PIXELS;
+    let macroblocks = u64::from(sps.coded_width / 16).checked_mul(u64::from(sps.coded_height / 16))?;
+    macroblocks
+        .checked_mul(decoder.max(conversion))?
+        .checked_add(encoded_bytes)
+}
+
+/// The colour description of the container, with what it leaves unspecified, or all of it
+/// without an `nclx` property, taken from the bitstream. heifer reads HEVC items the same way.
+fn resolve_coding(container: Option<Coding>, sps: &SpsInfo) -> Coding {
+    let (transfer, matrix) = (u16::from(sps.transfer), u16::from(sps.matrix));
+    match container {
+        Some(coding) => Coding {
+            transfer: if coding.transfer == UNSPECIFIED {
+                transfer
+            } else {
+                coding.transfer
+            },
+            matrix: if coding.matrix == UNSPECIFIED {
+                matrix
+            } else {
+                coding.matrix
+            },
+            full_range: coding.full_range,
+        },
+        None => Coding {
+            transfer,
+            matrix,
+            full_range: sps.full_range,
+        },
     }
 }
 
-/// The matrix of a colour description, or the MIAF default (full-range BT.601) without one.
-fn ycbcr_matrix(coding: Option<Coding>) -> Result<YcbcrMatrix> {
+/// The matrix of a colour description. An unspecified matrix is BT.601.
+fn ycbcr_matrix(coding: Coding) -> Result<YcbcrMatrix> {
     let Coding {
         transfer,
         matrix,
         full_range,
-    } = coding.unwrap_or(Coding {
-        transfer: UNSPECIFIED,
-        matrix: 6,
-        full_range: true,
-    });
+    } = coding;
     if matches!(transfer, 16 | 18) {
         return Err(invalid("HDR pictures are not supported"));
     }
