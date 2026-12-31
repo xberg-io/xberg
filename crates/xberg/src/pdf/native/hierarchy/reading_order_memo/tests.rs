@@ -338,7 +338,7 @@ fn each_page_is_ordered_once_across_the_table_and_structure_passes() {
 
     assert_eq!(tables.0.len(), 2, "one table segment list per page");
     assert!(
-        tables.0.iter().all(|page| !page.is_empty()),
+        tables.0.iter().all(|page| !page.segments.is_empty()),
         "both pages must carry text, got {:?}",
         tables.0
     );

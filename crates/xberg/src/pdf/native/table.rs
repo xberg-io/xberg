@@ -36,6 +36,7 @@ mod nested_candidates;
 mod open_columns;
 mod pass_bounds;
 mod repair_index;
+pub(super) mod repeated_numeric_halves;
 pub(crate) mod repeated_schema_header;
 pub(crate) mod scripts;
 mod source_columns;
@@ -1228,7 +1229,7 @@ pub(crate) fn extract_tables_heuristic(
         return Ok(nothing_returned(Vec::new()));
     }
 
-    let (per_page_segments, used_structure_tree) = crate::pdf::native::hierarchy::extract_all_segments_for_tables(
+    let (mut per_page_segments, used_structure_tree) = crate::pdf::native::hierarchy::extract_all_segments_for_tables(
         doc,
         artifacts,
         |page_idx| skip_pages.contains(&((page_idx + 1) as u32)),
@@ -1257,9 +1258,10 @@ pub(crate) fn extract_tables_heuristic(
         }
         let _page_span = tracing::debug_span!("xberg.pdf.heuristic_tables_page", page_index = page_idx).entered();
 
-        let Some(segments) = per_page_segments.get(page_idx) else {
+        let Some(page) = per_page_segments.get_mut(page_idx) else {
             continue;
         };
+        let segments = &page.segments;
         if segments.is_empty() {
             continue;
         }
@@ -1346,6 +1348,28 @@ pub(crate) fn extract_tables_heuristic(
                 .map(|(table, (grid, complete_table))| (table, grid, complete_table))
                 .collect();
         }
+        let mut source_capture = page.source_order.take();
+        let source_order = std::cell::OnceCell::new();
+        let page_tables = page_tables.into_iter().flat_map(|(table, grid, complete)| {
+            if source_frame
+                && !used_structure_tree
+                && !lifted_frame
+                && !turned_page
+                && !complete
+                && grid.is_none()
+                && let Some([left, right]) = repeated_numeric_halves::split(&table, &words, page_height, || {
+                    source_order
+                        .get_or_init(|| source_capture.take().map(|capture| capture.in_table_frame(page_height)))
+                        .as_ref()
+                })
+            {
+                [Some((left, None, false)), Some((right, None, false))]
+            } else {
+                [Some((table, grid, complete)), None]
+            }
+            .into_iter()
+            .flatten()
+        });
         for (mut table, grid, complete_table) in page_tables {
             // A box computed from turned words is in their upright frame: map it back to the
             // page. A lifted frame's box that cannot be mapped names no page area, and
@@ -1372,7 +1396,7 @@ pub(crate) fn extract_tables_heuristic(
         completed,
         scripts: table_scripts,
         hierarchy_segments: ExtractedHierarchySegments {
-            pages: per_page_segments,
+            pages: per_page_segments.into_iter().map(|page| page.segments).collect(),
             used_structure_tree,
         },
     })
@@ -10059,11 +10083,12 @@ mod tests {
         )
         .unwrap();
         let page_height = segments[0]
+            .segments
             .iter()
             .map(|s| s.y + s.height)
             .fold(0.0_f32, f32::max)
             .max(792.0);
-        let words = crate::pdf::table_reconstruct::project_segment_words(&segments[0], page_height, None);
+        let words = crate::pdf::table_reconstruct::project_segment_words(&segments[0].segments, page_height, None);
         let regions = cluster_words_into_vertical_regions(&words);
         let paths = doc.doc.extract_paths(0).unwrap();
         let counts = horizontal_rules_for_regions(&paths, &regions, page_height);

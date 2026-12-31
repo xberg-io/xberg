@@ -142,7 +142,9 @@ impl<'doc> TextExtractor<'doc> {
             let copy = self.spans.clone();
             let interpreted = std::mem::replace(&mut self.spans, copy);
             self.preserve_script_baselines = true;
+            let source_order = self.unordered_fold_sequences.take();
             let preserved = self.finish_text_spans();
+            self.unordered_fold_sequences = source_order;
             self.spans = interpreted;
             self.preserve_script_baselines = false;
             (self.finish_text_spans(), preserved)
