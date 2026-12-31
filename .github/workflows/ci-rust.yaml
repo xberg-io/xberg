@@ -1,59 +1,307 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  short-scanned-table-proof:
+    name: Exact short scanned table routing
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6070-short-cells-current-main' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BASELINE: c449b8cbbb9c62c516792b9f267932f18e22821c
+      BASELINE_TREE: 046afc1a44e68df734247a558c734f98820b3fbb
+      PRODUCT: eb51fcdc034ea2e25b1147ad91b0e22dcf9ba55b
+      PRODUCT_TREE: 45f8c926b17398e3e408cd2c1ef3dca90e9ba6c8
+      FIXTURE_DIR: scripts/ci/rust/fixtures/6070
+      CLI_FEATURES: ocr,heic,xberg/bundle-tessdata-eng
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact candidate and main
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASELINE"
+          test "$(git rev-parse "$BASELINE^{tree}")" = "$BASELINE_TREE"
+          diff -u <(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/extractors/pdf/outline_ocr.rs
+          crates/xberg/src/extractors/pdf/outline_ocr/uncovered.rs
+          crates/xberg/src/extractors/pdf/outline_ocr/uncovered/row_matching_tests.rs
+          crates/xberg/src/extractors/pdf/outline_ocr/uncovered_tests.rs
+          crates/xberg/src/extractors/pdf/outline_ocr/uncovered_tests/short_cell_tests.rs
+          scripts/ci/rust/fixtures/6070/body_typed.pdf
+          scripts/ci/rust/fixtures/6070/six_digit_typed.pdf
+          scripts/ci/rust/fixtures/6070/table.pdf
+          scripts/ci/rust/fixtures/6070/table_typed.pdf
+          scripts/ci/rust/fixtures/6070/unruled_typed.pdf
+          PATHS
+          ) <(git diff --name-only "$BASELINE" HEAD)
+          printf 'baseline=%s baseline_tree=%s original_pr=%s projected_product_tree=%s features=%s\n' \
+            "$BASELINE" "$BASELINE_TREE" "$PRODUCT" "$PRODUCT_TREE" "$CLI_FEATURES"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: short-scanned-table-proof
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Verify the five pinned synthetic reporter inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixtures="$RUNNER_TEMP/6077-fixtures"
+          mkdir "$fixtures"
+          cp "$FIXTURE_DIR"/{table,table_typed,unruled_typed,body_typed,six_digit_typed}.pdf "$fixtures/"
+          (
+            cd "$fixtures"
+            sha256sum --check <<'PINS'
+          94221f9cfe7f819b03464c1a69fbd98b4befba7a18c754bfbd041bc6faf3fb82  table.pdf
+          7d1caf7ae6356ba58440bd428cddde42032147c6f515c48f9b09e5b681906b39  table_typed.pdf
+          84164c2a0bdeedb80b00692542e581e86cb798e37cf8a635b7bf98df3d825c76  unruled_typed.pdf
+          f659d864fe6e01b888f621cf4c6e0d2b87204927cfe71edab24816bbbd4c4201  body_typed.pdf
+          fdf041e432254d58aba2ed0d91790a04de05b07d6bd65424ed2c882764176432  six_digit_typed.pdf
+          PINS
+          )
+          echo 'The reported two-table variant has no pinned generator or fixture and is outside this receipt.'
+
+      - name: Build distinct CLIs from the exact business source
+        id: cli
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_cli() {
+            local role=$1 revision=$2 tree=$3 source target
+            source="$RUNNER_TEMP/6077-$role-source"
+            target="$RUNNER_TEMP/6077-$role-target"
+            git worktree add --detach "$source" "$revision"
+            test "$(git -C "$source" rev-parse HEAD)" = "$revision"
+            if [[ "$role" == candidate ]]; then
+              git -C "$source" restore --source="$BASELINE" --staged --worktree -- .github/workflows/ci-rust.yaml
+              git -C "$source" rm -- "$FIXTURE_DIR"/{table,table_typed,unruled_typed,body_typed,six_digit_typed}.pdf
+            fi
+            test "$(git -C "$source" write-tree)" = "$tree"
+            git -C "$source" diff --quiet
+            (
+              cd "$source"
+              export CARGO_TARGET_DIR="$target"
+              cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
+              cp "$target/debug/xberg" "$RUNNER_TEMP/6077-$role"
+              if [[ "$role" == baseline ]]; then cargo clean --target-dir "$target"; fi
+            )
+            sha256sum "$RUNNER_TEMP/6077-$role"
+          }
+          build_cli baseline "$BASELINE" "$BASELINE_TREE"
+          build_cli candidate "$GITHUB_SHA" "$PRODUCT_TREE"
+          if cmp -s "$RUNNER_TEMP/6077-baseline" "$RUNNER_TEMP/6077-candidate"; then
+            echo 'Expected different baseline and candidate executables.' >&2
+            exit 1
+          fi
+
+      - name: Stage the pinned English pack
+        id: tessdata
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/6077-tessdata"
+          mkdir "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Qualify the exact candidate outline and drawn-letter regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/6077-candidate-source"
+          test "$(git write-tree)" = "$PRODUCT_TREE"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/6077-candidate-target"
+          features=pdf,ocr,tokio-runtime,bundle-tessdata-eng
+          unit="$RUNNER_TEMP/6077-outline.log"
+          public="$RUNNER_TEMP/6077-drawn.log"
+          unit_status=0
+          public_status=0
+          cargo test --locked -p xberg --no-default-features --features "$features" \
+            --lib extractors::pdf::outline_ocr > "$unit" 2>&1 || unit_status=$?
+          cargo test --locked -p xberg --no-default-features --features "$features" \
+            --test pdf_drawn_letters_4790 > "$public" 2>&1 || public_status=$?
+          printf 'outline_exit=%s drawn_letters_exit=%s\n' "$unit_status" "$public_status"
+          awk '
+            /^running [0-9]+ tests?$/ || /^test result: (ok|FAILED)\./ { print }
+            match($0, /^error\[E[0-9]+\]:/) { print "compiler_code=" substr($0, 7, RLENGTH - 8) }
+            /^error: could not compile / { print "cargo_compile_failed=true" }
+          ' "$unit" "$public"
+          test "$unit_status" -eq 0
+          test "$public_status" -eq 0
+          grep -q '^test result: ok\. 158 passed; 0 failed; 0 ignored;' "$unit"
+          grep -q '^test result: ok\. 9 passed; 0 failed; 0 ignored;' "$public"
+          short_cases="$(grep -Ec '^test .*short_cell_tests::.* \.\.\. ok$' "$unit" || true)"
+          printf 'short_cell_cases=%s/10\n' "$short_cases"
+          test "$short_cases" -eq 10
+          for name in \
+            alternating_missing_cells_keep_the_scan_with_repeated_full_rows \
+            two_full_rows_cannot_certify_alternating_missing_cells \
+            repeated_short_cell_rows_add_the_scanned_page_beside_native_text \
+            short_vector_groups_over_a_fully_covered_scanned_table_do_not_prove_a_scan \
+            opposite_polarity_decoration_preserves_uncovered_drawn_text_evidence \
+            one_polarity_must_supply_both_rows_and_marks_for_the_native_allowance; do
+            grep -q "^test .*::${name} \.\.\. ok$" "$unit"
+          done
+
+      - name: Report routing, recognition and Force parity for twenty reads
+        if: always() && steps.cli.outcome == 'success' && steps.tessdata.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP" <<'PY'
+          from collections import Counter
+          import hashlib
+          from itertools import product
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          folder = Path(sys.argv[1])
+          cases = {
+              "table": (1, False, False),
+              "table_typed": (1, True, True),
+              "unruled_typed": (1, True, True),
+              "body_typed": (1, True, True),
+              "six_digit_typed": (1001, True, False),
+          }
+          observations = {}
+          failures = Counter()
+          numeric_issues = {}
+          for case, (scale, typed, baseline_misses) in cases.items():
+              expected = Counter((101 + index * 27) * scale for index in range(32))
+              permitted = expected.copy()
+              if scale == 1:
+                  permitted -= Counter({722: 1})
+                  permitted[122] += 1
+              for role, mode in product(("baseline", "candidate"), ("auto", "force")):
+                  tag = f"fixture={case} revision={role} mode={mode}"
+                  try:
+                      record = subprocess.run(
+                          [
+                              str(folder / f"6077-{role}"), "extract",
+                              str(folder / "6077-fixtures" / f"{case}.pdf"),
+                              "--format", "json", "--no-cache", "--no-config-discovery", "--ocr-mode", mode,
+                          ],
+                          check=False, capture_output=True, timeout=180,
+                      )
+                      if record.returncode:
+                          print(f"{tag} cli_exit={record.returncode}", flush=True)
+                          continue
+                      payload = json.loads(record.stdout)["result"]
+                      text, method = payload["content"], payload["extraction_method"]
+                      if not isinstance(text, str) or method not in ("native", "mixed", "ocr"):
+                          raise TypeError("invalid extraction result")
+                      numbers = Counter(int(token) for token in re.findall(r"\b[0-9]+\b", text))
+                  except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+                      print(f"{tag} invalid_read={type(error).__name__}", flush=True)
+                      continue
+                  labels = text.count("Zephyr bulletin")
+                  digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                  observations[case, role, mode] = (labels, numbers, digest)
+                  absent = role == "baseline" and mode == "auto" and baseline_misses
+                  route_ok = method == "native" if absent else method in ("ocr", "mixed")
+                  label_ok = labels == int(typed)
+                  numeric_ok = not numbers if absent else numbers in (expected, permitted)
+                  failures["route_or_label"] += int(not (route_ok and label_ok))
+                  failures["strict_numeric"] += int(not numeric_ok)
+                  matches = (numbers & expected).total()
+                  repeats = sum(max(0, numbers[key] - count) for key, count in expected.items())
+                  extras = sum(count for key, count in numbers.items() if key not in expected)
+                  if not numeric_ok:
+                      numeric_issues[case, role, mode] = (32 - matches, repeats, extras)
+                  print(
+                      f"{tag} method={method} route_ok={route_ok} label={labels} label_ok={label_ok} "
+                      f"numbers={numbers.total()} source_matches={matches} missing_source={32 - matches} "
+                      f"repeated_source={repeats} nonreference_extras={extras} strict_numeric={numeric_ok} "
+                      f"content_sha256={digest}",
+                      flush=True,
+                  )
+
+          for (case, role, mode), (missing, repeats, extras) in numeric_issues.items():
+              if role == "baseline":
+                  category = "baseline_deviation"
+              else:
+                  old = observations.get((case, "baseline", "force"))
+                  new = observations[case, role, mode]
+                  inherited = (
+                      old is not None and (case, "baseline", "force") in numeric_issues
+                      and old[1] == new[1] and missing == repeats == 0 and extras > 0
+                  )
+                  category = "inherited_extra_tokens" if inherited else "other_candidate_numeric_failure"
+              failures[category] += 1
+              print(f"fixture={case} revision={role} mode={mode} numeric_attribution={category}")
+
+          def equal(old, new, *, text):
+              if old is None or new is None:
+                  return False
+              return old == new if text else old[:2] == new[:2]
+
+          for case, (_, _, baseline_misses) in cases.items():
+              old = observations.get((case, "baseline", "force"))
+              new = observations.get((case, "candidate", "force"))
+              parity = equal(old, new, text=True)
+              failures["force_text_number_label_parity"] += int(not parity)
+              print(f"fixture={case} exact_old_new_force_text_number_label={parity}")
+              if not baseline_misses:
+                  old_auto = observations.get((case, "baseline", "auto"))
+                  new_auto = observations.get((case, "candidate", "auto"))
+                  parity = equal(old_auto, new_auto, text=False)
+                  failures["established_auto_control"] += int(not parity)
+                  print(f"fixture={case} established_auto_number_label_unchanged={parity}")
+
+          ruled_auto = observations.get(("table_typed", "candidate", "auto"))
+          ruled_force = observations.get(("table_typed", "candidate", "force"))
+          ruled_parity = equal(ruled_auto, ruled_force, text=True)
+          print(f"fixture=table_typed exact_candidate_auto_force_text_number_label={ruled_parity}")
+          complete = len(observations) == 20
+          route_pass = complete and failures["route_or_label"] == 0
+          parity_pass = (
+              complete and ruled_parity and failures["force_text_number_label_parity"] == 0
+              and failures["established_auto_control"] == 0
+          )
+          numeric_pass = complete and failures["strict_numeric"] == 0
+          summary = (
+              f"Short scanned table reads: {len(observations)}/20. "
+              f"Routing and labels: {route_pass}. CLI parity controls: {parity_pass}. "
+              f"Strict numeric oracle: {numeric_pass} ({failures['strict_numeric']} failed reads). "
+              f"Baseline deviations: {failures['baseline_deviation']}. "
+              f"Candidate inherited extra-token reads: {failures['inherited_extra_tokens']}. "
+              f"Other candidate numeric failures: {failures['other_candidate_numeric_failure']}."
+          )
+          print(summary)
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as report:
+              report.write(summary + "\n\n")
+              report.write("The original two-table observation has no pinned fixture and was not measured.\n")
+          if not (complete and route_pass and parity_pass and numeric_pass):
+              sys.exit(1)
+          PY
