@@ -609,26 +609,33 @@ fn reconstruct_cleaned_table_with_caption(
     // read keeps its rows as text for the same reason. ~keep
     let keeps_boxes_as_read =
         config.psm == TessPageSegMode::PSM_SPARSE_TEXT as u8 || config.psm == TessPageSegMode::PSM_SINGLE_BLOCK as u8;
-    let grid = |boxes: &[HocrWord]| {
+    let grid = |boxes: &[HocrWord], pass| {
         let (mut table, mut column_positions) =
-            reconstruct_table_with_columns(boxes, config.table_column_threshold, config.table_row_threshold_ratio);
+            crate::table_core::producer_cell_proof::during_engine_reconstruction(pass, || {
+                reconstruct_table_with_columns(boxes, config.table_column_threshold, config.table_row_threshold_ratio)
+            });
+        let raw_columns = table.first().map_or(0, Vec::len);
         let caption_dropped = drop_leading_caption_row(&mut table);
         merge_disjoint_numeric_columns(&mut table, &mut column_positions, median_word_height(words));
+        tracing::debug!(target: "xberg::pdf::ocr::producer_cell_proof",
+            rows = table.len(), raw_columns, columns = table.first().map_or(0, Vec::len),
+            caption_dropped, "engine cleaned grid");
         (table, column_positions, caption_dropped)
     };
-    let as_read = grid(words);
+    let as_read = grid(words, "as_read");
     if keeps_boxes_as_read {
+        tracing::debug!(target: "xberg::pdf::ocr::producer_cell_proof", widened = false, "engine chosen reconstruction");
         return as_read;
     }
-    let widened = grid(&phrase_gaps::close_phrase_gaps(words));
+    let widened = grid(&phrase_gaps::close_phrase_gaps(words), "widened");
     // Widening can turn two columns of prose into a grid that passes as a table. It may only tidy a
     // table the boxes as read already prove, or join the split labels of a grid whose other columns
     // all hold values: split labels alone make such a table read as running text. ~keep
-    if phrase_gaps::labels_value_columns(&widened.0) || (proves_a_table(&as_read.0) && proves_a_table(&widened.0)) {
-        widened
-    } else {
-        as_read
-    }
+    let choose_widened =
+        phrase_gaps::labels_value_columns(&widened.0) || (proves_a_table(&as_read.0) && proves_a_table(&widened.0));
+    tracing::debug!(target: "xberg::pdf::ocr::producer_cell_proof",
+        widened = choose_widened, "engine chosen reconstruction");
+    if choose_widened { widened } else { as_read }
 }
 
 /// Whether table detection accepts `grid`, before any proof that reads the page again.
@@ -1973,6 +1980,8 @@ impl OcrRequest<'_> {
 
         let mut claims_page = false;
         let mut of_whole_scan = false;
+        let reconstructed_rows = table.len();
+        let reconstructed_columns = table.first().map_or(0, Vec::len);
         let verdict = accept_region_cells(table, |table| {
             #[cfg(feature = "pdf")]
             let grid = self.prove_region_grid(table, &region, detection, single_region, small_candidate);
@@ -2011,6 +2020,10 @@ impl OcrRequest<'_> {
         // A later step can add a dot leader of the same row to a cell. The record of the table is
         // made after that step, from the final cells, so it holds the leader or is not complete. ~keep
         let cleaning_changed_a_word = !recognition_orientation::exact_inventory(&region.words, &cleaned);
+        tracing::debug!(target: "xberg::pdf::ocr::producer_cell_proof",
+            reconstructed_rows, reconstructed_columns, rows = cleaned.len(),
+            columns = cleaned.first().map_or(0, Vec::len), took_second_read_word, of_whole_scan,
+            cleaning_changed_a_word, "engine final grid");
         outcome.text_not_of_region = took_second_read_word || of_whole_scan || cleaning_changed_a_word;
         outcome.mark_words = mark_words;
         outcome.table = Some(OcrTable {

@@ -10,6 +10,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) mod overlap;
+pub(crate) mod producer_cell_proof;
 pub(crate) mod word_spacing;
 
 use overlap::{
@@ -1847,6 +1848,29 @@ fn assign_grouped_words_to_cells<'a>(
         }
     }
 
+    if let Some(pass) = producer_cell_proof::engine_reconstruction() {
+        let inputs = groups.iter().flat_map(|(_, words)| words.iter().copied());
+        let bands = row_positions.iter().map(|&center| {
+            let half = median_height / 2;
+            (
+                f64::from(center.saturating_sub(half)),
+                f64::from(center.saturating_add(half)),
+            )
+        });
+        producer_cell_proof::record(
+            "engine",
+            pass,
+            inputs,
+            &table,
+            |word| {
+                (
+                    word.text.as_str(),
+                    [word.left, word.top, word.right(), word.bottom()].map(f64::from),
+                )
+            },
+            bands,
+        );
+    }
     finish_cell_assignment(table)
 }
 

@@ -321,8 +321,38 @@ fn table_region_outcome(
     }
 
     let assigned = assign_elements_to_best_cells(cell_grid, table_elements, offset.0, offset.1, cell_grid[0].len());
+    let proof = crate::table_core::producer_cell_proof::enabled();
+    if proof {
+        let bands = cell_grid.iter().map(|row| {
+            let top = row.iter().map(|cell| cell.y1 + offset.1).fold(f32::INFINITY, f32::min);
+            let bottom = row
+                .iter()
+                .map(|cell| cell.y2 + offset.1)
+                .fold(f32::NEG_INFINITY, f32::max);
+            (f64::from(top), f64::from(bottom))
+        });
+        crate::table_core::producer_cell_proof::record(
+            "layout",
+            "fitted",
+            table_elements.iter().copied(),
+            &assigned,
+            |element| {
+                let (x, y, width, height) = element.geometry.to_aabb();
+                (element.text.as_str(), [x, y, x + width, y + height].map(f64::from))
+            },
+            bands,
+        );
+    }
     let (cells, markdown) = render_assigned_cells(&assigned, structure);
     let grid = structure_grid(&cells, cell_grid, offset, structure);
+    if proof {
+        tracing::debug!(target: "xberg::pdf::ocr::producer_cell_proof",
+            rows = cells.len(),
+            columns = cells.first().map_or(0, Vec::len),
+            spans = structure.spans.len(),
+            retained_grid = grid.is_some(),
+            "layout grid projection");
+    }
     let word_rows = if retain_word_rows && grid.is_some() {
         printed_word_rows(cell_grid, &assigned, offset.1)
     } else {
