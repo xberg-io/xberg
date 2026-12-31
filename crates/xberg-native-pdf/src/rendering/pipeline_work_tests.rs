@@ -2,7 +2,7 @@
 //! side per path paint, image mask or text show, and once per sampled stop of a shading ramp.
 //! A resolution per glyph, or a cost that grows with the paints before it, overruns the bounds.
 
-use super::{PIPELINE_GS_CLONES, PIPELINE_RESOLUTIONS};
+use super::{PIPELINE_GS_CLONES, PIPELINE_RESOLUTIONS, RenderedImage};
 use crate::document::PdfDocument;
 use crate::rendering::{PageRenderer, RenderOptions};
 
@@ -20,10 +20,14 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
 }
 
 fn document(resources: &str, content: &str, extra: &[Vec<u8>]) -> PdfDocument {
+    document_with_page_entries("", resources, content, extra)
+}
+
+fn document_with_page_entries(page_entries: &str, resources: &str, content: &str, extra: &[Vec<u8>]) -> PdfDocument {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << {resources} >> /Contents 4 0 R >>")
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << {resources} >> /Contents 4 0 R {page_entries} >>")
             .into_bytes(),
         stream("", content.as_bytes()),
     ];
@@ -162,6 +166,146 @@ impl crate::limits::RenderWork for Shared {
         assert_eq!(page, 0);
         self.used.lock().unwrap().push(units);
     }
+}
+
+fn with_work_limit(doc: &PdfDocument, limit: u64) -> (PdfDocument, std::sync::Arc<Shared>) {
+    let shared = std::sync::Arc::new(Shared {
+        limit,
+        used: Default::default(),
+    });
+    let limits = crate::ResourceLimits::default().with_render_work(shared.clone());
+    let limited = PdfDocument::from_bytes_with_limits(doc.source_bytes().to_vec(), limits).expect("the PDF opens");
+    (limited, shared)
+}
+
+fn measured_render(renderer: &mut PageRenderer, doc: &PdfDocument, limit: u64) -> (crate::Result<RenderedImage>, u64) {
+    let (limited, work) = with_work_limit(doc, limit);
+    let result = renderer.render_page(&limited, 0);
+    let charges = work.used.lock().unwrap();
+    let [spent] = charges.as_slice() else {
+        panic!("the render must report work exactly once");
+    };
+    (result, *spent)
+}
+
+fn assert_work_limit(result: crate::Result<RenderedImage>, expected: u64) {
+    assert!(matches!(result, Err(crate::Error::LimitExceeded { limit: "render_work", max, .. }) if max == expected));
+}
+
+fn assert_painted(image: &RenderedImage) {
+    assert_eq!((image.width, image.height), (100, 100));
+    assert!(image.data.chunks_exact(4).any(|pixel| pixel[..3] != [255; 3]));
+}
+
+#[test]
+fn exhausted_document_work_does_not_limit_the_next_unlimited_render() {
+    let doc = document("", "1 0 0 rg 10 10 35 25 re f", &[]);
+    let options = RenderOptions::with_dpi(72).as_raw();
+    let mut renderer = PageRenderer::new(options.clone());
+    let (refused, spent) = measured_render(&mut renderer, &doc, 1);
+    assert_work_limit(refused, 1);
+    assert_eq!(spent, 1);
+
+    let fresh = PageRenderer::new(options).render_page(&doc, 0).expect("fresh render");
+    assert_painted(&fresh);
+    let reused = renderer
+        .render_page(&doc, 0)
+        .expect("unlimited render on the same renderer");
+    assert_eq!(reused.data, fresh.data);
+}
+
+#[test]
+fn stroked_outline_glyphs_keep_their_pixels_at_the_work_limit() {
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec();
+    let doc = document(
+        "/Font << /F 5 0 R >>",
+        "BT /F 24 Tf 1 Tr 1 w 10 20 Td (H) Tj ET",
+        &[font],
+    );
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let ordinary = renderer.render_page(&doc, 0).expect("ordinary stroked glyph");
+    assert_painted(&ordinary);
+    let (render, spent) = measured_render(&mut renderer, &doc, u64::MAX);
+    assert_eq!(render.expect("measured stroked glyph").data, ordinary.data);
+    let (exact, charged) = measured_render(&mut renderer, &doc, spent);
+    assert_eq!(charged, spent);
+    assert_eq!(exact.expect("the measured limit fits").data, ordinary.data);
+    let (refused, charged) = measured_render(&mut renderer, &doc, spent - 1);
+    assert_work_limit(refused, spent - 1);
+    assert_eq!(charged, spent - 1);
+}
+
+#[test]
+fn named_cmyk_images_spend_the_same_work_as_direct_cmyk_images() {
+    let image = |space| {
+        stream(
+            &format!("/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace {space}"),
+            &[0, 255, 255, 0].repeat(4),
+        )
+    };
+    let draw = "q 24 0 0 24 10 10 cm /Picture Do Q";
+    let resources = "/XObject << /Picture 5 0 R >> /ColorSpace << /Ink /DeviceCMYK >>";
+    let direct = document(resources, draw, &[image("/DeviceCMYK")]);
+    let named = document(resources, draw, &[image("/Ink")]);
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let (ordinary, spent) = measured_render(&mut renderer, &direct, u64::MAX);
+    let ordinary = ordinary.expect("direct CMYK image");
+    assert_painted(&ordinary);
+    let (alias, alias_spent) = measured_render(&mut renderer, &named, u64::MAX);
+    assert_eq!(alias.expect("named CMYK image").data, ordinary.data);
+    assert_eq!(alias_spent, spent, "equal CMYK rasters must charge equal sample work");
+    let (exact, charged) = measured_render(&mut renderer, &named, spent);
+    assert_eq!(charged, spent);
+    assert_eq!(exact.expect("the measured limit fits").data, ordinary.data);
+    let (refused, charged) = measured_render(&mut renderer, &named, spent - 1);
+    assert_work_limit(refused, spent - 1);
+    assert_eq!(charged, spent - 1);
+}
+
+#[test]
+fn a_final_knockout_paint_charges_its_surface_without_a_next_operator() {
+    let group = "/Group << /S /Transparency /I true /K true >>";
+    let ending_with_paint = document_with_page_entries(group, "", "0 1 0 rg 0 0 100 100 re f", &[]);
+    let with_no_op = document_with_page_entries(group, "", "0 1 0 rg 0 0 100 100 re f n", &[]);
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let (paint, spent) = measured_render(&mut renderer, &ending_with_paint, u64::MAX);
+    let paint = paint.expect("final knockout fill");
+    assert_painted(&paint);
+    let (control, with_extra_operator) = measured_render(&mut renderer, &with_no_op, u64::MAX);
+    assert_eq!(control.expect("same knockout fill with a no-op").data, paint.data);
+    assert_eq!(with_extra_operator - spent, 400, "only the extra operator adds work");
+    let (exact, charged) = measured_render(&mut renderer, &ending_with_paint, spent);
+    assert_eq!(charged, spent);
+    assert_eq!(exact.expect("the measured limit fits").data, paint.data);
+    let (refused, charged) = measured_render(&mut renderer, &ending_with_paint, spent - 1);
+    assert_work_limit(refused, spent - 1);
+    assert_eq!(charged, spent - 1);
+}
+
+#[test]
+fn a_refused_pattern_charge_prevents_the_tile_blits() {
+    let pattern = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5 /Resources << >>",
+        b"1 0 0 rg 0 0 4 4 re f",
+    );
+    let doc = document(
+        "/Pattern << /P 5 0 R >>",
+        "/Pattern cs /P scn 10 10 30 30 re f",
+        &[pattern],
+    );
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let ordinary = renderer.render_page(&doc, 0).expect("ordinary tiling pattern");
+    assert_painted(&ordinary);
+    let (render, spent) = measured_render(&mut renderer, &doc, u64::MAX);
+    assert_eq!(render.expect("measured tiling pattern").data, ordinary.data);
+    assert!(renderer.tiling_work > 0, "the fixture must run the tile blits");
+    let (exact, charged) = measured_render(&mut renderer, &doc, spent);
+    assert_eq!(charged, spent);
+    assert_eq!(exact.expect("the measured limit fits").data, ordinary.data);
+    let (refused, charged) = measured_render(&mut renderer, &doc, spent - 1);
+    assert_work_limit(refused, spent - 1);
+    assert_eq!(charged, spent - 1);
+    assert_eq!(renderer.tiling_work, 0, "a refused charge must stop before blitting");
 }
 
 /// Two renders of a page take their work from one limit. The one that needs more than the rest fails with no

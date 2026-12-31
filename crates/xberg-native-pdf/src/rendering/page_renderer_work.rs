@@ -421,3 +421,24 @@ fn space_work(doc: &PdfDocument, space: &Object) -> u64 {
         PROFILE_SAMPLE
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glyph_work_saturates_before_the_remaining_budget_is_checked() {
+        let outline = tiny_skia::PathBuilder::from_rect(tiny_skia::Rect::from_xywh(1.0, 1.0, 2.0, 2.0).unwrap());
+        let mut work = GlyphWork {
+            limit: u64::MAX - 1,
+            used: 0,
+            size: (8.0, 8.0),
+            fills: false,
+            stroke: Some((f64::from(f32::MAX), 0.0)),
+            bounds: None,
+        };
+
+        assert!(!work.take(&outline, Transform::identity()));
+        assert_eq!(work.used, u64::MAX);
+    }
+}
