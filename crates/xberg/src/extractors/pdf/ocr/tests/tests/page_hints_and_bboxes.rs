@@ -1644,8 +1644,9 @@ fn heuristically_restructured_ocr_pages_keep_layout_owned_display_math() {
     pages[0][0].is_formula = true;
     assert!(heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &config).is_some());
 
+    pages.truncate(1);
     pages[0][0].layout_class = Some(LayoutHintClass::Formula);
-    assert!(heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &config).is_none());
+    assert!(heuristically_restructured_ocr_pages(&pages, &[1000.0], &[], &config).is_none());
 
     let filtered = ExtractionConfig {
         content_filter: Some(crate::core::config::ContentFilterConfig {
@@ -1654,7 +1655,7 @@ fn heuristically_restructured_ocr_pages_keep_layout_owned_display_math() {
         }),
         ..config
     };
-    let kept = heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &filtered)
+    let kept = heuristically_restructured_ocr_pages(&pages, &[1000.0], &[], &filtered)
         .expect("an explicit furniture filter still assembles the classified paragraphs");
     assert_eq!(
         kept.elements

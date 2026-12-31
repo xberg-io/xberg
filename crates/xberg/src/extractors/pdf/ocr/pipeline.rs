@@ -9311,6 +9311,7 @@ pub(super) fn original_ocr_layout_blocks_reconstruction(
     apply_ocr_layout_content_filter(paragraphs, config);
     crate::pdf::structure::adapters::promote_anchored_ordered_list_sequences(std::slice::from_mut(paragraphs));
     super::document::ocr_paragraphs_already_structured(paragraphs)
+        || super::document::ocr_page_has_layout_formula(paragraphs)
 }
 
 #[cfg(feature = "ocr-pipeline")]

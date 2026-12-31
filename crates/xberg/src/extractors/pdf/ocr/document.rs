@@ -5724,13 +5724,18 @@ pub(super) fn fill_unstructured_ocr_pages(
 
 #[cfg(feature = "ocr-pipeline")]
 pub(super) fn ocr_paragraphs_already_structured(paragraphs: &[crate::pdf::structure::types::PdfParagraph]) -> bool {
+    paragraphs
+        .iter()
+        .any(|paragraph| paragraph.heading_level.is_some() || paragraph.is_list_item)
+}
+
+#[cfg(feature = "ocr-pipeline")]
+pub(super) fn ocr_page_has_layout_formula(paragraphs: &[crate::pdf::structure::types::PdfParagraph]) -> bool {
     use crate::pdf::structure::types::LayoutHintClass;
 
-    paragraphs.iter().any(|paragraph| {
-        paragraph.heading_level.is_some()
-            || paragraph.is_list_item
-            || (paragraph.is_formula && paragraph.layout_class == Some(LayoutHintClass::Formula))
-    })
+    paragraphs
+        .iter()
+        .any(|paragraph| paragraph.is_formula && paragraph.layout_class == Some(LayoutHintClass::Formula))
 }
 
 /// Run the document-global heading/list heuristic
@@ -5749,8 +5754,7 @@ pub(super) fn ocr_paragraphs_already_structured(paragraphs: &[crate::pdf::struct
 ///   byte-identical to before this heuristic existed. The heuristic only ever changes
 ///   `heading_level` / `is_list_item`, which downstream assembly turns into different
 ///   `ElementKind`s -- never touched for `Plain`.
-/// - A paragraph already carries a heading, list item, or display formula from
-///   layout detection (`ocr_doc_to_layout_paragraphs`). That path already recovers
+/// - A paragraph already carries a heading or list item from layout detection (`ocr_doc_to_layout_paragraphs`). That path already recovers
 ///   structure (measured 13/12/13 headings on the reference fixture); re-deriving
 ///   structure from bare segments would discard that classification, not add to it.
 /// - The heuristic itself returns no elements, or errors (logged, not propagated: the
@@ -5790,7 +5794,13 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
         return None;
     }
     let filter = config.content_filter.clone().unwrap_or_default();
-    if pages.iter().any(|page| ocr_paragraphs_already_structured(page)) {
+    let keep_all = pages.iter().any(|page| ocr_paragraphs_already_structured(page))
+        || (pages.iter().any(|page| ocr_page_has_layout_formula(page))
+            && pages
+                .iter()
+                .filter(|page| !page.is_empty())
+                .all(|page| ocr_page_has_layout_formula(page)));
+    if keep_all {
         // A structured page keeps its classification; only an explicit strip makes this
         // pass the one that assembles it. The caller's fallback strips by default.
         if !config
@@ -5825,6 +5835,45 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
         stripped_pages.as_slice()
     } else {
         pages
+    };
+
+    // Keep classified formula pages in their original geometry and order. The
+    // reconstruction still sees all unclassified pages at their original indices.
+    let mut remaining_pages;
+    let mut retained_pages = ahash::AHashMap::new();
+    let mut retained_text = ahash::AHashMap::new();
+    let mut remaining_tables;
+    let (pages, collected_tables) = if pages.iter().any(|page| ocr_page_has_layout_formula(page)) {
+        remaining_pages = pages.to_vec();
+        let mut tables_by_page = ahash::AHashMap::<_, Vec<_>>::new();
+        remaining_tables = Vec::new();
+        for table in collected_tables {
+            if pages
+                .get(table.page_number.saturating_sub(1) as usize)
+                .is_some_and(|page| table.page_number != 0 && ocr_page_has_layout_formula(page))
+            {
+                tables_by_page.entry(table.page_number).or_default().push(table.clone());
+            } else {
+                remaining_tables.push(table.clone());
+            }
+        }
+        for (page_number, paragraphs) in (1u32..).zip(&mut remaining_pages) {
+            if ocr_page_has_layout_formula(paragraphs) {
+                apply_ocr_text_list_fallback(paragraphs);
+                let tables = tables_by_page.remove(&page_number).unwrap_or_default();
+                let doc = crate::pdf::structure::assembly::assemble_single_page_document(
+                    std::mem::take(paragraphs),
+                    &tables,
+                    None,
+                );
+                let text = crate::rendering::render_plain(&doc);
+                retained_text.insert(page_number, text);
+                retained_pages.insert(page_number, doc);
+            }
+        }
+        (remaining_pages.as_slice(), remaining_tables.as_slice())
+    } else {
+        (pages, collected_tables)
     };
 
     let all_page_segments = crate::pdf::structure::adapters::segments_from_ocr_pages(pages);
@@ -5884,6 +5933,7 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
         {
             promote_isolated_title_lines(&mut doc);
             promote_lone_numbered_titles(&mut doc);
+            merge_structured_ocr_pages_into_internal_document(&mut doc, &retained_text, &retained_pages);
             Some(doc)
         }
         Ok(_) => None,
