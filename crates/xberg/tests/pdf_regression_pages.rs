@@ -441,7 +441,10 @@ fn compare_outputs(
                 Err(error) => ("extraction failed".to_string(), error.clone()),
                 Ok(actual) => match std::fs::read_to_string(&path) {
                     Err(e) => (
-                        "snapshot unreadable".to_string(),
+                        format!(
+                            "snapshot unreadable; actual_sha256={}",
+                            hex::encode(Sha256::digest(actual.as_bytes()))
+                        ),
                         format!("read {}: {e}", path.display()),
                     ),
                     Ok(expected) if &expected == actual || matches_a_variant(snapshots, name, actual) => return None,
@@ -1154,6 +1157,25 @@ mod input_checks {
         assert!(details.contains(r#"b-00: line 2: expected "y", actual "z""#));
         assert!(details.contains("... and 3 more"));
         assert!(details.ends_with("regenerate hint"));
+    }
+
+    #[test]
+    fn an_invalid_utf8_snapshot_reports_the_actual_output_digest() {
+        let dir = corpus(&[]);
+        std::fs::write(dir.path().join("a.md"), [0xff]).unwrap();
+        let failures = compare_outputs(&[output("a.pdf", "x\nz")], &list(&[("a.pdf", HASH_A)]), dir.path());
+
+        assert_eq!(failures.len(), 1);
+        let message = report_snapshot_failures("failed", &failures, "regenerate hint");
+        let (inventory, _) = message.split_once("Snapshot failure details:\n").unwrap();
+        assert_eq!(
+            inventory.lines().nth(2).unwrap(),
+            format!(
+                "  a.pdf: snapshot unreadable; \
+                 actual_sha256=8d3286062e9e31701fb6a2d28e04565e842e78f1c4efdefbb3813f442ceae4ba; \
+                 pdf_sha256={HASH_A}"
+            )
+        );
     }
 
     #[test]
