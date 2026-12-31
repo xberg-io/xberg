@@ -220,6 +220,61 @@ async fn requested_ocr_elements_keep_the_whole_document_payload() {
     assert_same_page_payload(&actual, &forced);
 }
 
+fn table_difference_receipt(format: &xberg::OutputFormat, actual: &ExtractedDocument, forced: &ExtractedDocument) {
+    use serde_json::Value;
+    use sha2::{Digest, Sha256};
+
+    let digest = |value: &Value| hex::encode(Sha256::digest(serde_json::to_vec(value).unwrap()));
+    let compare = |scope: &str, index: usize, actual: &xberg::types::Table, forced: &xberg::types::Table| {
+        let left = serde_json::to_value(actual).unwrap();
+        let right = serde_json::to_value(forced).unwrap();
+        let left_fields = left.as_object().unwrap();
+        let right_fields = right.as_object().unwrap();
+        let differing = left_fields
+            .keys()
+            .chain(right_fields.keys())
+            .filter(|field| left_fields.get(*field) != right_fields.get(*field))
+            .collect::<std::collections::BTreeSet<_>>();
+        let first = differing.first().map_or("none", |field| field.as_str());
+        eprintln!(
+            "proof5988 table format={format:?} scope={scope} index={index} equal={} first={} differing_count={} actual_rows={} forced_rows={} actual_id={} forced_id={} actual_grid={} forced_grid={}",
+            u8::from(left == right),
+            first,
+            differing.len(),
+            actual.cells.len(),
+            forced.cells.len(),
+            digest(&left["table_id"]),
+            digest(&right["table_id"]),
+            digest(&left["cells"]),
+            digest(&right["cells"]),
+        );
+    };
+    eprintln!(
+        "proof5988 route format={format:?} actual={:?} forced={:?} actual_pages={} forced_pages={} actual_tables={} forced_tables={}",
+        actual.extraction_method,
+        forced.extraction_method,
+        actual.pages.len(),
+        forced.pages.len(),
+        actual.tables.len(),
+        forced.tables.len(),
+    );
+    for (index, (left, right)) in actual.pages.iter().zip(&forced.pages).enumerate() {
+        eprintln!(
+            "proof5988 page format={format:?} index={index} actual_tables={} forced_tables={}",
+            left.tables.len(),
+            right.tables.len()
+        );
+        for (table_index, (left_table, right_table)) in left.tables.iter().zip(&right.tables).enumerate() {
+            if table_index == 0 {
+                compare("page", index, left_table.as_ref(), right_table.as_ref());
+            }
+        }
+    }
+    for (index, (left, right)) in actual.tables.iter().zip(&forced.tables).enumerate() {
+        compare("document", index, left, right);
+    }
+}
+
 #[tokio::test]
 async fn every_output_format_accepts_the_same_pages_as_plain_output() {
     let models = tempfile::tempdir().unwrap();
@@ -233,17 +288,23 @@ async fn every_output_format_accepts_the_same_pages_as_plain_output() {
         },
     )
     .await;
+    let selected = std::env::var("XBERG_PROOF_5988_FORMAT").ok();
+    assert!(matches!(selected.as_deref(), None | Some("Markdown" | "Html" | "Djot")));
     for format in [
         xberg::OutputFormat::Markdown,
         xberg::OutputFormat::Html,
         xberg::OutputFormat::Djot,
     ] {
+        if selected.as_ref().is_some_and(|name| name != &format!("{format:?}")) {
+            continue;
+        }
         let config = ExtractionConfig {
             output_format: format.clone(),
             ..baseline.clone()
         };
         let forced = whole_document_control(&bytes, &config).await;
         let actual = read(&bytes, &config).await;
+        table_difference_receipt(&format, &actual, &forced);
         assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
         assert_same_tables(&actual, &forced);
         for (page, plain_page) in actual.pages.iter().zip(&plain.pages) {

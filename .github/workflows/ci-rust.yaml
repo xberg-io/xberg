@@ -1,59 +1,120 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  no-paddle-table-diff-proof:
+    name: No-Paddle PDF table comparison by format
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5988-no-paddle-table-diff' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      TEST_FEATURES: quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,api
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact signed product and public fixture inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = 3654a18510ae6be1aa1b3933316227a41560fd64
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml \
+            crates/xberg/tests/pdf_all_pages_native_preservation_2768/structured_output.rs) \
+            <(git diff --name-only HEAD^ HEAD)
+          sha256sum --check <<'PINNED'
+          0007e630efa28f59639975016a8a2560729af47a696f137920557d8bed16344f  crates/xberg/tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf
+          cf665df67f6da4601f2861bc418a960cd99a86e35c9db50b1c0d195be558bef0  crates/xberg/tests/fixtures/ocr/shaded_table_scan.pdf
+          PINNED
+          printf 'CARGO_TARGET_DIR=%s/xberg-5988-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: scanned-pdf-table-id-proof
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify pinned layout files
+        id: verified-layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$HOME/.cache/xberg/layout"
+          test -f "$ORT_DYLIB_PATH"
+
+      - name: Verify the exact no-Paddle output-format regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          inventory="$RUNNER_TEMP/5988-test-dependencies.txt"
+          cargo tree --locked -p xberg --no-default-features --features "$TEST_FEATURES" \
+            --edges normal,build,dev --prefix none --format '{p}' > "$inventory"
+          grep -Eq '^xberg v' "$inventory"
+          grep -Eq '^xberg-tesseract v' "$inventory"
+          if grep -Eq '^xberg-paddle-ocr v' "$inventory"; then
+            printf 'Unexpected Paddle dependency in the no-Paddle graph.\n' >&2
+            exit 1
+          fi
+          printf 'test_inventory=tesseract paddle=absent features=%s\n' "$TEST_FEATURES"
+          artifacts="$RUNNER_TEMP/5988-test-artifacts.jsonl"
+          target=pdf_all_pages_native_preservation_2768
+          name=structured_output::every_output_format_accepts_the_same_pages_as_plain_output
+          cargo test --locked -p xberg --no-default-features --features "$TEST_FEATURES" \
+            --test "$target" --no-run --message-format json > "$artifacts" || {
+            status=$?
+            jq -r 'select(.reason == "compiler-message" and .message.level == "error") | .message.rendered' "$artifacts" >&2
+            exit "$status"
+          }
+          mapfile -t binaries < <(jq -r --arg target "$target" \
+            'select(.reason == "compiler-artifact" and .target.name == $target and .executable != null) | .executable' "$artifacts")
+          test "${#binaries[@]}" -eq 1
+          cd crates/xberg
+          listing="$RUNNER_TEMP/5988-test-list.txt"
+          "${binaries[0]}" --list --exact "$name" > "$listing"
+          test "$(grep -Fxc "$name: test" "$listing")" -eq 1
+          test "$(grep -Ec '^[^ ]+: test$' "$listing")" -eq 1
+          passed=0
+          status=0
+          for format in Markdown Html Djot; do
+            log="$RUNNER_TEMP/5988-test-$format.txt"
+            test_status=0
+            XBERG_PROOF_5988_FORMAT="$format" "${binaries[0]}" --nocapture --exact --test-threads=1 "$name" \
+              > "$log" 2>&1 || test_status=$?
+            awk '/proof5988 (table|route|page) format=/{sub(/^.*proof5988 /, "proof5988 "); print}
+              /panicked at .*\.rs:[0-9]+:[0-9]+:/{print}
+              /^test result:/{print}' "$log"
+            if ! grep -Fq "proof5988 route format=$format " "$log"; then
+              echo "::error::Missing route receipt for $format"
+              status=1
+            elif [[ "$test_status" -eq 0 ]] && grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"; then
+              passed=$((passed + 1))
+            else
+              status=1
+            fi
+            printf 'proof5988 format=%s test_exit=%s\n' "$format" "$test_status"
+          done
+          printf 'proof5988 formats_passed=%s expected=3\n' "$passed"
+          exit "$status"
