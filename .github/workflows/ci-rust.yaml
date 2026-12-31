@@ -1,59 +1,125 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  rotated-table-ownership:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6136-rotated-table-hosted' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact diagnostic parent and isolated workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=d7bb808a311ca83c89e893d0c0960a257ada88bd
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 5fffeccd142e5efaf926b9c831dc9d2f953bcfda
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 6136-rotated-table-hosted
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the pinned fixture and layout models
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' cf665df67f6da4601f2861bc418a960cd99a86e35c9db50b1c0d195be558bef0 \
+            crates/xberg/tests/fixtures/ocr/shaded_table_scan.pdf | sha256sum --check
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+
+      - name: Attribute the rotated extra table and verify the ordinary control
+        shell: bash
+        env:
+          XBERG_PROOF_6136_TABLES: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6136.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          run_case() {
+            local label="$1" selector="$2" status=0
+            cargo test --locked -p xberg --no-default-features \
+              --features pdf,ocr,tokio-runtime,layout-detection,bundle-tessdata-eng \
+              --test pdf_all_pages_native_preservation_2768 -- \
+              --ignored --nocapture --test-threads=1 --exact "$selector" \
+              > "$dir/$label" 2>&1 || status=$?
+            printf '%s\n' "$status" > "$dir/$label.status"
+          }
+          run_case ordinary mixed_tables::layout_route_reports_the_backend_and_layout_tables_in_page_points
+          run_case rotated mixed_tables::layout_route_reports_the_detected_table_in_page_points_after_undoing_pdf_rotation
+          python3 - "$dir" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          qualified = True
+          for case in ("ordinary", "rotated"):
+              status = int((directory / f"{case}.status").read_text())
+              log = (directory / case).read_text(errors="replace")
+              receipts = re.findall(r"proof6136 stage=[^\n]+", log)
+              stages = set()
+              for receipt in receipts:
+                  match = re.fullmatch(
+                      r"proof6136 stage=(backend|frame|recognition|placement|published) [a-zA-Z0-9_ =,:.?{}()\[\]\"/+-]+",
+                      receipt,
+                  )
+                  if match:
+                      stages.add(match[1])
+                      print(f"case={case} {receipt}")
+              collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+              codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+              if case == "ordinary":
+                  expected = (
+                      status == 0
+                      and "test result: ok. 1 passed; 0 failed; 0 ignored;" in log
+                      and any("stage=published" in row and "count=2 expected=2" in row for row in receipts)
+                  )
+                  outcome = "distinct_tables_pass" if expected else "unexpected"
+              else:
+                  expected = (
+                      status == 101
+                      and "test result: FAILED. 0 passed; 1 failed; 0 ignored;" in log
+                      and "assertion `left == right` failed: layout OCR after undoing /Rotate:" in log
+                      and re.search(r"^  left: 2\n right: 1$", log, re.M)
+                      and any("stage=published" in row and "count=2 expected=1" in row for row in receipts)
+                  )
+                  outcome = "extra_table_count_assertion_red" if expected else "unexpected"
+              print(f"case={case} exit={status} collected={','.join(collected) or 'none'} outcome={outcome}")
+              print(f"case={case} compiler_codes={','.join(codes) or 'none'} stages={len(stages)}")
+              qualified &= bool(expected and collected == ["1"] and len(stages) == 5 and not codes)
+          if not qualified:
+              raise SystemExit("Required exact ownership outcomes or stage receipts were missing")
+          PYCODE
