@@ -1148,6 +1148,12 @@ fn main() -> std::process::ExitCode {
     reason = "formats/api-schema results are the CLI's stdout output contract"
 )]
 fn run() -> Result<()> {
+    if std::env::var_os("XBERG_PROOF_DISABLE_ORT_CPU_ARENA").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        let mut options = xberg::OrtSessionOptions::default();
+        options.cpu_arena = false;
+        xberg::set_ort_session_options(&options);
+    }
+
     #[cfg(all(target_os = "macos", feature = "ocr"))]
     large_blocks::map_large_pix_data();
 

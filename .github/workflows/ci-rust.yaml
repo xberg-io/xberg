@@ -7,11 +7,11 @@ permissions:
   contents: read
 
 jobs:
-  paddle-memory-current-main:
-    name: CPU OCR memory on the pinned USGS report
+  paddle-arena-replay:
+    name: CPU ORT arena replay on the pinned USGS report
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/6090-paddle-memory-current-main' &&
+          github.ref == 'refs/heads/proof/6090-ort-arena-replay' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -32,9 +32,13 @@ jobs:
         run: |
           set -euo pipefail
           product=$(git rev-parse HEAD^)
-          test "$product" = 46e706599a44b75f25a9b8bb666de7b202088d3d
-          test "$(git rev-parse "$product^{tree}")" = 320ee9e08966c8ab36dbe67baf1f1b52ccf21473
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          test "$product" = 40d9dd08ef0fd53b212d6b44862754e14d662a01
+          test "$(git rev-parse "$product^{tree}")" = 76a5535084b29e96f1b0cc0343180d7af9d1e2dc
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $product"
+          shim=crates/xberg-cli/src/main.rs
+          test "$(git rev-parse "HEAD:$shim")" = 851041acd903a8361669baac0913b5e63d4bc469
+          test "$(git hash-object "$shim")" = 851041acd903a8361669baac0913b5e63d4bc469
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/ci-rust.yaml "$shim")"
           test "$(uname -m)" = x86_64
           test -x /usr/bin/time
           printf 'CARGO_TARGET_DIR=%s/xberg-6090-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -117,7 +121,7 @@ jobs:
           awk '/^MemTotal:/ {print "host_mem_kib=" $2}' /proc/meminfo
           sha256sum "$CARGO_TARGET_DIR/release/xberg" "$ORT_DYLIB_PATH"
 
-      - name: Measure Tesseract-first, native, and isolated Paddle routes
+      - name: Compare CPU arena settings on the same Tesseract-first route
         shell: bash
         run: |
           set -euo pipefail
@@ -143,28 +147,13 @@ jobs:
               "xberg_paddle_ocr::ocr_lite=debug"
           )
 
-          def flags_for(route, cap):
-              if route == "native-disabled":
-                  return ["--no-ocr"]
-              config = {"ocr": {"backend": "tesseract", "language": ["eng"]}}
-              ocr = config["ocr"]
-              if route == "tesseract-first":
-                  if cap == 1024:
-                      ocr["paddle_ocr_settings"] = {"det_limit_side_len": cap}
-                  return ["--config-json", json.dumps(config, separators=(",", ":"))]
-              ocr.update(backend="paddle-ocr", pipeline={"stages": [{
-                  "backend": "paddle-ocr", "priority": 100, "language": ["eng"],
-                  "paddle_ocr_settings": {
-                      "language": "en", "model_version": "pp-ocrv6", "model_tier": "small",
-                      "inference_backend": "ort", "use_angle_cls": False, "det_limit_side_len": cap,
-                  },
-              }]})
-              return ["--force-ocr", "--config-json", json.dumps(config, separators=(",", ":"))]
+          cap = 4096
+          config = json.dumps({"ocr": {"backend": "tesseract", "language": ["eng"]}}, separators=(",", ":"))
 
           def fields(lines, message, pattern):
               return [value for line in lines if message in line for value in re.findall(pattern, line)]
 
-          def measure(trial, route, cap):
+          def measure(trial, disable_arena):
               with tempfile.TemporaryDirectory(prefix="xberg-6090-", dir=scratch) as directory:
                   work = Path(directory)
                   timing, log, output = (work / name for name in ("time", "stderr", "plain"))
@@ -175,10 +164,12 @@ jobs:
                       "XBERG_OCR_MODEL_CACHE_DIR": str(models), "XBERG_ORT_EP": "cpu", "ORT_DYLIB_PATH": str(ort),
                       "LD_LIBRARY_PATH": str(ort.parent), "RUST_LOG": traces,
                   }
+                  if disable_arena:
+                      env["XBERG_PROOF_DISABLE_ORT_CPU_ARENA"] = "1"
                   command = ["/usr/bin/timeout", "--kill-after=15s", "900s",
                              "/usr/bin/time", "-f", "%M %e", "-o", str(timing),
                              str(cli), "extract", str(fixture), "--no-config-discovery", "--no-cache",
-                             "--content-format", "plain", "--format", "text", *flags_for(route, cap)]
+                             "--content-format", "plain", "--format", "text", "--config-json", config]
                   with log.open("wb") as errors, output.open("wb") as plain:
                       status = subprocess.run(command, env=env, cwd=work, stdout=plain, stderr=errors, check=False)
                   text = re.sub(r"\x1b\[[0-9;]*m", "", log.read_text(encoding="utf-8", errors="replace"))
@@ -187,8 +178,10 @@ jobs:
                   reads = fields(lines, "Pipeline: backend produced result", r"\bbackend=(tesseract|paddle-ocr)\b")
                   starts = [line for line in lines if "PaddleOCR: starting detection" in line]
                   limits = fields(starts, "PaddleOCR: starting detection", r"\bmax_side_len=(\d+)\b")
-                  widths = fields(lines, "PaddleOCR: image resized", r"\bresize_width=(\d+)\b")
-                  heights = fields(lines, "PaddleOCR: image resized", r"\bresize_height=(\d+)\b")
+                  resized = collections.Counter(
+                      (int(width), int(height))
+                      for width, height in fields(lines, "PaddleOCR: image resized", r"\bresize_width=(\d+)\s+resize_height=(\d+)\b")
+                  )
                   engines = [line for line in lines if "Initializing PaddleOCR engine" in line]
                   completed = text.count("PaddleOCR detection completed")
                   failures = text.count("Pipeline: backend failed, trying next")
@@ -196,65 +189,66 @@ jobs:
                                                         r'\bpage_hash="?([0-9a-f]{16})\b'))
                   engine_ok = bool(engines) and all("model_key=v6:small" in line and "backend=Ort" in line for line in engines)
                   paddle_ok = (engine_ok and modes.count("paddle-ocr") > 0 and reads.count("paddle-ocr") > 0
-                               and len(starts) == len(limits) == len(widths) == len(heights) == completed == rasters.total()
+                               and len(starts) == len(limits) == resized.total() == completed == rasters.total()
                                and completed > 0
                                and set(limits) == {str(cap)})
-                  if route == "native-disabled":
-                      route_ok = not (modes or reads or engines or starts or completed or rasters)
-                  elif route == "tesseract-first":
-                      route_ok = modes[:1] == ["tesseract"] and "tesseract" in reads and paddle_ok
-                  else:
-                      route_ok = paddle_ok and set(modes) == {"paddle-ocr"} and completed >= 31
+                  route_ok = (
+                      modes[:1] == ["tesseract"]
+                      and "tesseract" in reads
+                      and set(modes) == set(reads) == {"tesseract", "paddle-ocr"}
+                      and paddle_ok
+                  )
                   headers = re.findall(r"(?m)^--- extraction envelope ---\nmime type: application/pdf\npages: (\d+)$", text)
                   rss = re.fullmatch(r"(\d+) (\d+(?:\.\d+)?)", timing.read_text().strip()) if timing.is_file() else None
                   content = output.read_bytes()
                   complete = status.returncode == 0 and headers == ["31"] and rss is not None and int(rss[1]) > 0 and bool(content)
                   digest = hashlib.sha256(content).hexdigest() if complete else None
                   row = {
-                      "trial": trial, "case": route, "cap": cap, "exit": status.returncode, "pages": headers,
+                      "trial": trial, "cpu_arena": "disabled" if disable_arena else "default", "cap": cap, "exit": status.returncode, "pages": headers,
                       "complete": int(complete), "route_ok": int(route_ok), "first_stage": next(iter(modes), None),
                       "tesseract_attempts": modes.count("tesseract"), "tesseract_reads": reads.count("tesseract"),
                       "paddle_attempts": modes.count("paddle-ocr"), "paddle_reads": reads.count("paddle-ocr"),
                       "paddle_ort_small": int(engine_ok), "detector_limits": sorted(set(limits)),
                       "detector_starts": len(starts), "detector_completions": completed, "distinct_rasters": len(rasters),
-                      "largest_resized_side": max(map(int, widths + heights), default=None),
+                      "largest_resized_side": max((max(shape) for shape in resized), default=None),
                       "stage_failures": failures, "rss_kib": int(rss[1]) if rss else None,
                       "elapsed_s": float(rss[2]) if rss else None, "plain_bytes": len(content), "plain_sha256": digest,
                   }
                   print(json.dumps(row), flush=True)
-                  return row, rasters
-
-          def compare(trial, route, rows, native=None):
-              (large, large_rasters), (small, small_rasters) = rows[4096], rows[1024]
-              comparable = all(verified(row) for row in (large, small))
-              pair = {
-                  "trial": trial, "comparison": route, "route_verified": int(comparable),
-                  "same_paddle_raster_multiset": large_rasters == small_rasters if comparable else None,
-                  "same_plain_bytes": large["plain_sha256"] == small["plain_sha256"] if comparable else None,
-                  "rss_4096_over_1024": round(large["rss_kib"] / small["rss_kib"], 3) if comparable else None,
-              }
-              if native is not None and comparable and verified(native):
-                  for cap, row in ((4096, large), (1024, small)):
-                      pair[f"rss_{cap}_over_native"] = round(row["rss_kib"] / native["rss_kib"], 3)
-                      pair[f"same_plain_{cap}_and_native"] = row["plain_sha256"] == native["plain_sha256"]
-              print(json.dumps(pair), flush=True)
+                  return row, (modes, reads, rasters, resized)
 
           def verified(row):
               return bool(row["complete"] and row["route_ok"] and row["stage_failures"] == 0)
 
-          primary = []
+          equivalent_pairs = 0
+          verified_processes = 0
           for trial in range(1, 4):
-              native = measure(trial, "native-disabled", None)
-              caps = (4096, 1024) if trial % 2 else (1024, 4096)
-              pair = {cap: measure(trial, "tesseract-first", cap) for cap in caps}
-              compare(trial, "tesseract-first", pair, native[0])
-              primary.extend([native, *pair.values()])
-          diagnostic = {cap: measure(1, "forced-paddle-diagnostic", cap) for cap in (4096, 1024)}
-          compare(1, "forced-paddle-diagnostic", diagnostic)
-          primary_count = sum(verified(row) for row, _ in primary)
-          diagnostic_count = sum(verified(row) for row, _ in diagnostic.values())
-          print(json.dumps({"primary_verified": primary_count, "primary_expected": 9,
-                            "diagnostic_verified": diagnostic_count, "diagnostic_expected": 2}), flush=True)
-          if (primary_count, diagnostic_count) != (9, 2):
-              raise SystemExit("The workflow did not verify every required cold route")
+              order = (False, True) if trial % 2 else (True, False)
+              pair = {disabled: measure(trial, disabled) for disabled in order}
+              (default, default_evidence), (disabled, disabled_evidence) = pair[False], pair[True]
+              route_verified = verified(default) and verified(disabled)
+              same_routes = default_evidence[:2] == disabled_evidence[:2]
+              same_rasters = default_evidence[2] == disabled_evidence[2]
+              same_geometry = default_evidence[3] == disabled_evidence[3]
+              same_plain = route_verified and default["plain_sha256"] == disabled["plain_sha256"]
+              equivalent = route_verified and same_routes and same_rasters and same_geometry and same_plain
+              equivalent_pairs += int(equivalent)
+              verified_processes += sum(verified(row) for row, _ in pair.values())
+              print(json.dumps({
+                  "trial": trial,
+                  "route_verified": int(route_verified),
+                  "same_backend_sequence": same_routes,
+                  "same_raster_multiset": same_rasters,
+                  "same_resize_geometry_multiset": same_geometry,
+                  "same_plain_sha256": same_plain,
+                  "disabled_over_default_rss": round(disabled["rss_kib"] / default["rss_kib"], 3) if route_verified else None,
+                  "disabled_over_default_elapsed": (
+                      round(disabled["elapsed_s"] / default["elapsed_s"], 3)
+                      if route_verified and default["elapsed_s"] > 0 else None
+                  ),
+              }), flush=True)
+          print(json.dumps({"equivalent_pairs": equivalent_pairs, "expected_pairs": 3,
+                            "verified_processes": verified_processes, "expected_processes": 6}), flush=True)
+          if (equivalent_pairs, verified_processes) != (3, 6):
+              raise SystemExit("The workflow did not verify six equivalent cold-route measurements")
           PYCODE
