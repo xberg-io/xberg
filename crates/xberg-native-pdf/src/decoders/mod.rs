@@ -192,7 +192,8 @@ pub(crate) fn normalize_filter_name(name: &str) -> Result<&'static str> {
 struct CryptDecoder;
 
 impl StreamDecoder for CryptDecoder {
-    fn decode(&self, input: &[u8], _max_output_bytes: usize) -> Result<Vec<u8>> {
+    fn decode(&self, input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
+        check_output_cap(self.name(), input.len(), max_output_bytes)?;
         Ok(input.to_vec())
     }
 
@@ -1056,6 +1057,13 @@ mod tests {
         assert_eq!(decode(0, 1_016), (Some(1_000), 0));
         assert_eq!(decode(0, 1_015), (None, 0));
         assert_eq!(decode(0, 0), (None, 0));
+    }
+
+    #[test]
+    fn the_crypt_filter_checks_the_limit_before_it_copies() {
+        for (limit, fits) in [(0, true), (4, true), (3, false)] {
+            assert_eq!(CryptDecoder.decode(b"q Q ", limit).is_ok(), fits, "{limit}");
+        }
     }
 
     /// Each last filter here writes nothing, so a decode that runs it succeeds.
