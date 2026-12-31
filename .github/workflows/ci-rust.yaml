@@ -1,59 +1,83 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  curved-pdf-pen-and-writing-mode:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5523-pen-writing-mode' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Verify the exact product projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=3dd2c653bafbd88c6f8fa3a3f2d3e2fa49d6e6bb
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = ced6e8233a30b04a873ccc31cfe5c784b063a60a
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: curved-pdf-pen-writing-mode
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Run exact pen and writing-mode tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          command=(cargo test --locked -p xberg-native-pdf --lib)
+          listing="$RUNNER_TEMP/curved-unit-list.txt"
+          "${command[@]}" -- --list > "$listing"
+          cases=(
+            wide_glyphs_at_their_exact_pen_do_not_create_word_gaps
+            spaces_between_curved_glyphs_remain_word_gaps
+            marked_pen_continuation_does_not_count_as_inferred_space
+            recovered_curved_glyphs_keep_their_source_weight_for_vertical_routing
+          )
+          selected=()
+          for case_name in "${cases[@]}"; do
+            full_name="$(sed -nE "s/^([^ ]+::${case_name}): test$/\1/p" "$listing")"
+            test -n "$full_name"
+            [[ "$full_name" != *$'\n'* ]]
+            selected+=("$full_name")
+          done
+          "${command[@]}" -- --exact "${selected[@]}" | tee "$RUNNER_TEMP/curved-unit-results.txt"
+          grep -qE '^test result: ok\. 4 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/curved-unit-results.txt"
+
+      - name: Run existing native curved, straight and table controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg-native-pdf --test extraction issue_4522             | tee "$RUNNER_TEMP/curved-native-results.txt"
+          grep -qE '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/curved-native-results.txt"
+
+      - name: Run existing public curved extraction controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg --no-default-features --features pdf,tokio-runtime             --test pdf_curved_glyphs_4522             | tee "$RUNNER_TEMP/curved-public-results.txt"
+          grep -qE '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/curved-public-results.txt"
