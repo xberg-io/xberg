@@ -3,15 +3,15 @@ use std::fmt::Write as _;
 
 const LABEL: &str = "Zephyr bulletin";
 
-fn short_cells_image(rows: usize, stagger: usize) -> String {
+fn short_cells_image(rows: usize, stagger: usize, pitch: usize) -> String {
     let (width, height) = (612usize, 792usize);
     let is_ink = |x: usize, y: usize| {
         let y = y.wrapping_sub(167);
-        let x = x.wrapping_sub(105 + (y / 36 % 2) * stagger);
-        if x >= 400 || y >= rows * 36 {
+        let x = x.wrapping_sub(105 + (y / pitch % 2) * stagger);
+        if x >= 400 || y >= rows * pitch {
             return false;
         }
-        let (x, y) = (x % 100, y % 36);
+        let (x, y) = (x % 100, y % pitch);
         if x >= 36 || y >= 10 {
             return false;
         }
@@ -38,7 +38,7 @@ fn page_with_short_cells(image: String, label_y: u32) -> PdfDocument {
 
 #[test]
 fn repeated_short_cell_rows_add_the_scanned_page_beside_native_text() {
-    let image = short_cells_image(8, 0);
+    let image = short_cells_image(8, 0, 36);
     for (label_y, margin_only) in [(750, true), (255, false)] {
         let doc = page_with_short_cells(image.clone(), label_y);
         let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the synthetic scan");
@@ -63,7 +63,7 @@ fn repeated_short_cell_rows_add_the_scanned_page_beside_native_text() {
 
 #[test]
 fn one_row_of_short_groups_keeps_visible_native_text_without_ocr() {
-    let doc = page_with_short_cells(short_cells_image(1, 0), 750);
+    let doc = page_with_short_cells(short_cells_image(1, 0, 36), 750);
     let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the sparse control");
     assert_eq!(ink.marks, 4 * 3);
     assert_eq!(ink.text_rows, 0);
@@ -72,10 +72,47 @@ fn one_row_of_short_groups_keeps_visible_native_text_without_ocr() {
 
 #[test]
 fn staggered_short_groups_without_aligned_columns_keep_the_native_read() {
-    let doc = page_with_short_cells(short_cells_image(8, 32), 750);
+    let doc = page_with_short_cells(short_cells_image(8, 32, 36), 750);
     let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the staggered control");
     assert_eq!(ink.marks, 8 * 4 * 3);
     assert_eq!(ink.text_rows, 0);
     assert_eq!(ink.short_cell_marks, 0);
     assert!(listed(&pages_of(&doc, LABEL)).is_empty());
+}
+
+#[test]
+fn distant_short_cell_bands_do_not_prove_one_scanned_table() {
+    let doc = page_with_short_cells(short_cells_image(4, 0, 120), 750);
+    let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the widely spaced groups");
+    assert_eq!(ink.marks, 4 * 4 * 3);
+    assert_eq!(ink.text_rows, 0);
+    assert!(
+        listed(&pages_of(&doc, LABEL)).is_empty(),
+        "vertical whitespace separates the groups into independent bands"
+    );
+}
+
+#[test]
+fn short_vector_groups_over_a_blank_full_page_image_do_not_prove_a_scan() {
+    let mut artwork = text_at(750, LABEL);
+    for row in 0..8 {
+        for column in 0..4 {
+            for glyph in 0..3 {
+                artwork += &glyph_outline(105 + column * 100 + glyph * 12, 600 - row * 36);
+            }
+        }
+    }
+    assert!(
+        listed(&pages_of(&page_with_content(&artwork), LABEL)).is_empty(),
+        "the vector artwork does not reach the existing prose gate"
+    );
+    let content = "q 612 0 0 792 0 0 cm /Im0 Do Q\n".to_string() + &artwork;
+    let doc = page_with_xobjects("0 0 612 792", &content, &[("Im0", short_cells_image(0, 0, 36))]);
+    let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the composited artwork");
+    assert_eq!(ink.marks, 8 * 4 * 3);
+    assert_eq!(ink.text_rows, 0);
+    assert!(
+        listed(&pages_of(&doc, LABEL)).is_empty(),
+        "a blank image cannot prove ownership of vector groups"
+    );
 }

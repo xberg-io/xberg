@@ -67,8 +67,8 @@ jobs:
     timeout-minutes: 120
     env:
       BASELINE: f9b5a887ba78aa9008d7fdd57b79f6cb913d659d
-      PRODUCT: a8b46512c07eeec3eba426a1ce898d6fef64580d
-      PRODUCT_TREE: 5a751b02436e4a5831a94a99e47de695d94ed84a
+      PRODUCT: 55103e0648dacdfa8ef5583309ccad9c38b93899
+      PRODUCT_TREE: 72fcc75d054e7bfdd25cf07b006097112fb9f7a7
       CLI_FEATURES: ocr,heic,xberg/bundle-tessdata-eng
       CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
@@ -80,16 +80,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 6
+          fetch-depth: 8
           persist-credentials: false
 
       - name: Verify the exact baseline, product, and proof paths
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$PRODUCT"
-          test "$(git rev-parse 'HEAD^^{tree}')" = "$PRODUCT_TREE"
-          test "$(git rev-parse HEAD~5)" = "$BASELINE"
+          test "$(git rev-parse HEAD^2)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^2^{tree}')" = "$PRODUCT_TREE"
+          test "$(git rev-parse "$PRODUCT~6")" = "$BASELINE"
           diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml \
             scripts/ci/rust/check-6070-short-cell-scans.py scripts/ci/rust/make-6070-short-cell-scans.py) \
             <(git diff --name-only "$PRODUCT" HEAD)
@@ -126,7 +126,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse HEAD^2)" = "$PRODUCT"
           cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
           cp "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/6070-candidate"
           if cmp -s "$RUNNER_TEMP/6070-baseline" "$RUNNER_TEMP/6070-candidate"; then
