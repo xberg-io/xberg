@@ -90,6 +90,19 @@ fn data_page(values: u64, uncompressed_size: usize, body: &[u8]) -> Vec<u8> {
 
 /// A file with one required column, whose row groups all point at the same pages.
 fn file(physical: u64, codec: u64, rows: u64, group_rows: &[u64], pages: &[u8]) -> Vec<u8> {
+    file_by("", pages.len(), physical, codec, rows, group_rows, pages)
+}
+
+/// As [`file`], with the name of the writer and the chunk size it declares.
+fn file_by(
+    writer: &str,
+    chunk_size: usize,
+    physical: u64,
+    codec: u64,
+    rows: u64,
+    group_rows: &[u64],
+    pages: &[u8],
+) -> Vec<u8> {
     let schema = vec![
         thrift().string(4, "schema").i32(5, 1),
         thrift().i32(1, physical).i32(3, 0).string(4, "value"),
@@ -100,12 +113,18 @@ fn file(physical: u64, codec: u64, rows: u64, group_rows: &[u64], pages: &[u8]) 
             let chunk = thrift()
                 .i32(1, physical)
                 .i32(4, codec)
-                .i64(7, pages.len() as u64)
+                .i64(7, chunk_size as u64)
                 .i64(9, MAGIC.len() as u64);
             thrift().list(1, vec![thrift().structure(3, chunk)]).i64(3, *rows)
         })
         .collect();
-    let footer = thrift().i32(1, 1).list(2, schema).i64(3, rows).list(4, groups).end();
+    let footer = thrift()
+        .i32(1, 1)
+        .list(2, schema)
+        .i64(3, rows)
+        .list(4, groups)
+        .string(6, writer)
+        .end();
     let mut bytes = MAGIC.to_vec();
     bytes.extend(pages);
     bytes.extend(&footer);
@@ -142,6 +161,32 @@ fn a_built_file_reads_back() {
         extract_cells(&bytes).unwrap(),
         [["value"], ["7"], ["-1"], ["7"], ["-1"]]
     );
+}
+
+#[test]
+fn a_short_chunk_size_is_accepted_only_from_the_writers_that_had_the_bug() {
+    let mut pages = thrift()
+        .i32(1, 2)
+        .i32(2, 4)
+        .i32(3, 4)
+        .structure(7, thrift().i32(1, 1).i32(2, 0))
+        .end();
+    let header_len = pages.len();
+    pages.extend(7_i32.to_le_bytes());
+    // One run of two values at index 0, encoded as RLE_DICTIONARY.
+    let details = thrift().i32(1, 2).i32(2, 8).i32(3, 3).i32(4, 3);
+    pages.extend(thrift().i32(1, 0).i32(2, 3).i32(3, 3).structure(5, details).end());
+    pages.extend([1, 2 << 1, 0]);
+
+    let extract = |writer, missing| {
+        let bytes = file_by(writer, pages.len() - missing, INT32, UNCOMPRESSED, 2, &[2], &pages);
+        extract_cells(&bytes)
+    };
+    let expected = [["value"], ["7"], ["7"]];
+    assert_eq!(extract("parquet-mr version 1.2.9", 0).unwrap(), expected);
+    assert_eq!(extract("parquet-mr version 1.2.8", header_len).unwrap(), expected);
+    assert!(extract("parquet-mr version 1.2.8", header_len + 1).is_err());
+    assert!(extract("parquet-mr version 1.2.9", header_len).is_err());
 }
 
 #[test]

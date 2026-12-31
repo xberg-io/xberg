@@ -108,20 +108,22 @@ fn decompress<'a>(codec: Codec, data: &'a [u8], size: usize, budget: &mut Budget
     budget.charge_decompression(data.len(), size)?;
     let failed = || malformed("a page cannot be decompressed");
     let wrong_size = || malformed("a page does not have its declared size");
-    // Every decoder writes into this buffer of exactly the charged size.
-    let mut output = vec![0; size];
-    match codec {
+    // Every decoder writes into a buffer of exactly the charged size.
+    let output = match codec {
         Codec::Uncompressed => return Ok(Cow::Borrowed(data)),
         Codec::Snappy => {
             // The block carries its own length.
             if snap::raw::decompress_len(data).map_err(|_| failed())? != size {
                 return Err(wrong_size());
             }
+            let mut output = vec![0; size];
             snap::raw::Decoder::new()
                 .decompress(data, &mut output)
                 .map_err(|_| failed())?;
+            output
         }
         Codec::Gzip => {
+            let mut output = vec![0; size];
             let mut decoder = flate2::read::MultiGzDecoder::new(data);
             decoder.read_exact(&mut output).map_err(|error| match error.kind() {
                 std::io::ErrorKind::UnexpectedEof => wrong_size(),
@@ -130,27 +132,52 @@ fn decompress<'a>(codec: Codec, data: &'a [u8], size: usize, budget: &mut Budget
             if decoder.read(&mut [0]).map_err(|_| failed())? != 0 {
                 return Err(wrong_size());
             }
+            output
         }
-        // One-shot decoding uses the output as its window, so the window size that a frame declares
-        // allocates nothing. The context has a fixed size. A frame that is longer than the output fails.
         #[cfg(not(target_arch = "wasm32"))]
         Codec::Zstd => {
+            check_zstd_frames(data)?;
+            let mut output = vec![0; size];
+            // One-shot decoding uses the output as its window, so the window size that a frame
+            // declares allocates nothing. The context has a fixed size. Longer output fails.
             if zstd::bulk::decompress_to_buffer(data, &mut output).map_err(|_| failed())? != size {
                 return Err(wrong_size());
             }
+            output
         }
         #[cfg(target_arch = "wasm32")]
         Codec::Zstd => return Err(unsupported("Zstandard compression is not supported on wasm")),
-    }
+    };
     Ok(Cow::Owned(output))
+}
+
+/// Refuses frames from before Zstandard 0.8. The library decodes them with separate old decoders, whose
+/// memory use is not checked here, and Parquet has never allowed them.
+#[cfg(not(target_arch = "wasm32"))]
+fn check_zstd_frames(mut data: &[u8]) -> Result<()> {
+    const FRAME: u32 = 0xfd2f_b528;
+    /// The first of 16 magic numbers for frames without content.
+    const SKIPPABLE_FRAME: u32 = 0x184d_2a50;
+    while !data.is_empty() {
+        let magic = data.first_chunk().map(|bytes| u32::from_le_bytes(*bytes));
+        if !magic.is_some_and(|magic| magic == FRAME || magic & !0xf == SKIPPABLE_FRAME) {
+            return Err(unsupported("a page is not in the current Zstandard format"));
+        }
+        data = zstd::zstd_safe::find_frame_compressed_size(data)
+            .ok()
+            .and_then(|len| data.get(len..))
+            .ok_or_else(|| malformed("a page cannot be decompressed"))?;
+    }
+    Ok(())
 }
 
 /// Reads one column of one row group.
 pub(super) struct ColumnReader<'c, 'a> {
-    /// The file from the next page to the footer.
+    /// The file from the next page to the next chunk, or to the footer after the last chunk.
     data: &'a [u8],
     /// How much of `data` belongs to this chunk.
     chunk_len: usize,
+    omits_dictionary_header: bool,
     column: &'c Column<'a>,
     codec: Codec,
     row_count: usize,
@@ -162,9 +189,13 @@ impl<'c, 'a> ColumnReader<'c, 'a> {
             .get(chunk.start..)
             .filter(|data| chunk.start >= MAGIC.len() && chunk.size <= data.len())
             .ok_or_else(|| malformed("a column chunk is outside the file"))?;
+        // `next_start` is past `start`.
+        let boundary = chunk.next_start.map_or(data.len(), |next| next - chunk.start);
+        let data = &data[..boundary.min(data.len())];
         Ok(Self {
             data,
-            chunk_len: chunk.size,
+            chunk_len: chunk.size.min(data.len()),
+            omits_dictionary_header: chunk.omits_dictionary_header,
             column,
             codec: chunk.codec,
             row_count,
@@ -183,9 +214,9 @@ impl<'c, 'a> ColumnReader<'c, 'a> {
             let mut reader = Reader::new(&self.data[..self.chunk_len]);
             let header = parse_page_header(&mut reader, &mut budget.security)?;
             let header_len = reader.position();
-            if header.kind == PageKind::Dictionary && dictionary.is_none() {
-                // parquet-mr before 1.2.9 leaves the header of the dictionary page out of the chunk
-                // size (PARQUET-816), so the chunk may be longer by exactly that header.
+            // parquet-mr before 1.2.9 leaves the header of the dictionary page, which comes first, out
+            // of the chunk size (PARQUET-816). The chunk is longer by exactly that header.
+            if std::mem::take(&mut self.omits_dictionary_header) && header.kind == PageKind::Dictionary {
                 self.chunk_len = (self.chunk_len + header_len).min(self.data.len());
             }
             let page_len = header_len
@@ -362,6 +393,37 @@ mod tests {
         assert!(before < 256 * 1024, "the context takes {before} bytes");
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_current_zstandard_frames_are_decoded() {
+        let frame = zstd::bulk::compress(b"yews", 3).unwrap();
+        let skippable = [0x5f, 0x2a, 0x4d, 0x18, 2, 0, 0, 0, 7, 7];
+        let pages = [frame.clone(), skippable.to_vec(), frame.clone()].concat();
+        assert_eq!(
+            &*decompress(Codec::Zstd, &pages, 8, &mut budget()).unwrap(),
+            b"yewsyews"
+        );
+        // The magic numbers of versions 0.1 to 0.7.
+        let old = [
+            0x1eb5_2ffd_u32,
+            0xfd2f_b522,
+            0xfd2f_b523,
+            0xfd2f_b524,
+            0xfd2f_b525,
+            0xfd2f_b526,
+            0xfd2f_b527,
+        ];
+        for magic in old {
+            let mut page = frame.clone();
+            page.extend(magic.to_le_bytes());
+            page.extend([0; 16]);
+            for page in [&page[..], &page[frame.len()..]] {
+                let error = decompress(Codec::Zstd, page, 4, &mut budget()).unwrap_err().to_string();
+                assert!(error.contains("current Zstandard format"), "{magic:x}: {error}");
+            }
+        }
+    }
+
     /// The cells of a chunk that are not null.
     fn read(data: &[u8], column: &Column<'_>, chunk: &ColumnChunk, rows: usize) -> Result<Vec<String>> {
         let mut cells = Vec::new();
@@ -416,6 +478,7 @@ mod tests {
                     };
                     let shorter = |missing| ColumnChunk {
                         size: chunk.size - missing,
+                        omits_dictionary_header: true,
                         ..*chunk
                     };
                     assert_eq!(
@@ -426,6 +489,25 @@ mod tests {
                         read(data, column, &shorter(slack + 1), group.row_count).is_err(),
                         "{context} should not read past its chunk"
                     );
+                    if slack > 0 {
+                        let other_writer = ColumnChunk {
+                            omits_dictionary_header: false,
+                            ..shorter(slack)
+                        };
+                        assert!(read(data, column, &other_writer, group.row_count).is_err(), "{context}");
+                    }
+                    // The next chunk is a boundary that neither the size nor the exception can cross.
+                    assert!(chunk.next_start.is_none_or(|next| next == end), "{context}");
+                    for (next_start, fits) in [(end, true), (end - 1, false)] {
+                        let clipped = ColumnChunk {
+                            size: data.len() - chunk.start,
+                            omits_dictionary_header: true,
+                            next_start: Some(next_start),
+                            ..*chunk
+                        };
+                        let result = read(data, column, &clipped, group.row_count);
+                        assert_eq!(result.is_ok(), fits, "{context}");
+                    }
                     for outside in [
                         ColumnChunk { start: 3, ..*chunk },
                         ColumnChunk {

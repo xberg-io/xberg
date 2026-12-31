@@ -122,6 +122,11 @@ pub(super) struct FileMetadata<'a> {
     /// For each extracted column, the position of its chunk in a row group.
     leaves: Vec<usize>,
     leaf_count: usize,
+    /// Where the chunks of every column start, extracted or not, in ascending order. A chunk takes at
+    /// least five bytes of the footer, so this stays in proportion to the file.
+    chunk_starts: Vec<usize>,
+    /// Whether the writer leaves the header of a dictionary page out of the chunk size.
+    omits_dictionary_header: bool,
     row_groups: Option<(Reader<'a>, List)>,
 }
 
@@ -152,22 +157,26 @@ impl<'a> FileMetadata<'a> {
         let mut schema = None;
         let mut row_count = None;
         let mut row_groups = None;
+        let mut chunk_starts = Vec::new();
+        let mut omits_dictionary_header = false;
         let mut last_id = 0;
         while let Some(field) = reader.field(&mut last_id, budget)? {
             match field.id {
                 2 => schema = Some(parse_schema(&mut reader, field, budget)?),
                 3 => row_count = Some(reader.size64(field)?),
                 4 => {
-                    // Row groups are read one at a time later, so their number costs no memory.
+                    // Row groups are read one at a time later. Only the chunk positions are kept.
                     let list = reader.struct_list(field)?;
                     row_groups = Some((reader, list));
                     for _ in 0..list.len {
-                        reader.skip_struct(budget)?;
+                        scan_row_group(&mut reader, &mut chunk_starts, budget)?;
                     }
                 }
+                6 => omits_dictionary_header = is_parquet_mr_before_1_2_9(reader.string(field)?),
                 _ => reader.skip(field, budget)?,
             }
         }
+        chunk_starts.sort_unstable();
         let Schema {
             columns,
             omitted,
@@ -180,6 +189,8 @@ impl<'a> FileMetadata<'a> {
             row_count: row_count.ok_or_else(|| malformed("the footer has no row count"))?,
             leaves,
             leaf_count,
+            chunk_starts,
+            omits_dictionary_header,
             row_groups,
         })
     }
@@ -194,6 +205,97 @@ impl<'a> FileMetadata<'a> {
             remaining_groups: list.len,
             remaining_rows: self.row_count,
         })
+    }
+}
+
+/// Adds the start of each column chunk of a row group in this file to `starts`.
+fn scan_row_group(reader: &mut Reader<'_>, starts: &mut Vec<usize>, budget: &mut SecurityBudget) -> Result<()> {
+    let mut last_id = 0;
+    while let Some(field) = reader.field(&mut last_id, budget)? {
+        if field.id == 1 {
+            let list = reader.struct_list(field)?;
+            for _ in 0..list.len {
+                starts.extend(scan_column_chunk(reader, budget)?);
+            }
+        } else {
+            reader.skip(field, budget)?;
+        }
+    }
+    Ok(())
+}
+
+/// The start of a column chunk, or `None` when the footer does not give one in this file.
+fn scan_column_chunk(reader: &mut Reader<'_>, budget: &mut SecurityBudget) -> Result<Option<usize>> {
+    let mut in_other_file = false;
+    let mut offsets = PageOffsets::default();
+    let mut last_id = 0;
+    while let Some(field) = reader.field(&mut last_id, budget)? {
+        match field.id {
+            1 => {
+                in_other_file = true;
+                reader.skip(field, budget)?;
+            }
+            3 => {
+                reader.structure(field)?;
+                let mut last_id = 0;
+                while let Some(field) = reader.field(&mut last_id, budget)? {
+                    if !offsets.read(field, reader)? {
+                        reader.skip(field, budget)?;
+                    }
+                }
+            }
+            _ => reader.skip(field, budget)?,
+        }
+    }
+    Ok(offsets.start().filter(|_| !in_other_file))
+}
+
+/// The offsets in the metadata of a column chunk.
+#[derive(Default)]
+struct PageOffsets {
+    data: Option<usize>,
+    dictionary: Option<usize>,
+}
+
+impl PageOffsets {
+    /// Reads `field` if it is one of the offsets, and tells whether it was.
+    fn read(&mut self, field: Field, reader: &mut Reader<'_>) -> Result<bool> {
+        match field.id {
+            9 => self.data = Some(reader.size64(field)?),
+            11 => self.dictionary = Some(reader.size64(field)?),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Where the first page starts.
+    fn start(&self) -> Option<usize> {
+        let data = self.data?;
+        // Some writers store zero, or the data page offset, when there is no dictionary.
+        Some(
+            self.dictionary
+                .filter(|start| (1..data).contains(start))
+                .unwrap_or(data),
+        )
+    }
+}
+
+/// Whether the file has the wrong chunk sizes of PARQUET-816. The first versions did not write their
+/// number.
+fn is_parquet_mr_before_1_2_9(created_by: &str) -> bool {
+    let Some(rest) = created_by.strip_prefix("parquet-mr") else {
+        return false;
+    };
+    let Some(version) = rest.strip_prefix(" version ") else {
+        return rest.is_empty();
+    };
+    let mut parts = version
+        .split(|character: char| !character.is_ascii_digit())
+        .map_while(|part| part.parse::<u32>().ok());
+    let mut next = || parts.next();
+    match (next(), next(), next()) {
+        (Some(major), Some(minor), patch) => (major, minor, patch.unwrap_or(0)) < (1, 2, 9),
+        _ => false,
     }
 }
 
@@ -434,6 +536,10 @@ pub(super) struct ColumnChunk {
     pub(super) start: usize,
     /// The bytes of all pages with their headers.
     pub(super) size: usize,
+    /// Whether `size` lacks the header of a leading dictionary page.
+    pub(super) omits_dictionary_header: bool,
+    /// Where the next chunk in the file starts, whichever column it belongs to.
+    pub(super) next_start: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -496,7 +602,12 @@ impl RowGroups<'_, '_> {
         for index in 0..list.len {
             if self.metadata.leaves.get(chunks.len()) == Some(&index) {
                 let name = columns[chunks.len()].name;
-                chunks.push(parse_column_chunk(&mut self.reader, name, budget)?);
+                let mut chunk = parse_column_chunk(&mut self.reader, name, budget)?;
+                let starts = &self.metadata.chunk_starts;
+                let next = starts.partition_point(|start| *start <= chunk.start);
+                chunk.next_start = starts.get(next).copied();
+                chunk.omits_dictionary_header = self.metadata.omits_dictionary_header;
+                chunks.push(chunk);
             } else {
                 self.reader.skip_struct(budget)?;
             }
@@ -525,25 +636,53 @@ fn parse_column_chunk(reader: &mut Reader<'_>, name: &str, budget: &mut Security
 fn parse_column_metadata(reader: &mut Reader<'_>, budget: &mut SecurityBudget) -> Result<ColumnChunk> {
     let mut codec = None;
     let mut size = None;
-    let mut data_start = None;
-    let mut dictionary_start = None;
+    let mut offsets = PageOffsets::default();
     let mut last_id = 0;
     while let Some(field) = reader.field(&mut last_id, budget)? {
         match field.id {
             4 => codec = Some(Codec::from_code(reader.i32(field)?)?),
             7 => size = Some(reader.size64(field)?),
-            9 => data_start = Some(reader.size64(field)?),
-            11 => dictionary_start = Some(reader.size64(field)?),
-            _ => reader.skip(field, budget)?,
+            _ => {
+                if !offsets.read(field, reader)? {
+                    reader.skip(field, budget)?;
+                }
+            }
         }
     }
-    let data_start = data_start.ok_or_else(|| malformed("a column chunk has no data page offset"))?;
     Ok(ColumnChunk {
         codec: codec.ok_or_else(|| malformed("a column chunk has no compression codec"))?,
-        // Some writers store zero, or the data page offset, when there is no dictionary.
-        start: dictionary_start
-            .filter(|start| *start > 0 && *start < data_start)
-            .unwrap_or(data_start),
+        start: offsets
+            .start()
+            .ok_or_else(|| malformed("a column chunk has no data page offset"))?,
         size: size.ok_or_else(|| malformed("a column chunk has no size"))?,
+        omits_dictionary_header: false,
+        next_start: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_parquet_mr_before_1_2_9_has_short_chunk_sizes() {
+        for writer in [
+            "parquet-mr",
+            "parquet-mr version 1.2.8",
+            "parquet-mr version 1.2.8 (build abc)",
+            "parquet-mr version 1.0-SNAPSHOT",
+        ] {
+            assert!(is_parquet_mr_before_1_2_9(writer), "{writer}");
+        }
+        for writer in [
+            "",
+            "parquet-mr version 1.2.9",
+            "parquet-mr version 1.13.1 (build abc)",
+            "parquet-mr version x",
+            "parquet-mrs",
+            "parquet-cpp version 1.2.8",
+        ] {
+            assert!(!is_parquet_mr_before_1_2_9(writer), "{writer}");
+        }
+    }
 }
