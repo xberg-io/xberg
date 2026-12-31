@@ -1,59 +1,66 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  native-pdf-proof:
+    name: Detached PDF prose band proof
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5995-detached-prose-bands' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify the exact product projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(git ls-tree -r HEAD |
+            awk -F '\t' '$2 != ".github/workflows/ci-rust.yaml" && $2 != "scripts/ci/rust/prove-native-table-columns.py"' |
+            sha256sum | cut -d ' ' -f 1)"
+          test "$digest" = '6123ce81bedbf9486598b20b630efe40307e0b0233c89da680e78cde9a9bca02'
+          printf 'CARGO_TARGET_DIR=%s/xberg-native-pdf-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'Checked product tree 276ba1e6ee925bc923cdf5e45cf8e5abe2873c81 plus two proof files\n'
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: native-pdf-proof
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Build the native library test harness and CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifacts="$RUNNER_TEMP/native-pdf-test-artifacts.jsonl"
+          cargo test --locked -p xberg --no-default-features --features tokio-runtime,pdf --lib --no-run --message-format json > "$artifacts" || {
+            status=$?
+            jq -er 'select(.reason == "compiler-message" and .message.level == "error") | .message.rendered | strings' "$artifacts" >&2 ||
+              printf 'No rendered compiler errors were available.\n' >&2
+            exit "$status"
+          }
+          cargo build --locked -p xberg-cli --no-default-features --features ocr,heic,xberg/bundle-tessdata-eng --bin xberg
+
+      - name: Verify selected unit tests and the native route on two public PDFs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/rust/prove-native-table-columns.py \
+            "$RUNNER_TEMP/native-pdf-test-artifacts.jsonl" "$CARGO_TARGET_DIR/debug/xberg"

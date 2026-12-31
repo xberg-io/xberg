@@ -33,6 +33,7 @@ mod stacked_header_band;
 mod style_carry_tests;
 #[cfg(test)]
 mod test_spans;
+mod three_prose_bands;
 
 pub(crate) use reading_order_memo::ReadingOrderMemoScope;
 
@@ -153,8 +154,11 @@ impl ArtifactRetention {
 }
 
 #[derive(Debug)]
-struct SideSupport {
-    prose_line_ys: Vec<f32>,
+struct ProseLine {
+    y: f32,
+    left: f32,
+    right: f32,
+    horizontal: bool,
 }
 
 #[derive(Debug)]
@@ -233,18 +237,9 @@ fn detect_gutter_x(spans: &[&xberg_native_pdf::layout::TextSpan]) -> Option<f32>
 /// clear corridor for `detect_gutter_x`; its middle column crosses the midpoint while its
 /// lines share one left edge and stand vertically beside the two outer columns.
 fn crossing_spans_form_column(crossing: &[&xberg_native_pdf::layout::TextSpan]) -> bool {
-    let lines = group_spans_into_lines(crossing);
-    let lefts: Vec<f32> = lines
+    let lefts: Vec<_> = group_spans_into_lines(crossing)
         .iter()
-        .filter(|line| !line_has_internal_gap(line))
-        .filter_map(|line| {
-            let joined = line.iter().map(|span| span.text.as_str()).collect::<Vec<_>>().join(" ");
-            let monospace_count = line.iter().filter(|span| span.is_monospace).count();
-            if !prose_like(&joined, monospace_count, line.len()) {
-                return None;
-            }
-            line.first().map(|span| span.bbox.x)
-        })
+        .filter_map(|line| prose_line(line).map(|line| line.left))
         .collect();
     if lefts.len() < MIN_PROSE_LINES_PER_SIDE {
         return false;
@@ -332,21 +327,70 @@ fn line_has_internal_gap(line: &[&xberg_native_pdf::layout::TextSpan]) -> bool {
 /// never recognised. The unit is the line: spans are grouped into lines first, their text
 /// joined, and the line's real span and monospace counts passed through, so the
 /// monospace-majority test still fires correctly on a run of numbered code lines. ~keep
-fn side_support(spans: Vec<&xberg_native_pdf::layout::TextSpan>) -> SideSupport {
-    let lines = group_spans_into_lines(&spans);
-    let mut prose_line_ys: Vec<f32> = lines
+fn side_support(spans: Vec<&xberg_native_pdf::layout::TextSpan>) -> Vec<ProseLine> {
+    let mut prose_lines: Vec<_> = group_spans_into_lines(&spans)
         .iter()
-        .filter(|line| !line_has_internal_gap(line))
-        .filter(|line| {
-            let joined = line.iter().map(|span| span.text.as_str()).collect::<Vec<_>>().join(" ");
-            let monospace_count = line.iter().filter(|span| span.is_monospace).count();
-            prose_like(&joined, monospace_count, line.len())
-        })
-        .map(|line| line.first().map_or(0.0, |span| span.reading_order_y()))
+        .filter_map(|line| prose_line(line))
         .collect();
-    prose_line_ys.sort_by(f32::total_cmp);
-    prose_line_ys.dedup_by(|left, right| (*left - *right).abs() <= PROSE_LINE_Y_TOLERANCE_PTS);
-    SideSupport { prose_line_ys }
+    prose_lines.sort_by(|left, right| left.y.total_cmp(&right.y));
+    prose_lines.dedup_by(|left, right| (left.y - right.y).abs() <= PROSE_LINE_Y_TOLERANCE_PTS);
+    prose_lines
+}
+
+fn prose_line(spans: &[&xberg_native_pdf::layout::TextSpan]) -> Option<ProseLine> {
+    if line_has_internal_gap(spans) {
+        return None;
+    }
+    let first = spans.first()?;
+    let joined = spans
+        .iter()
+        .map(|span| span.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let monospace_count = spans.iter().filter(|span| span.is_monospace).count();
+    prose_like(&joined, monospace_count, spans.len()).then(|| ProseLine {
+        y: first.reading_order_y(),
+        horizontal: spans.iter().all(|span| span.wmode == 0 && is_unrotated(span)),
+        left: first.bbox.x,
+        right: spans
+            .iter()
+            .map(|span| span.bbox.right())
+            .fold(f32::NEG_INFINITY, f32::max),
+    })
+}
+
+/// Table labels can cross the midpoint at another left edge. Count a middle prose line only
+/// where independent left and right prose occupy the same vertical band with both gutters clear.
+fn has_flanked_middle_column(
+    crossing: &[&xberg_native_pdf::layout::TextSpan],
+    left: &[ProseLine],
+    right: &[ProseLine],
+) -> bool {
+    let nearby = |lines: &[ProseLine], y: f32, matches: &dyn Fn(&ProseLine) -> bool| {
+        let start = lines.partition_point(|line| line.y < y - PROSE_LINE_Y_TOLERANCE_PTS);
+        lines[start..]
+            .iter()
+            .take_while(|line| line.y <= y + PROSE_LINE_Y_TOLERANCE_PTS)
+            .any(|line| line.horizontal && matches(line))
+    };
+    let mut left_edges: Vec<_> = group_spans_into_lines(crossing)
+        .iter()
+        .filter_map(|line| prose_line(line))
+        .filter(|middle| {
+            middle.horizontal
+                && nearby(left, middle.y, &|line| {
+                    middle.left - line.right >= MIN_COLUMN_GUTTER_PTS
+                })
+                && nearby(right, middle.y, &|line| {
+                    line.left - middle.right >= MIN_COLUMN_GUTTER_PTS
+                })
+        })
+        .map(|line| line.left)
+        .collect();
+    left_edges.sort_by(f32::total_cmp);
+    left_edges
+        .windows(MIN_PROSE_LINES_PER_SIDE)
+        .any(|edges| edges[MIN_PROSE_LINES_PER_SIDE - 1] - edges[0] <= MIN_COLUMN_GUTTER_PTS)
 }
 
 // GH#1809: `has_balanced_vertical_support` used to also require
@@ -359,24 +403,82 @@ fn side_support(spans: Vec<&xberg_native_pdf::layout::TextSpan>) -> SideSupport 
 // with a real vertical overlap, which `MIN_VERTICAL_OVERLAP_RATIO` below already tests.
 // The ratio is deleted, not loosened: `academic_columns_with_crossing_regions_use_column_
 // aware` passes at 7/26 = 0.27 today and keeps passing unchanged without it. ~keep
-fn has_balanced_vertical_support(left: &SideSupport, right: &SideSupport) -> bool {
-    let left_count = left.prose_line_ys.len();
-    let right_count = right.prose_line_ys.len();
-    if left_count < MIN_PROSE_LINES_PER_SIDE || right_count < MIN_PROSE_LINES_PER_SIDE {
+fn has_balanced_vertical_support(
+    mut left: impl DoubleEndedIterator<Item = f32> + ExactSizeIterator,
+    mut right: impl DoubleEndedIterator<Item = f32> + ExactSizeIterator,
+) -> bool {
+    if left.len() < MIN_PROSE_LINES_PER_SIDE || right.len() < MIN_PROSE_LINES_PER_SIDE {
         return false;
     }
-    let extent = |ys: &[f32]| {
-        let low = ys.iter().copied().fold(f32::INFINITY, f32::min);
-        let high = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        (low, high)
+    let (Some(left_low), Some(left_high), Some(right_low), Some(right_high)) =
+        (left.next(), left.next_back(), right.next(), right.next_back())
+    else {
+        return false;
     };
-    let (left_low, left_high) = extent(&left.prose_line_ys);
-    let (right_low, right_high) = extent(&right.prose_line_ys);
     let overlap = (left_high.min(right_high) - left_low.max(right_low)).max(0.0);
     let shorter_extent = (left_high - left_low).min(right_high - right_low);
     shorter_extent > 0.0 && overlap / shorter_extent >= MIN_VERTICAL_OVERLAP_RATIO
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageColumnOrder {
+    Row,
+    Column,
+    FlankedMiddle,
+}
+
+fn select_page_column_order(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    page_width: f32,
+    page_height: f32,
+) -> PageColumnOrder {
+    if !page_width.is_finite() || page_width <= 0.0 || !page_height.is_finite() || page_height <= 0.0 {
+        return PageColumnOrder::Row;
+    }
+    let usable: Vec<_> = spans.iter().filter(|span| is_usable_span(span)).collect();
+    let Some((content_min, content_max)) = content_bounds(&usable) else {
+        return PageColumnOrder::Row;
+    };
+    let content_width = content_max - content_min;
+    if content_width < MIN_TWO_COLUMN_CONTENT_WIDTH_PTS {
+        return PageColumnOrder::Row;
+    }
+    let body: Vec<_> = usable
+        .into_iter()
+        .filter(|span| span.bbox.width <= content_width * COLUMN_BRIDGE_FRACTION)
+        .collect();
+    let gutter = detect_gutter_x(&body);
+    let gutter_x = gutter.unwrap_or((content_min + content_max) * 0.5);
+    let left = side_support(
+        body.iter()
+            .copied()
+            .filter(|span| span.bbox.right() <= gutter_x)
+            .collect(),
+    );
+    let right = side_support(body.iter().copied().filter(|span| span.bbox.x >= gutter_x).collect());
+    if !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y)) {
+        return PageColumnOrder::Row;
+    }
+    if gutter.is_none() {
+        let body_count = body.len();
+        let crossing: Vec<_> = body
+            .into_iter()
+            .filter(|span| span.bbox.x < gutter_x && span.bbox.right() > gutter_x)
+            .collect();
+        if crossing.len() as f32 > body_count as f32 * MAX_GUTTER_FALLBACK_CROSSING_FRACTION
+            && !crossing_spans_form_column(&crossing)
+        {
+            if !has_flanked_middle_column(&crossing, &left, &right) {
+                return PageColumnOrder::Row;
+            }
+            tracing::trace!(target: "xberg::pdf::column_split", "middle prose has an independent column on both sides");
+            return PageColumnOrder::FlankedMiddle;
+        }
+    }
+    PageColumnOrder::Column
+}
+
+#[cfg(test)]
 fn select_reading_order(
     spans: &[xberg_native_pdf::layout::TextSpan],
     page_width: f32,
@@ -384,49 +486,9 @@ fn select_reading_order(
 ) -> xberg_native_pdf::document::ReadingOrder {
     use xberg_native_pdf::document::ReadingOrder;
 
-    if !page_width.is_finite() || page_width <= 0.0 || !page_height.is_finite() || page_height <= 0.0 {
-        return ReadingOrder::TopToBottom;
-    }
-    let usable: Vec<_> = spans.iter().filter(|span| is_usable_span(span)).collect();
-    let Some((content_min, content_max)) = content_bounds(&usable) else {
-        return ReadingOrder::TopToBottom;
-    };
-    let content_width = content_max - content_min;
-    if content_width < MIN_TWO_COLUMN_CONTENT_WIDTH_PTS {
-        return ReadingOrder::TopToBottom;
-    }
-    let body: Vec<_> = usable
-        .into_iter()
-        .filter(|span| span.bbox.width <= content_width * COLUMN_BRIDGE_FRACTION)
-        .collect();
-    let gutter_x = match detect_gutter_x(&body) {
-        Some(gutter_x) => gutter_x,
-        None => {
-            let midpoint = (content_min + content_max) * 0.5;
-            let crossing: Vec<_> = body
-                .iter()
-                .copied()
-                .filter(|span| span.bbox.x < midpoint && span.bbox.x + span.bbox.width > midpoint)
-                .collect();
-            if crossing.len() as f32 > body.len() as f32 * MAX_GUTTER_FALLBACK_CROSSING_FRACTION
-                && !crossing_spans_form_column(&crossing)
-            {
-                return ReadingOrder::TopToBottom;
-            }
-            midpoint
-        }
-    };
-    let left = side_support(
-        body.iter()
-            .copied()
-            .filter(|span| span.bbox.x + span.bbox.width <= gutter_x)
-            .collect(),
-    );
-    let right = side_support(body.iter().copied().filter(|span| span.bbox.x >= gutter_x).collect());
-    if has_balanced_vertical_support(&left, &right) {
-        ReadingOrder::ColumnAware
-    } else {
-        ReadingOrder::TopToBottom
+    match select_page_column_order(spans, page_width, page_height) {
+        PageColumnOrder::Row => ReadingOrder::TopToBottom,
+        PageColumnOrder::Column | PageColumnOrder::FlankedMiddle => ReadingOrder::ColumnAware,
     }
 }
 
@@ -681,8 +743,8 @@ fn apply_xy_cut_if_column_aware(
 ) -> bool {
     use xberg_native_pdf::pipeline::XYCutStrategy;
 
-    let order = select_reading_order(spans.as_slice(), page_width, page_height);
-    if order != xberg_native_pdf::document::ReadingOrder::ColumnAware {
+    let order = select_page_column_order(spans, page_width, page_height);
+    if order == PageColumnOrder::Row {
         return false;
     }
     // The gutter is what lets the XY-cut's heading-run pre-pass tell a heading
@@ -701,6 +763,9 @@ fn apply_xy_cut_if_column_aware(
         "column-aware XY-cut ordered the page"
     );
     *spans = ordered.into_iter().map(|item| item.span).collect();
+    if order == PageColumnOrder::FlankedMiddle {
+        three_prose_bands::read_detached_prose_bands(spans);
+    }
     true
 }
 
@@ -3390,6 +3455,101 @@ mod tests {
             ReadingOrder::ColumnAware,
             "a middle column crossing the midpoint belongs to a three-column page"
         );
+    }
+
+    fn prose_columns_between_tables(label: &str) -> Vec<TextSpan> {
+        let mut spans = Vec::new();
+        // Two short prose bands separated by table rows. Each band has three side-by-side
+        // tracks, and the table labels make a second family of lines crossing the midpoint.
+        for y in [650.0, 638.0, 490.0, 478.0] {
+            spans.push(text_span("The left paragraph continues here", 45.0, y, 155.0));
+            spans.push(text_span("The middle paragraph continues here", 224.0, y, 157.0));
+            spans.push(text_span("The right paragraph continues here", 400.0, y, 165.0));
+        }
+
+        let table_spans = [
+            (240.0, 720.0, 175.0),
+            (240.0, 708.0, 175.0),
+            (44.0, 584.0, 272.0),
+            (240.0, 572.0, 175.0),
+            (240.0, 560.0, 175.0),
+        ];
+        spans.extend(table_spans.map(|(x, y, width)| text_span(label, x, y, width)));
+        super::test_spans::rows(spans)
+    }
+
+    #[test]
+    fn full_width_tables_do_not_hide_the_three_prose_columns_between_them() {
+        // This is the same page geometry and includes the same gutter bridges. Numeric entries
+        // do not vote against the independently positioned middle prose column.
+        let numeric = prose_columns_between_tables("230 420 691");
+        assert_eq!(
+            super::select_reading_order(&numeric, 612.0, 792.0),
+            ReadingOrder::ColumnAware,
+        );
+
+        let labelled = prose_columns_between_tables("Net monthly adjustment amount");
+        let body = labelled.iter().collect::<Vec<_>>();
+        assert_eq!(
+            super::detect_gutter_x(&body),
+            None,
+            "table widths close both page-wide gutters"
+        );
+        assert_eq!(
+            super::select_reading_order(&labelled, 612.0, 792.0),
+            ReadingOrder::ColumnAware,
+            "off-column table labels must not force across-column reading",
+        );
+    }
+
+    #[test]
+    fn horizontal_rtl_prose_can_prove_the_middle_column() {
+        let mut spans = prose_columns_between_tables("Net monthly adjustment amount");
+        let mut changed = 0;
+        for span in spans
+            .iter_mut()
+            .filter(|span| span.text == "The middle paragraph continues here")
+        {
+            span.text = "הפסקה האמצעית ממשיכה כאן".to_string();
+            span.rtl_draw_logical = true;
+            changed += 1;
+        }
+        assert_eq!(changed, 4);
+        assert_eq!(
+            super::select_reading_order(&spans, 612.0, 792.0),
+            ReadingOrder::ColumnAware,
+            "logical direction does not change horizontal geometric evidence",
+        );
+    }
+
+    #[test]
+    fn rotated_or_vertical_tracks_do_not_prove_a_horizontal_three_column_page() {
+        for track in ["left", "middle", "right"] {
+            for vertical in [false, true] {
+                let mut spans = prose_columns_between_tables("Net monthly adjustment amount");
+                let prefix = format!("The {track} paragraph");
+                let mut changed = 0;
+                for span in spans.iter_mut().filter(|span| span.text.starts_with(&prefix)) {
+                    let baseline = span.reading_order_y();
+                    if vertical {
+                        span.wmode = 1;
+                        // Preserve the reading origin so only the writing orientation changes
+                        // the proof, rather than a baseline falling outside the nearby band.
+                        span.bbox.y = baseline - span.bbox.height;
+                    } else {
+                        span.rotation_degrees = 90.0;
+                    }
+                    assert_eq!(span.reading_order_y(), baseline);
+                    changed += 1;
+                }
+                assert_eq!(changed, 4, "{track}, vertical={vertical}");
+                assert_eq!(
+                    super::select_reading_order(&spans, 612.0, 792.0),
+                    ReadingOrder::TopToBottom,
+                    "{track}, vertical={vertical}",
+                );
+            }
+        }
     }
 
     #[test]
