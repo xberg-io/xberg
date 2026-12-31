@@ -10,7 +10,7 @@
 //! of another type leaves open whether the earlier one still counts, so a placement that depends on
 //! either is left out with a warning. ~keep
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
@@ -283,8 +283,8 @@ struct Objects(HashMap<u64, Object>);
 struct Object {
     /// Where the object comes in member order.
     position: usize,
-    /// The last complete message of each type.
-    messages: Vec<Message>,
+    /// The last complete message of each type, by type.
+    messages: BTreeMap<u32, Message>,
     /// The objects that merge patches to this one refer to.
     patched: Vec<u64>,
     /// Whether a merge patch or a change of type leaves open what the object is now.
@@ -292,7 +292,6 @@ struct Object {
 }
 
 struct Message {
-    object_type: u32,
     held: Vec<u64>,
     /// The theme or template slide of the object.
     templates: Vec<u64>,
@@ -302,7 +301,7 @@ struct Message {
 
 impl Object {
     fn is_media(&self) -> bool {
-        self.messages.iter().any(|message| message.media.is_some())
+        self.messages.values().any(|message| message.media.is_some())
     }
 }
 
@@ -323,15 +322,12 @@ impl Objects {
             position,
             ..Default::default()
         });
-        let is_complete = |message: &&RecordMessage<'_>| !record.is_patch(message);
-        let types: Vec<u32> = record
-            .messages
-            .iter()
-            .filter(is_complete)
-            .map(|message| message.object_type)
-            .collect();
-        if !types.is_empty() {
-            object.messages.retain(|earlier| !types.contains(&earlier.object_type));
+        let mut is_replaced = false;
+        for message in record.messages.iter().filter(|message| !record.is_patch(message)) {
+            object.messages.remove(&message.object_type);
+            is_replaced = true;
+        }
+        if is_replaced {
             object.uncertain = !object.messages.is_empty();
             // While an earlier type may still count, so may the patches to it. ~keep
             if !object.uncertain {
@@ -354,15 +350,12 @@ impl Objects {
             let mut named = |number: &u32| field_references(&fields, *number, budget);
             let templates: Vec<Vec<u64>> = template_fields.iter().map(&mut named).collect::<Result<_>>()?;
             let media: Vec<Vec<u64>> = alternatives.iter().map(&mut named).collect::<Result<_>>()?;
-            object
-                .messages
-                .retain(|earlier| earlier.object_type != message.object_type);
-            object.messages.push(Message {
-                object_type: message.object_type,
+            let message_state = Message {
                 held: message.held.clone(),
                 templates: templates.concat(),
                 media: (!alternatives.is_empty()).then_some(media),
-            });
+            };
+            object.messages.insert(message.object_type, message_state);
         }
         Ok(())
     }
@@ -378,13 +371,32 @@ impl Objects {
             };
             // An object leaves out only its own template. What another object uses as one may be
             // placed here. ~keep
-            let templates: HashSet<&u64> = object.messages.iter().flat_map(|message| &message.templates).collect();
-            let held = object.messages.iter().flat_map(|message| &message.held);
-            for identifier in held.chain(&object.patched) {
-                budget.step()?;
-                if !templates.contains(identifier) && placed.insert(*identifier) {
+            //
+            // The messages of an uncertain object are alternatives, so there each one leaves out only
+            // what it names itself, and a patch leaves out nothing. ~keep
+            let shared: HashSet<&u64> = object
+                .messages
+                .values()
+                .filter(|_| !object.uncertain)
+                .flat_map(|message| &message.templates)
+                .collect();
+            let mut place = |identifier: &u64| {
+                if placed.insert(*identifier) {
                     pending.push(*identifier);
                 }
+            };
+            for message in object.messages.values() {
+                let own: HashSet<&u64> = message.templates.iter().collect();
+                for identifier in &message.held {
+                    budget.step()?;
+                    if !shared.contains(identifier) && !own.contains(identifier) {
+                        place(identifier);
+                    }
+                }
+            }
+            for identifier in &object.patched {
+                budget.step()?;
+                place(identifier);
             }
         }
         Ok(placed)
@@ -411,7 +423,7 @@ impl Objects {
             ..Default::default()
         };
         let mut paths = Vec::new();
-        let messages = certain.iter().flat_map(|(_, object)| &object.messages);
+        let messages = certain.iter().flat_map(|(_, object)| object.messages.values());
         for fields in messages.filter_map(|message| message.media.as_ref()) {
             let mut absent = 0usize;
             for named in fields {
@@ -470,7 +482,7 @@ fn package_files(
             return Ok(());
         };
         // A later list replaces an earlier one, so a file it leaves out is gone. ~keep
-        files.clear();
+        files = HashMap::new();
         let package = parse_proto_fields(list.payload, budget)?;
         let entries = field_bytes(&package, field::PACKAGE_DATA);
         for data in entries {

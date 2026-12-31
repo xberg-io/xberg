@@ -269,6 +269,18 @@ async fn a_later_record_of_another_type_leaves_a_placement_open() {
         ["Skipped 1 media object(s): the document holds edits to their placement that Xberg cannot apply"]
     );
 
+    // Only the first type names the third image as its template, so the second may place it. ~keep
+    let slide = archive(&(10, 5, vec![13], data_ref(17, 13)), None);
+    let doc = edited(&[root.clone(), slide.clone(), group(3008, vec![13])]).await;
+    assert_eq!(paths(&doc), ["Data/one.txt"]);
+    assert_eq!(
+        warnings(&doc),
+        ["Skipped 1 media object(s): the document holds edits to their placement that Xberg cannot apply"]
+    );
+    let doc = edited(&[root.clone(), slide, group(3008, Vec::new())]).await;
+    assert_eq!(paths(&doc), ["Data/one.txt"]);
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+
     // One record may hold an object as several types, and each of them counts. ~keep
     let as_both = |held: [u64; 2]| {
         let message =
