@@ -457,3 +457,29 @@ async fn should_recover_the_inline_math_of_a_cell_of_an_unclosed_table_once() {
     assert_eq!(content.matches("More text").count(), 1, "{content}");
     assert_eq!(content.matches("Rates").count(), 1, "{content}");
 }
+
+// A cell of an unclosed table with an equation between two words (HTML/Djot keep it as a node):
+// cutting its source range out of the recovered tail must leave a word boundary, so `Before` and
+// `after` do not fuse; a cell that starts or ends with the equation and two adjacent equations
+// are the controls.
+#[tokio::test]
+async fn should_keep_a_word_boundary_where_an_equation_is_cut_from_the_tail_of_an_unclosed_table() {
+    let other = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>Wk</mi></math>"#;
+    let body = format!(
+        "<body><table><caption>Rates</caption><tr><td>Before{MATH_ZQ}after</td><td>{MATH_ZQ}Lead</td>\
+         <td>Trail{MATH_ZQ}</td><td>Pair{MATH_ZQ}{other}end</td></tr><p>More text</p></body>"
+    );
+
+    for output_format in [OutputFormat::Html, OutputFormat::Djot] {
+        let content = rendered(&body, output_format.clone()).await;
+
+        for fused in ["Beforeafter", "Pairend", "ZqLead", "TrailZq"] {
+            assert!(!content.contains(fused), "{output_format:?} {fused}: {content}");
+        }
+        for word in ["Before", "after", "Lead", "Trail", "Pair", "end", "More text"] {
+            assert_eq!(content.matches(word).count(), 1, "{output_format:?} {word}: {content}");
+        }
+        assert_eq!(content.matches("Zq").count(), 4, "{output_format:?}: {content}");
+        assert_eq!(content.matches("Wk").count(), 1, "{output_format:?}: {content}");
+    }
+}

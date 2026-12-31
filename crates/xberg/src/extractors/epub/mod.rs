@@ -634,6 +634,9 @@ impl EpubExtractor {
                     let mut from = resume;
                     for span in formula_spans.iter().filter(|span| span.start >= resume) {
                         kept.push_str(&sanitized[from..span.start]);
+                        // A space, not nothing: `Before<math/>after` would fuse into `Beforeafter`; text
+                        // extraction collapses runs of spaces.
+                        kept.push(' ');
                         from = span.end;
                     }
                     kept.push_str(&sanitized[from..]);
