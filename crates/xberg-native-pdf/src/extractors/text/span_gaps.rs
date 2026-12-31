@@ -76,11 +76,22 @@ fn split_span_at_glyph_gaps(span: TextSpan, word_spaced: bool, stretch: f32) -> 
     if segments.len() < 2 {
         return vec![span];
     }
-    cut_into_pieces(span, chars, positions, positions_from_offsets, segments, &[], threshold)
+    cut_into_pieces(
+        span,
+        chars,
+        positions,
+        positions_from_offsets,
+        segments,
+        &[],
+        threshold,
+        false,
+    )
 }
 
 /// One span for each of the `segments`, the first and last glyph of a piece. The piece before each of
-/// the `gaps` takes the width that its gap gives to its last glyph.
+/// the `gaps` takes the width that its gap gives to its last glyph. With `keeps_ends`, the text of
+/// the first piece starts where the span's text starts and the text of the last piece ends where
+/// it ends. What that adds to a piece has no width, so the box stays on the visible glyphs.
 fn cut_into_pieces(
     mut span: TextSpan,
     chars: Vec<(usize, char)>,
@@ -89,6 +100,7 @@ fn cut_into_pieces(
     segments: Vec<(usize, usize)>,
     gaps: &[Gap],
     threshold: f32,
+    keeps_ends: bool,
 ) -> Vec<TextSpan> {
     let median_width = glyph_width_median(&span, &chars, &positions, threshold);
     let ink_end = span.ink_x_range().map(|(_, end)| end);
@@ -105,12 +117,27 @@ fn cut_into_pieces(
         last_visible,
     };
     let had_ink = ink_end.is_some();
+    let count = segments.len();
     segments
         .into_iter()
         .enumerate()
         .map(|(index, (first, last))| {
             let gap_width = gaps.get(index).map(|gap| gap.width);
-            let mut piece = build_piece(&span, &glyphs, first, last, gap_width, threshold, median_width);
+            let start = if keeps_ends && index == 0 { 0 } else { first };
+            let end = if keeps_ends && index + 1 == count {
+                glyphs.chars.len() - 1
+            } else {
+                last
+            };
+            let mut piece = build_piece(
+                &span,
+                &glyphs,
+                (start, end),
+                (first, last),
+                gap_width,
+                threshold,
+                median_width,
+            );
             if !positions_from_offsets {
                 piece.char_x_offsets.clear();
             }
@@ -426,6 +453,7 @@ fn cut_at_gaps(
         segments,
         gaps,
         threshold,
+        true,
     );
     for (index, piece) in pieces.iter_mut().enumerate() {
         // A cut around other ink is no word boundary: the join reads the drawn gap. ~keep
@@ -545,21 +573,25 @@ fn last_visible_char(chars: &[(usize, char)]) -> Option<usize> {
     chars.iter().rposition(|(_, ch)| !ch.is_whitespace())
 }
 
+/// The piece with the characters `text`, in a box from the glyph `boxed.0` to the glyph `boxed.1`.
 fn build_piece(
     shell: &TextSpan,
     glyphs: &Glyphs,
-    first: usize,
-    last: usize,
+    text: (usize, usize),
+    boxed: (usize, usize),
     gap_width: Option<f32>,
     threshold: f32,
     median_width: f32,
 ) -> TextSpan {
-    let byte_start = glyphs.chars[first].0;
-    let byte_end = glyphs.chars[last].0 + glyphs.chars[last].1.len_utf8();
+    let (first, last) = boxed;
+    let byte_start = glyphs.chars[text.0].0;
+    let byte_end = glyphs.chars[text.1].0 + glyphs.chars[text.1].1.len_utf8();
     let x = glyphs.positions[first];
-    let glyph_widths: Vec<f32> = (first..=last)
+    let glyph_widths: Vec<f32> = (text.0..=text.1)
         .map(|index| {
-            if index < last {
+            if index < first || index > last {
+                0.0
+            } else if index < last {
                 glyphs.positions[index + 1] - glyphs.positions[index]
             } else {
                 gap_width.unwrap_or_else(|| last_glyph_width(glyphs, index, threshold, median_width))
@@ -576,7 +608,7 @@ fn build_piece(
     piece.bbox.width = width;
     piece.char_widths = glyph_widths;
     piece.char_x_offsets = if glyphs.char_x_offsets.len() == glyphs.chars.len() {
-        glyphs.char_x_offsets[first..=last].to_vec()
+        glyphs.char_x_offsets[text.0..=text.1].to_vec()
     } else {
         Vec::new()
     };
@@ -585,7 +617,7 @@ fn build_piece(
     let from = inferred.partition_point(|&offset| offset < byte_start);
     let to = inferred.partition_point(|&offset| offset < byte_end);
     piece.inferred_space_offsets = inferred[from..to].iter().map(|offset| offset - byte_start).collect();
-    piece.style = glyphs.style.as_ref().and_then(|style| style.slice(first, last + 1));
+    piece.style = glyphs.style.as_ref().and_then(|style| style.slice(text.0, text.1 + 1));
     if first > 0 {
         piece.split_boundary_before = true;
     }

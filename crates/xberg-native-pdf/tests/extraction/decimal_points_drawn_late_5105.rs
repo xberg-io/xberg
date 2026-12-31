@@ -396,3 +396,37 @@ fn a_page_over_the_comparison_bound_keeps_its_text_as_drawn() {
     assert!(!over.contains("0.0044"), "{:?}", over.lines().next());
     assert!(over.contains("0044"), "{:?}", over.lines().next());
 }
+
+/// The point of "1.2" in the room that the character spacing left after "1" at x 100, drawn last.
+const LATE_POINT: &str = "BT /F1 10 Tf 0 Tc 0 Tw 10 Tz 1 0 0 1 105 500 Tm (.) Tj ET";
+
+/// The word space after the number goes back by more than its advance, so the next word starts
+/// 0.1 pt behind the digits. The drawn space is what keeps the two words apart.
+#[test]
+fn a_drawn_space_after_a_cut_number_keeps_the_next_word_apart() {
+    for spacing in ["-2.4", "0", "3"] {
+        let content = format!(
+            "BT /F1 10 Tf 1 Tc {spacing} Tw 1 0 0 1 100 500 Tm (12 ) Tj ET \
+             BT /F1 10 Tf 0 Tc 0 Tw 1 0 0 1 111.1 500 Tm (word) Tj ET {LATE_POINT}"
+        );
+        assert_eq!(extract(content.as_bytes()).trim(), "1.2 word", "word spacing {spacing}");
+    }
+}
+
+#[test]
+fn a_drawn_space_before_a_cut_number_keeps_the_word_before_it_apart() {
+    let content = "BT /F1 10 Tf 1 0 0 1 81 500 Tm (word) Tj ET \
+                   BT /F1 10 Tf 1 Tc -2.4 Tw 1 0 0 1 100 500 Tm ( 12) Tj ET \
+                   BT /F1 10 Tf 0 Tc 0 Tw 10 Tz 1 0 0 1 106.1 500 Tm (.) Tj ET";
+    assert_eq!(extract(content.as_bytes()).trim(), "word 1.2");
+}
+
+/// The control of the two tests above: the file draws no space, so nothing keeps the words apart.
+#[test]
+fn a_cut_number_with_no_drawn_space_joins_the_word_that_starts_behind_it() {
+    let content = format!(
+        "BT /F1 10 Tf 1 Tc 1 0 0 1 100 500 Tm (12) Tj ET \
+         BT /F1 10 Tf 0 Tc 1 0 0 1 111.1 500 Tm (word) Tj ET {LATE_POINT}"
+    );
+    assert_eq!(extract(content.as_bytes()).trim(), "1.2word");
+}
