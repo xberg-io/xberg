@@ -114,8 +114,7 @@ fn distant_short_cell_bands_do_not_prove_one_scanned_table() {
     );
 }
 
-#[test]
-fn short_vector_groups_over_a_blank_full_page_image_do_not_prove_a_scan() {
+fn short_vector_groups() -> String {
     let mut artwork = text_at(750, LABEL);
     for row in 0..8 {
         for column in 0..4 {
@@ -124,6 +123,12 @@ fn short_vector_groups_over_a_blank_full_page_image_do_not_prove_a_scan() {
             }
         }
     }
+    artwork
+}
+
+#[test]
+fn short_vector_groups_over_a_blank_full_page_image_do_not_prove_a_scan() {
+    let artwork = short_vector_groups();
     assert!(
         listed(&pages_of(&page_with_content(&artwork), LABEL)).is_empty(),
         "the vector artwork does not reach the existing prose gate"
@@ -136,5 +141,37 @@ fn short_vector_groups_over_a_blank_full_page_image_do_not_prove_a_scan() {
     assert!(
         listed(&pages_of(&doc, LABEL)).is_empty(),
         "a blank image cannot prove ownership of vector groups"
+    );
+}
+
+#[test]
+fn short_vector_groups_over_a_fully_covered_scanned_table_do_not_prove_a_scan() {
+    use xberg_native_pdf::rendering::render_image_paint_luminance;
+
+    let content = "q 612 0 0 792 0 0 cm /Im0 Do Q\nq 1 g 0 0 612 792 re f Q\n".to_string() + &short_vector_groups();
+    let doc = page_with_xobjects("0 0 612 792", &content, &[("Im0", short_cells_image(8, 0, 36))]);
+    let handles = doc.page_image_handles(0).expect("list the scan paint");
+    let [handle] = handles.as_slice() else {
+        panic!("the page must have one image paint");
+    };
+    let image = handle
+        .painted_object_reference()
+        .expect("the scan is a painted XObject");
+    let render = |include| {
+        render_image_paint_luminance(&doc, 0, 100, usize::MAX, image, include).expect("render the controlled view")
+    };
+    let with_scan = render(None);
+    let without_scan = render(Some(false));
+    assert!(with_scan == without_scan, "the later fill hides every scan pixel");
+    assert!(
+        render(Some(true)).2.into_iter().any(|pixel| pixel < 128),
+        "the source image itself contains dark ink"
+    );
+    let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("measure the remaining vector artwork");
+    assert_eq!(ink.text_rows, 0);
+    assert_eq!(ink.short_cell_marks, 8 * 4 * 3);
+    assert!(
+        listed(&pages_of(&doc, LABEL)).is_empty(),
+        "unrelated artwork does not make the hidden scan eligible"
     );
 }
