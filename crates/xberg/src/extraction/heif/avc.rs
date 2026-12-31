@@ -1,0 +1,337 @@
+//! HEIF images coded with AVC (H.264): the `avc1` items of `.avcs` and other HEIF files.
+//!
+//! heifer reads the container but decodes only HEVC, AV1 and uncompressed items, so this module
+//! takes an `avc1` primary item, decodes its picture with the pure-Rust `rust_h264`, and
+//! applies the colour matrix and the crop, rotation and mirror properties of the item.
+//!
+//! The decoder reads 8- and 10-bit monochrome, 4:2:0 and 4:2:2 pictures. Alpha items are not read,
+//! and PQ and HLG pictures are refused because they would need tone mapping.
+
+use heifer_isobmff::boxes::{ColorInfo, Property};
+use heifer_isobmff::{FourCC, HeifFile};
+use image::{RgbaImage, imageops};
+use rust_h264::decoder::{ChromaFormat, Decoder, Frame};
+use rust_h264::nal::{NalUnitType, SpsInfo, parse_annex_b, parse_avcc_config, parse_sps_info};
+
+use crate::error::{Result, XbergError};
+use crate::extraction::image_decode::{ImageDecodeBudget, decoded_byte_count, image_dimension_error};
+use crate::security::SecurityLimits;
+
+/// The RGBA image, its copy for a transform and the decoder's planes, as RGBA buffers.
+const AVC_DECODE_BUFFER_COUNT: u64 = 3;
+/// MIAF allows one `clap`, one `irot` and one `imir` per item. Each one copies the image.
+const MAX_TRANSFORMS: usize = 3;
+/// `matrix_coefficients` of a bitstream that does not name its matrix.
+const UNSPECIFIED: u16 = 2;
+
+fn invalid(reason: impl std::fmt::Display) -> XbergError {
+    XbergError::parsing(format!("Failed to decode AVC image in HEIF container: {reason}"))
+}
+
+fn container_error(error: heifer_isobmff::Error) -> XbergError {
+    invalid(error)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Transform {
+    Crop {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
+    /// Quarter turns, anti-clockwise.
+    Rotate(u8),
+    FlipVertical,
+    FlipHorizontal,
+}
+
+/// The part of a colour description (H.273) that the conversion reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Coding {
+    transfer: u16,
+    matrix: u16,
+    full_range: bool,
+}
+
+/// How to turn YCbCr samples into RGB.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct YcbcrMatrix {
+    kr: f32,
+    kb: f32,
+    full_range: bool,
+}
+
+/// The AVC-coded primary image of a HEIF file.
+#[derive(Debug)]
+pub(crate) struct AvcPicture {
+    /// Content of the `avcC` property: the parameter sets.
+    config: Vec<u8>,
+    /// The slices, each behind a start code.
+    annex_b: Vec<u8>,
+    /// Size before the transforms (`ispe`).
+    size: (u32, u32),
+    displayed_size: (u32, u32),
+    transforms: Vec<Transform>,
+    /// Colour description of the container (`nclx`), which overrides that of the bitstream.
+    coding: Option<Coding>,
+}
+
+impl AvcPicture {
+    /// The size after crop, rotation and mirror.
+    pub(crate) fn displayed_size(&self) -> (u32, u32) {
+        self.displayed_size
+    }
+
+    /// Decode to opaque RGBA8 pixels. The budget covers the coded size that the bitstream
+    /// declares, which can be larger than the size in the container.
+    pub(crate) fn decode_rgba8(&self, limits: &SecurityLimits) -> Result<RgbaImage> {
+        let config = parse_avcc_config(&self.config).map_err(invalid)?;
+        let mut coding = self.coding;
+        let mut decoder = Decoder::new();
+        let units = config.sps_nals.into_iter().chain(config.pps_nals);
+        for unit in units.chain(parse_annex_b(&self.annex_b)) {
+            if unit.nal_unit_type == NalUnitType::Sps {
+                let info = parse_sps_info(&unit).map_err(invalid)?;
+                validate_coded_size(&info, limits)?;
+                coding = coding.or_else(|| bitstream_coding(&info));
+            }
+            decoder.decode_nal(&unit).map_err(invalid)?;
+        }
+        let frame = decoder.flush().ok_or_else(|| invalid("the item holds no picture"))?;
+        let mut image = frame_to_rgba(&frame, self.size, ycbcr_matrix(coding)?)?;
+        for transform in &self.transforms {
+            image = match *transform {
+                Transform::Crop { x, y, width, height } => imageops::crop_imm(&image, x, y, width, height).to_image(),
+                Transform::Rotate(1) => imageops::rotate270(&image),
+                Transform::Rotate(2) => imageops::rotate180(&image),
+                Transform::Rotate(3) => imageops::rotate90(&image),
+                Transform::Rotate(_) => image,
+                Transform::FlipVertical => imageops::flip_vertical(&image),
+                Transform::FlipHorizontal => imageops::flip_horizontal(&image),
+            };
+        }
+        Ok(image)
+    }
+}
+
+/// The primary image of a HEIF file if it is an `avc1` item. `None` leaves the file, and any
+/// container error, to heifer.
+pub(crate) fn primary_picture(bytes: &[u8]) -> Result<Option<AvcPicture>> {
+    let Ok(file) = HeifFile::parse(bytes) else {
+        return Ok(None);
+    };
+    match file.primary_item() {
+        Ok(item) if item.item_type == FourCC(*b"avc1") => {}
+        _ => return Ok(None),
+    }
+    let id = file.primary_id;
+    let size = file
+        .image_size(id)
+        .map_err(container_error)?
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .ok_or_else(|| invalid("the image has no size"))?;
+
+    let mut config = None;
+    let mut coding = None;
+    let mut transforms = Vec::new();
+    let mut displayed_size = size;
+    for property in file.item_properties(id).map_err(container_error)? {
+        let transform = match property {
+            Property::Unknown(kind, content) if *kind == FourCC(*b"avcC") => {
+                config = Some(content.clone());
+                continue;
+            }
+            Property::Color(ColorInfo::Nclx {
+                transfer,
+                matrix,
+                full_range,
+                ..
+            }) => {
+                coding = Some(Coding {
+                    transfer: *transfer,
+                    matrix: *matrix,
+                    full_range: *full_range,
+                });
+                continue;
+            }
+            Property::CleanAperture {
+                width,
+                height,
+                horiz_offset,
+                vert_offset,
+            } => {
+                let (x, width) = clean_aperture_span(displayed_size.0, *width, *horiz_offset)?;
+                let (y, height) = clean_aperture_span(displayed_size.1, *height, *vert_offset)?;
+                displayed_size = (width, height);
+                Transform::Crop { x, y, width, height }
+            }
+            Property::Rotation(turns) => {
+                if turns % 2 == 1 {
+                    displayed_size = (displayed_size.1, displayed_size.0);
+                }
+                Transform::Rotate(*turns)
+            }
+            Property::Mirror(true) => Transform::FlipVertical,
+            Property::Mirror(false) => Transform::FlipHorizontal,
+            _ => continue,
+        };
+        if transforms.len() == MAX_TRANSFORMS {
+            return Err(invalid("too many transforms"));
+        }
+        transforms.push(transform);
+    }
+
+    let config = config.ok_or_else(|| invalid("missing `avcC` property"))?;
+    let nal_length_size = parse_avcc_config(&config).map_err(invalid)?.length_size;
+    let data = file.item_data(id).map_err(container_error)?;
+    let annex_b = length_prefixed_to_annex_b(&data, nal_length_size)?;
+    Ok(Some(AvcPicture {
+        config,
+        annex_b,
+        size,
+        displayed_size,
+        transforms,
+        coding,
+    }))
+}
+
+/// Start and length of a `clap` crop along one axis of `size` pixels.
+fn clean_aperture_span(size: u32, length: (u32, u32), offset: (i32, u32)) -> Result<(u32, u32)> {
+    if length.1 == 0 || offset.1 == 0 {
+        return Err(invalid("clean aperture with a zero denominator"));
+    }
+    let span = f64::from(length.0) / f64::from(length.1);
+    let center = f64::from(offset.0) / f64::from(offset.1) + (f64::from(size) - 1.0) / 2.0;
+    let start = (center - (span - 1.0) / 2.0).round().max(0.0) as u32;
+    let length = (span.round() as u32).min(size.saturating_sub(start));
+    if length == 0 {
+        return Err(invalid("clean aperture leaves no pixels"));
+    }
+    Ok((start, length))
+}
+
+/// Replace the length before each NAL unit of an item with a start code. Unlike the parser of
+/// `rust_h264`, this refuses a truncated item.
+fn length_prefixed_to_annex_b(data: &[u8], nal_length_size: usize) -> Result<Vec<u8>> {
+    let truncated = || invalid("truncated picture data");
+    let mut annex_b = Vec::with_capacity(data.len());
+    let mut rest = data;
+    while !rest.is_empty() {
+        let (length, tail) = rest.split_at_checked(nal_length_size).ok_or_else(truncated)?;
+        let length = length.iter().fold(0usize, |acc, &byte| (acc << 8) | usize::from(byte));
+        let (nal, tail) = tail.split_at_checked(length).ok_or_else(truncated)?;
+        if !nal.is_empty() {
+            annex_b.extend_from_slice(&[0, 0, 0, 1]);
+            annex_b.extend_from_slice(nal);
+        }
+        rest = tail;
+    }
+    Ok(annex_b)
+}
+
+/// Check the coded size, before the bitstream's own crop, that the decoder allocates.
+fn validate_coded_size(sps: &SpsInfo, limits: &SecurityLimits) -> Result<()> {
+    let (width, height) = (sps.coded_width, sps.coded_height);
+    let bytes = decoded_byte_count(width, height, u64::from(image::ColorType::Rgba8.bytes_per_pixel()))?
+        .checked_mul(AVC_DECODE_BUFFER_COUNT)
+        .ok_or_else(|| image_dimension_error(width, height, u64::MAX, u64::MAX))?;
+    ImageDecodeBudget::from_security_limits(limits).validate(width, height, bytes)
+}
+
+/// The colour description of the bitstream, if it names its matrix.
+fn bitstream_coding(sps: &SpsInfo) -> Option<Coding> {
+    let matrix = u16::from(sps.matrix);
+    (matrix != UNSPECIFIED).then_some(Coding {
+        transfer: u16::from(sps.transfer),
+        matrix,
+        full_range: sps.full_range,
+    })
+}
+
+/// The matrix of a colour description, or the MIAF default (full-range BT.601) without one.
+fn ycbcr_matrix(coding: Option<Coding>) -> Result<YcbcrMatrix> {
+    let Coding {
+        transfer,
+        matrix,
+        full_range,
+    } = coding.unwrap_or(Coding {
+        transfer: UNSPECIFIED,
+        matrix: 6,
+        full_range: true,
+    });
+    if matches!(transfer, 16 | 18) {
+        return Err(invalid("HDR pictures are not supported"));
+    }
+    let (kr, kb) = match matrix {
+        1 => (0.2126, 0.0722),
+        UNSPECIFIED | 5 | 6 => (0.299, 0.114),
+        4 => (0.30, 0.11),
+        7 => (0.212, 0.087),
+        9 => (0.2627, 0.0593),
+        _ => return Err(invalid(format!("colour matrix {matrix} is not supported"))),
+    };
+    Ok(YcbcrMatrix { kr, kb, full_range })
+}
+
+/// Convert the top-left `width`×`height` pixels of a frame. Subsampled chroma sits on the even
+/// luma rows and columns, and is interpolated between them, as heifer does.
+fn frame_to_rgba(frame: &Frame, (width, height): (u32, u32), matrix: YcbcrMatrix) -> Result<RgbaImage> {
+    let (w, h) = (width as usize, height as usize);
+    let stride = frame.width as usize;
+    let (chroma_width, chroma_height) = (frame.chroma_width() as usize, frame.chroma_height() as usize);
+    let chroma_bytes = chroma_width * chroma_height * frame.bytes_per_sample();
+    if width > frame.width
+        || height > frame.height
+        || chroma_bytes == 0
+        || frame.y.len() < stride * frame.height as usize * frame.bytes_per_sample()
+        || frame.u.len() < chroma_bytes
+        || frame.v.len() < chroma_bytes
+    {
+        return Err(invalid("the picture is smaller than its declared size"));
+    }
+    let YcbcrMatrix { kr, kb, full_range } = matrix;
+    let kg = 1.0 - kr - kb;
+    let (luma_offset, luma_scale, chroma_scale) = if full_range {
+        (0.0, 1.0, 1.0)
+    } else {
+        (16.0, 255.0 / 219.0, 255.0 / 224.0)
+    };
+
+    // Samples above 8 bits are scaled down to the 8-bit range. ~keep
+    let depth_scale = 1.0 / f32::from(1u16 << (frame.bit_depth - 8));
+    let row_step = if frame.chroma_format == ChromaFormat::Yuv420 {
+        2
+    } else {
+        1
+    };
+
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(w * h * 4)
+        .map_err(|error| invalid(format!("no memory for the pixels: {error}")))?;
+    for y in 0..h {
+        let above = (y / row_step) * chroma_width;
+        let below = y.div_ceil(row_step).min(chroma_height - 1) * chroma_width;
+        for x in 0..w {
+            let (left, right) = (x / 2, x.div_ceil(2).min(chroma_width - 1));
+            let chroma = |plane: &[u8]| {
+                let sum = [above + left, above + right, below + left, below + right]
+                    .into_iter()
+                    .map(|index| f32::from(frame.sample(plane, index)))
+                    .sum::<f32>();
+                (sum / 4.0 * depth_scale - 128.0) * chroma_scale
+            };
+            let luma = (f32::from(frame.sample(&frame.y, y * stride + x)) * depth_scale - luma_offset) * luma_scale;
+            let (cb, cr) = (chroma(&frame.u), chroma(&frame.v));
+            let red = luma + 2.0 * (1.0 - kr) * cr;
+            let blue = luma + 2.0 * (1.0 - kb) * cb;
+            let green = luma - (2.0 * kb * (1.0 - kb) * cb + 2.0 * kr * (1.0 - kr) * cr) / kg;
+            // `as u8` saturates. ~keep
+            rgba.extend_from_slice(&[red.round() as u8, green.round() as u8, blue.round() as u8, 255]);
+        }
+    }
+    RgbaImage::from_raw(width, height, rgba).ok_or_else(|| invalid("the pixels do not fit the image size"))
+}
+
+#[cfg(test)]
+mod tests;

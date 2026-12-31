@@ -128,7 +128,7 @@ All image formats support OCR when configured with `ocr` parameter in `Extractio
 | JBIG2      | `.jbig2`, `.jb2`               | `image/x-jbig2`                                    | Native Rust (hayro-jbig2)    | Yes         | OCR: Pure Rust bi-level decoder, commonly found in scanned PDFs                                                             |
 | PNM Family | `.pnm`, `.pbm`, `.pgm`, `.ppm` | `image/x-portable-anymap`, and so on.              | Native Rust (image-rs)       | Yes         | NetPBM formats                                                                                                              |
 | HEIC / HEIF | `.heic`, `.heics`, `.heif`, `.heifs`, `.hif` | `image/heic`, `image/heic-sequence`, `image/heif`, `image/heif-sequence` | Native Rust (heifer) | Yes | Pixel decoding requires `heic`; EXIF metadata is pure Rust |
-| AVIF / AVCS | `.avif`, `.avcs`              | `image/avif`, `image/avcs`                         | Native Rust (heifer)         | Yes         | Available through the HEIC-family aggregate                                         |
+| AVIF / AVCS | `.avif`, `.avcs`              | `image/avif`, `image/avcs`                         | Native Rust (heifer; rust_h264 for AVC) | Yes | Available through the HEIC-family aggregate                                         |
 
 ### Audio and Video
 

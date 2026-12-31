@@ -1450,6 +1450,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **detection:** text formats that open with a tag or comment keep their type, a sampled prefix that ends inside a character no longer changes the detected type, and long GeoJSON files are typed like short ones.
 - **images:** renderings name images by the format they are encoded to, re-encoded images follow their EXIF orientation, and local images beside a bare file name are read.
 - **heic:** grey-scale HEIF image sequences (`.heifs`, `.heics`), whose major brand is `hevx`, are read instead of failing with "Could not determine image format". (#5850)
+- **heic:** AVC image sequences (`.avcs`) and other HEIF files whose primary image is AVC-coded are read, with a pure-Rust H.264 decoder. 8- and 10-bit monochrome, 4:2:0 and 4:2:2 pictures are supported; HDR ones are refused. (#5851)
 - **markup:** a local image that a document references is read once and stays within `security_limits`.
 
 #### Text output, chunking and language
