@@ -272,21 +272,41 @@ impl PptxExtractor {
         for (index, line) in text.trim().split('\n').enumerate() {
             budget.step()?;
             let (line, formulas) = Self::split_line_math(line, context.forms, context.formulas, context.plain_output);
+            if !heading && !formulas.is_empty() {
+                // A standalone formula must follow the preceding body lines.
+                Self::push_paragraph_with_breaks(builder, &rendered, slide_num, budget)?;
+                rendered.clear();
+            }
             Self::push_line_formulas(builder, &formulas, slide_num, budget)?;
             if index != 0 {
                 rendered.push('\n');
             }
             rendered.push_str(&line);
         }
-        let text = rendered.trim();
-        if text.is_empty() {
-            return Ok(());
+        if !heading {
+            return Self::push_paragraph_with_breaks(builder, &rendered, slide_num, budget);
         }
-        budget.account_text(text.len())?;
-        if heading {
+        let text = rendered.trim();
+        if !text.is_empty() {
+            budget.account_text(text.len())?;
             builder.push_heading(2, text, Some(slide_num), None);
-        } else {
-            builder.push_paragraph(text, vec![], Some(slide_num), None);
+        }
+        Ok(())
+    }
+
+    fn push_paragraph_with_breaks(
+        builder: &mut InternalDocumentBuilder,
+        text: &str,
+        slide_num: u32,
+        budget: &mut SecurityBudget,
+    ) -> Result<()> {
+        let text = text.trim();
+        if !text.is_empty() {
+            budget.account_text(text.len())?;
+            let index = builder.push_paragraph(text, vec![], Some(slide_num), None);
+            if text.contains('\n') {
+                builder.merge_attribute(index, crate::types::internal::HARD_LINE_BREAKS_ATTRIBUTE, String::new());
+            }
         }
         Ok(())
     }
@@ -1222,6 +1242,12 @@ mod tests {
                     .map(|e| (e.kind.discriminant(), e.text.as_str()))
                     .collect();
                 let mut expected = vec![("paragraph", expected_body), ("paragraph", "Last paragraph")];
+                if config.output_format == OutputFormat::Markdown {
+                    let markdown = crate::rendering::render_markdown(&document);
+                    assert!(markdown.contains("\\\nbody"), "{markdown}");
+                    let html = crate::rendering::render_html(&document);
+                    assert!(html.contains("<br />\nbody"), "{html}");
+                }
                 if !title_xml.is_empty() {
                     expected.insert(0, ("heading", "First\nSecond\n\nThird"));
                     let page = &document.prebuilt_pages.as_ref().unwrap()[0].content;
@@ -1236,6 +1262,57 @@ mod tests {
                 }
                 assert_eq!(elements, expected);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_body_text_on_each_side_of_display_math() {
+        use crate::core::config::OutputFormat;
+
+        let slide_xml = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+            <p:cSld><p:spTree>
+                <p:sp><p:nvSpPr><p:cNvPr id="1" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                    <p:txBody><a:p><a:r><a:t>Title</a:t></a:r></a:p></p:txBody>
+                </p:sp>
+                <p:sp><p:txBody><a:p>
+                    <a:r><a:t>First line</a:t></a:r><a:br/>
+                    <a:r><a:t>Before equation</a:t></a:r><a:br/>
+                    <m:oMathPara><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara>
+                    <a:br/><a:r><a:t>After equation</a:t></a:r>
+                </a:p></p:txBody></p:sp>
+            </p:spTree></p:cSld>
+        </p:sld>"#;
+        let pptx = crate::extraction::pptx::tests::build_single_slide_pptx(slide_xml, None, &[]);
+        for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+            let config = ExtractionConfig {
+                output_format,
+                ..Default::default()
+            };
+            let document = PptxExtractor::new()
+                .extract_content(
+                    &pptx,
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    &config,
+                )
+                .await
+                .expect("PPTX should extract");
+            let elements: Vec<_> = document
+                .elements
+                .iter()
+                .filter(|e| matches!(e.kind.discriminant(), "heading" | "paragraph" | "formula"))
+                .map(|e| (e.kind.discriminant(), e.text.as_str()))
+                .collect();
+            assert_eq!(
+                elements,
+                [
+                    ("heading", "Title"),
+                    ("paragraph", "First line\nBefore equation"),
+                    ("formula", "x"),
+                    ("paragraph", "After equation"),
+                ]
+            );
         }
     }
 
