@@ -3945,6 +3945,7 @@ impl MixedOcrContext<'_> {
     ) -> OcrRunResult<()> {
         // Reached only when `effective_pipeline` is `None`, so `backend` was resolved above.
         let backend = self.direct_backend()?;
+        tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", pages = page_images.len(), "direct batch");
 
         // One page at a time. `max_content_size` bounds what a single page may cost to render
         // and encode; summing a whole batch against it made that ceiling a function of the
@@ -4620,12 +4621,23 @@ impl MixedOcrContext<'_> {
         if let Some(metadata) = extraction_result.metadata.image_preprocessing.clone() {
             self.preprocessing_by_page.insert(page_number, metadata);
         }
-        undo_upright_raster_correction(
+        let had_processed_frame = super::document::page_read_dimensions(&extraction_result).is_some();
+        let typed_processed_frame = extraction_result
+            .ocr_read_receipt
+            .is_some_and(|receipt| receipt.processed_size.is_some());
+        let normalized = undo_upright_raster_correction(
             &mut extraction_result,
             correction_degrees,
             upright_width,
             upright_height,
         );
+        let correction_written = extraction_result
+            .metadata
+            .additional
+            .contains_key(crate::ocr_metadata_keys::OCR_PAGE_CORRECTION_METADATA_KEY);
+        tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof",
+            page = page_number, local_correction = correction_degrees, had_processed_frame,
+            typed_processed_frame, normalized, correction_written, "direct read frame");
         // After the undo: a read that was turned back has no word boxes left (see `undo_result_rotation`). ~keep
         #[cfg(ocr_native)]
         self.capture_band_redrawn_rows(page_idx, &extraction_result);
@@ -6330,14 +6342,30 @@ impl MixedOcrContext<'_> {
             // from backend auto-rotation, and the whole-document finalizer does not
             // run for detached pages. At this boundary both tables and text have
             // been published in points, so compare them in the verified reading frame.
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            let mut attempted = false;
             if !self.preserve_ordered_layout.contains(page_number)
                 && let Some(&raster) = self.ocr_raster_by_page.get(page_number)
                 && let Some(paragraphs) = self.ocr_page_paragraphs.get(page_number)
                 && let Some(turn) = super::half_turn::detached_route_turn(&existing.metadata, raster, paragraphs)
             {
+                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                {
+                    attempted = true;
+                }
                 let page_box = PageBoxPt::from_pdf(&self.render_doc, page_number.saturating_sub(1) as usize);
                 super::half_turn::order_sideways_tables_in_points(&mut new_page_doc, *page_number, turn, page_box);
             }
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof",
+                page = *page_number,
+                raster_mapped = self.ocr_raster_by_page.contains_key(page_number),
+                paragraphs_mapped = self.ocr_page_paragraphs.contains_key(page_number),
+                paragraphs_in_points = self.paragraphs_in_page_points.contains(page_number),
+                correction_available = existing.metadata.additional
+                    .contains_key(crate::ocr_metadata_keys::OCR_PAGE_CORRECTION_METADATA_KEY),
+                preserve_order = self.preserve_ordered_layout.contains(page_number),
+                attempted, tables = new_page_doc.tables.len(), "publication gate");
             super::document::recertify_scan_html_paragraph(existing, &mut new_page_doc);
             self.structured_ocr_pages.insert(*page_number, new_page_doc);
         }

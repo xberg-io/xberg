@@ -1,59 +1,99 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  no-paddle-turned-table:
+    name: Attribute no-Paddle turned table reading order
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6143-no-paddle-turned-table' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      XBERG_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact diagnostic projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 51207cd0c2bf5b161ec4da77054b54a66d5351a7
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 73dca5392c9ac0611c61c4c666b91c94fc477044
+          git diff --name-only HEAD^ HEAD > "$RUNNER_TEMP/6143-proof-paths"
+          diff -u "$RUNNER_TEMP/6143-proof-paths" <(printf '%s\n' \
+            .github/workflows/ci-rust.yaml \
+            crates/xberg/src/extractors/pdf/ocr/pipeline.rs \
+            crates/xberg/src/ocr/processor/execution.rs \
+            crates/xberg/src/pdf/render.rs \
+            scripts/ci/rust/make-6143-turned-table.py \
+            scripts/ci/rust/prove-6143-turned-table.py)
+          printf 'CARGO_TARGET_DIR=%s/6143-build\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: python uv
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: no-paddle-turned-table
+          use-sccache: "true"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Pin the reporter fixture and stock English OCR
+        shell: bash
+        run: |
+          set -euo pipefail
+          font=crates/xberg-native-pdf/src/fonts/assets/DejaVuSans.ttf
+          printf '%s  %s\n' abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322 "$font" | sha256sum --check
+          fixtures="$RUNNER_TEMP/6143-fixtures"
+          mkdir "$fixtures"
+          uv run --no-project --python "$(command -v python)" --with pillow==13.0.0 \
+            python scripts/ci/rust/make-6143-turned-table.py "$font" "$fixtures"
+          for fixture in upright turned turned270; do
+            test -s "$fixtures/$fixture.pdf"
+            sha256sum "$fixtures/$fixture.pdf"
+          done
+          tessdata="$RUNNER_TEMP/6143-tessdata"
+          mkdir "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Build the release CLI with Tesseract and without Paddle
+        shell: bash
+        run: |
+          set -euo pipefail
+          graph="$RUNNER_TEMP/6143-dependencies.log"
+          cargo tree --locked -p xberg-cli --no-default-features --features ocr -e normal,build > "$graph"
+          grep -q 'xberg-tesseract v' "$graph"
+          if grep -Eq 'xberg-paddle-ocr v|(^|[[:space:]])ort v' "$graph"; then
+            echo "Unexpected Paddle or ONNX Runtime dependency"
+            exit 1
+          fi
+          cargo build --locked --release -p xberg-cli --no-default-features --features ocr --bin xberg
+          sha256sum "$CARGO_TARGET_DIR/release/xberg"
+
+      - name: Verify all six Plain and Markdown reads
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/ci/rust/prove-6143-turned-table.py "$CARGO_TARGET_DIR/release/xberg" "$RUNNER_TEMP/6143-fixtures"

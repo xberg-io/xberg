@@ -967,6 +967,8 @@ fn render_pdf_ocr_page_through<T>(
             ),
         );
     }
+    tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof",
+        page = page_index + 1, clamped = raster_dpi.budget_clamped, "render");
     Ok((rendered, raster_dpi))
 }
 
