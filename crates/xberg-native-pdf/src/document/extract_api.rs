@@ -868,16 +868,7 @@ impl PdfDocument {
         };
         // ~keep A fresh read's vectors and strings keep their growth slack; the caller consumes that
         // read, and the cache holds an exact-capacity copy instead, as many bytes fewer as the slack.
-        let copy = InterpretedPage {
-            spans: Arc::new(Vec::clone(&page.spans)),
-            mc_actualtext: page.mc_actualtext.clone(),
-            cmsy: page.cmsy.as_deref().map(|witnesses| Arc::new(witnesses.clone())),
-            unordered_fold_sequences: page.unordered_fold_sequences.clone(),
-            warnings: Arc::clone(&page.warnings),
-            recovered: page.recovered,
-            script_baselines: page.script_baselines.clone(),
-            preserved: None,
-        };
+        let copy = page.cache_copy();
         let stored = self
             .raw_page_spans_cache
             .lock_or_recover()
