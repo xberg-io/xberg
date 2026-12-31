@@ -1819,7 +1819,7 @@ impl PageRenderer {
     /// coverage times the fill alpha, as the spot mirror composes a uniform tint. Without
     /// overprint the process plates the image does not name are erased under it. `shape`, the
     /// image's geometry, joins each lane's knockout shape. ~keep
-    pub(super) fn mirror_spot_image_into_sidecar(
+    fn mirror_spot_image_into_sidecar(
         &mut self,
         image: &Object,
         image_ref: Option<ObjectRef>,
