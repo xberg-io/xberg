@@ -22,6 +22,7 @@ fn state(extraction_method: ExtractionMethod) -> PageContentState {
         page_contents: None,
         boundaries: None,
         native_document: None,
+        footer_folios: Vec::new(),
         annotation_text_fallback: None,
         images: None,
         layout: MarkdownLayout {

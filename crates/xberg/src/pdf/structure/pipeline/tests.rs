@@ -2036,7 +2036,7 @@ pub(super) fn issue_3650_document(
     );
     #[cfg(not(feature = "layout-detection"))]
     let document = build_document_structure_with_native(pages, None, Some(pdf), NativeTableInputs::default(), config);
-    document.expect("structure extraction must succeed")
+    document.expect("structure extraction must succeed").0
 }
 
 fn assert_issue_3650_margins(
