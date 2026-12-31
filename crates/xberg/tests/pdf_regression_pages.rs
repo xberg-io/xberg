@@ -60,6 +60,7 @@ use xberg::{ExtractionConfig, OutputFormat};
 
 const WRITE_VAR: &str = "XBERG_PDF_PAGES_GOLDEN_WRITE";
 const SKIP_VAR: &str = "XBERG_REGRESSION_PAGES_SKIP";
+const OCR_PANIC_PROOF_VAR: &str = "XBERG_SNAPSHOT_OCR_PANIC_PROOF";
 const TEST_COMMAND: &str = "cargo test -p xberg --features pdf --test pdf_regression_pages";
 #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
 const OCR_TEST_COMMAND: &str = "cargo test -p xberg --features pdf,ocr,layout-detection,bundle-tessdata-eng \
@@ -362,6 +363,7 @@ fn extract_all_with(pages: &[PathBuf], route: Route) -> Vec<(String, Result<Stri
         .map_or(1, usize::from)
         .min(MAX_THREADS);
     let chunk_len = pages.len().div_ceil(threads).max(1);
+    let trace = switch(OCR_PANIC_PROOF_VAR);
     std::thread::scope(|scope| {
         let handles: Vec<_> = pages
             .chunks(chunk_len)
@@ -371,7 +373,19 @@ fn extract_all_with(pages: &[PathBuf], route: Route) -> Vec<(String, Result<Stri
                     .spawn_scoped(scope, move || {
                         chunk
                             .iter()
-                            .map(|page| (file_name(page), extract_with(page, route)))
+                            .map(|page| {
+                                let name = file_name(page);
+                                let key = trace.then(|| hex::encode(Sha256::digest(name.as_bytes())));
+                                if let Some(key) = &key {
+                                    eprintln!("proof5996 phase=read_start key={key}");
+                                }
+                                let result = extract_with(page, route);
+                                if let Some(key) = &key {
+                                    let outcome = if result.is_ok() { "ok" } else { "error" };
+                                    eprintln!("proof5996 phase=read_finish key={key} outcome={outcome}");
+                                }
+                                (name, result)
+                            })
                             .collect::<Vec<_>>()
                     })
                     .expect("spawn extraction thread")
@@ -562,6 +576,20 @@ fn ocr_route_note_names_the_ci_layout_model_staging() {
 #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
 #[test]
 fn regression_pages_match_their_ocr_layout_snapshots() {
+    if switch(OCR_PANIC_PROOF_VAR) {
+        let original = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if let Some(location) = info.location() {
+                eprintln!(
+                    "proof5996 panic {}:{}:{}",
+                    location.file(),
+                    location.line(),
+                    location.column()
+                );
+            }
+            original(info);
+        }));
+    }
     check_route(Route::OcrLayout);
 }
 
@@ -600,6 +628,10 @@ fn known_defect_ocr_pages_still_read_empty() {
 }
 
 fn check_route(route: Route) {
+    let trace = switch(OCR_PANIC_PROOF_VAR);
+    if trace {
+        eprintln!("proof5996 stage=entered");
+    }
     let (skip, write) = (switch(SKIP_VAR), switch(WRITE_VAR));
     assert!(!(skip && write), "{SKIP_VAR} and {WRITE_VAR} conflict: set at most one");
     let in_ci = std::env::var_os("CI").is_some();
@@ -625,6 +657,9 @@ fn check_route(route: Route) {
         let header = "Regression page PDFs do not match regression_pages.sha256:";
         panic!("{}", report(header, &problems, FETCH_HINT))
     });
+    if trace {
+        eprintln!("proof5996 stage=inputs_verified");
+    }
     let regenerate = format!(
         "If the change is intended, regenerate and review the diff:\n  {WRITE_VAR}=1 {}{}",
         route.test_command(),
@@ -641,7 +676,17 @@ fn check_route(route: Route) {
     let header = "Snapshots do not match regression_pages.sha256:";
     assert!(problems.is_empty(), "{}", report(header, &problems, &regenerate));
 
+    if trace {
+        eprintln!("proof5996 stage=snapshots_verified pages={}", pages.len());
+    }
     let failures = compare_outputs(&extract_all_with(&pages, route), &list, &snapshots);
+    if trace {
+        eprintln!(
+            "proof5996 stage=compared pages={} failures={}",
+            list.len(),
+            failures.len()
+        );
+    }
     let header = format!("{} of {} regression pages failed:", failures.len(), list.len());
     assert!(
         failures.is_empty(),

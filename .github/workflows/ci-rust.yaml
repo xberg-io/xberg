@@ -57,3 +57,110 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  ocr-snapshot-location:
+    name: Current OCR snapshot panic attribution
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5996-ocr-panic-location' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      BASE: c449b8cbbb9c62c516792b9f267932f18e22821c
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      OCR_FEATURES: pdf,ocr,layout-detection,bundle-tessdata-eng
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      RUST_TEST_THREADS: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Verify the exact products and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = 046afc1a44e68df734247a558c734f98820b3fbb
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml \
+            crates/xberg/tests/pdf_regression_pages.rs scripts/ci/rust/prove-5996-ocr-panic.py) \
+            <(git diff --name-only "$BASE" HEAD)
+          printf 'CARGO_TARGET_DIR=%s/xberg-5996-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'XBERG_CACHE_DIR=%s/xberg-5996-models\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/regression_pages/**
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-snapshot-location
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Prove the pinned corpus, Tesseract, and layout routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$PWD/crates/xberg/tests/fixtures/pdf/regression_pages.sha256"
+          test "$(wc -l < "$manifest")" -eq 342
+          (cd test_documents/pdf/regression_pages && sha256sum --check --quiet "$manifest") \
+            > "$RUNNER_TEMP/5996-fixture-verification.log" 2>&1 || { echo "fixture verification failed"; exit 1; }
+          source scripts/ci/rust/verify-layout-models.sh
+          staged_layout="$HOME/.cache/xberg/layout"
+          runtime_layout="$XBERG_CACHE_DIR/layout"
+          test -d "$staged_layout"
+          if ! [[ "$staged_layout" -ef "$runtime_layout" ]]; then
+            mkdir -p "$runtime_layout"
+            cp -R "$staged_layout/." "$runtime_layout/"
+          fi
+          verify_layout_models "$runtime_layout"
+          echo "pinned_page_fixtures=342 verified_layout_models=2"
+          unset TESSDATA_PREFIX
+          witness_log="$RUNNER_TEMP/5996-witnesses.log"
+          witnesses=(route_witnesses::ocr_route_reads_a_known_scan_with_tesseract
+            route_witnesses::staged_layout_model_serves_a_known_table_page)
+          cargo test --locked -p xberg --features "$OCR_FEATURES" --test pdf_regression_pages \
+            -- --exact "${witnesses[@]}" --color never > "$witness_log" 2>&1 || { echo "route witnesses failed"; exit 1; }
+          for witness in "${witnesses[@]}"; do
+            grep -Fqx "test $witness ... ok" "$witness_log"
+            printf 'route_witness=%s result=ok\n' "$witness"
+          done
+          grep -E '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$witness_log"
+          sha256sum --check <<PINNED
+          7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  $XBERG_CACHE_DIR/tessdata/fast/eng.traineddata
+          PINNED
+
+      - name: Locate the strict OCR snapshot failure without exposing output
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset TESSDATA_PREFIX XBERG_PDF_PAGES_GOLDEN_WRITE XBERG_REGRESSION_PAGES_SKIP
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/5996-ocr.XXXXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          status=0
+          started=$SECONDS
+          XBERG_SNAPSHOT_OCR_PANIC_PROOF=1 cargo test --locked -p xberg --features "$OCR_FEATURES" \
+            --test pdf_regression_pages -- --exact regression_pages_match_their_ocr_layout_snapshots \
+            --nocapture --color never > "$log" 2>&1 || status=$?
+          python3 scripts/ci/rust/prove-5996-ocr-panic.py "$status" "$log" "$((SECONDS - started))"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          exit "$status"
