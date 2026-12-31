@@ -57,3 +57,111 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  text-rasterizer-paint-context:
+    name: Exact text rasterizer paint context
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5803-text-rasterizer-paint-context'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_BACKTRACE: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact product projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          workflow=.github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD^)" = '24e86d96f7f432ab858206573a6022e47bb71fc9'
+          export GIT_INDEX_FILE="$RUNNER_TEMP/text-rasterizer-product.index"
+          git read-tree HEAD
+          git update-index --cacheinfo "100644,$(git rev-parse "HEAD^:$workflow"),$workflow"
+          test "$(git write-tree)" = '9dd8662b4f1a6c6b28d63c65c448435f6e7df5c6'
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-text-rasterizer-paint-context
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Run named rendering and rasterizer controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          integration=(
+            render_tz_advance_2677::should_advance_the_pen_by_the_horizontally_scaled_width_between_two_strings
+            render_tz_advance_2677::should_scale_a_tj_number_offset_by_the_horizontal_scaling
+            render_tz_advance_2677::should_scale_a_tj_number_offset_by_the_horizontal_scaling_on_a_separation_plate
+            render_tz_advance_2677::should_advance_invisible_text_on_a_plate_by_the_horizontally_scaled_width
+            test_render_resolution_pipeline_qa_wave2::qa_text_long_run_many_tj_calls_paints_substantial_ink
+            test_render_resolution_pipeline_qa_wave2::qa_text_tj_array_many_segments_paints_blue
+            knockout_authorfix_2855::group_process_text_mirror_respects_fill_and_stroke_order
+          )
+          library=(
+            rendering::text_rasterizer::tests::measure_text_bytes_advances_along_y_in_vertical_mode
+            rendering::text_rasterizer::tests::measure_tj_array_aggregates_vertical_advance
+          )
+          check_receipt() {
+            local log="$1"
+            shift
+            local expected="$#"
+            grep -Fx "running $expected tests" "$log"
+            grep -F "test result: ok. $expected passed; 0 failed; 0 ignored;" "$log"
+            for name in "$@"; do
+              grep -Fx "test $name ... ok" "$log"
+            done
+          }
+          integration_log="$RUNNER_TEMP/text-paint-rendering.log"
+          library_log="$RUNNER_TEMP/text-paint-library.log"
+          cargo test --locked -p xberg-native-pdf --test rendering -- "${integration[@]}" \
+            --exact --test-threads=1 2>&1 | tee "$integration_log"
+          check_receipt "$integration_log" "${integration[@]}"
+          cargo test --locked -p xberg-native-pdf --lib -- "${library[@]}" \
+            --exact --test-threads=1 2>&1 | tee "$library_log"
+          check_receipt "$library_log" "${library[@]}"
+
+      - name: Require forced Clippy coverage and the two removed warnings
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/text-paint-clippy.jsonl"
+          cargo clippy --locked -p xberg-native-pdf --lib --message-format=json -- \
+            --force-warn clippy::too_many_arguments >"$log"
+          python3 - "$log" <<'PY'
+          import json
+          import re
+          import sys
+
+          warnings = set()
+          with open(sys.argv[1], encoding="utf-8") as log:
+              for line in log:
+                  item = json.loads(line)
+                  if item.get("reason") != "compiler-message":
+                      continue
+                  message = item["message"]
+                  if (message.get("code") or {}).get("code") != "clippy::too_many_arguments":
+                      continue
+                  for span in message["spans"]:
+                      if not span["is_primary"] or not span["file_name"].endswith("/rendering/text_rasterizer.rs"):
+                          continue
+                      declaration = span["text"][0]["text"]
+                      function = re.search(r"\bfn (\w+)\(", declaration)
+                      if function is not None:
+                          warnings.add(function.group(1))
+          controls = {"render_unicode_text", "render_cid_direct"}
+          eliminated = {"render_text", "render_tj_array", "render_text_run"}
+          if not controls <= warnings or not eliminated.isdisjoint(warnings):
+              raise SystemExit(f"unexpected forced diagnostic inventory: {sorted(warnings)}")
+          print("forced_clippy_controls=2 targeted_warnings=0")
+          PY

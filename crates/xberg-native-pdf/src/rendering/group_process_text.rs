@@ -10,7 +10,7 @@ use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::Object;
 use crate::rendering::sidecar::CmykSidecar;
-use crate::rendering::text_rasterizer::{GlyphPaint, TextRun, glyph_user_inverse};
+use crate::rendering::text_rasterizer::{GlyphPaint, TextPaintContext, TextRun, glyph_user_inverse};
 use tiny_skia::{IntRect, Mask, Path, Pixmap, Transform};
 
 #[derive(Clone, Copy)]
@@ -313,30 +313,18 @@ impl PageRenderer {
         ctx: GroupTextPaint<'_>,
         colors: Option<&ResolvedColors>,
     ) -> Result<f32> {
-        match text {
-            TextRun::String(bytes) => self.text_rasterizer.render_text(
-                dest,
-                bytes,
-                ctx.transform,
-                ctx.gs,
-                colors,
-                ctx.resources,
-                ctx.doc,
-                ctx.clip,
-                &self.fonts,
-            ),
-            TextRun::Array(array) => self.text_rasterizer.render_tj_array(
-                dest,
-                array,
-                ctx.transform,
-                ctx.gs,
-                colors,
-                ctx.resources,
-                ctx.doc,
-                ctx.clip,
-                &self.fonts,
-            ),
-        }
+        self.text_rasterizer.render_text_run(
+            dest,
+            text,
+            TextPaintContext {
+                transform: ctx.transform,
+                gs: ctx.gs,
+                color_override: colors,
+                doc: ctx.doc,
+                clip: ctx.clip,
+                fonts: &self.fonts,
+            },
+        )
     }
 }
 

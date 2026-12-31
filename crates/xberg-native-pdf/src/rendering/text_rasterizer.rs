@@ -18,7 +18,6 @@ use crate::content::operators::TextElement;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::fonts::unicode_decode::{DecodePolicy, GlyphDropTally, TextCharIter, char_codes_with_len};
-use crate::object::Object;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -822,6 +821,15 @@ pub(crate) enum TextRun<'a> {
     Array(&'a [TextElement]),
 }
 
+pub(super) struct TextPaintContext<'a> {
+    pub(super) transform: Transform,
+    pub(super) gs: &'a GraphicsState,
+    pub(super) color_override: Option<&'a crate::rendering::page_renderer::ResolvedColors>,
+    pub(super) doc: &'a PdfDocument,
+    pub(super) clip: Option<&'a tiny_skia::Mask>,
+    pub(super) fonts: &'a HashMap<String, Arc<crate::fonts::FontInfo>>,
+}
+
 type GlyphVisitor<'a> = dyn FnMut(&tiny_skia::Path, Transform, Transform) + 'a;
 
 enum GlyphTarget<'a> {
@@ -1023,30 +1031,31 @@ impl TextRasterizer {
         );
     }
 
-    /// Render a text string (Tj operator).
-    /// Returns the total horizontal advance in PDF points.
-    ///
-    /// Resolved pipeline colors override the corresponding fill and stroke in `gs`.
-    #[allow(unused_variables)]
-    pub fn render_text(
+    /// Paint one text show and return its advance along the active writing axis.
+    pub(super) fn render_text_run(
         &self,
         pixmap: &mut Pixmap,
-        text: &[u8],
-        base_transform: Transform,
-        gs: &GraphicsState,
-        color_override: Option<&crate::rendering::page_renderer::ResolvedColors>,
-        _resources: &Object,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
-        font_cache: &HashMap<String, Arc<crate::fonts::FontInfo>>,
+        run: TextRun<'_>,
+        context: TextPaintContext<'_>,
     ) -> Result<f32> {
+        let TextPaintContext {
+            transform,
+            gs,
+            color_override,
+            doc,
+            clip,
+            fonts,
+        } = context;
         let paint = GlyphPaint::new(gs, color_override);
         let mut target = GlyphTarget::Paint {
             pixmap,
             paint: &paint,
-            clip: clip_mask,
+            clip,
         };
-        self.layout_text(&mut target, text, base_transform, gs, doc, font_cache)
+        match run {
+            TextRun::String(text) => self.layout_text(&mut target, text, transform, gs, doc, fonts),
+            TextRun::Array(array) => self.layout_tj_array(&mut target, array, transform, gs, doc, fonts),
+        }
     }
 
     pub(crate) fn visit_text_glyphs(
@@ -1453,42 +1462,6 @@ impl TextRasterizer {
             }
         }
         total
-    }
-
-    /// Render a TJ array (text with positioning adjustments).
-    ///
-    /// Returns the total advance along the active writing axis (x for
-    /// WMode 0, y for WMode 1) in PDF text-space units. The axis swap is
-    /// applied by the caller via [`GraphicsState::advance_text_matrix`];
-    /// the rasterizer never constructs a horizontal-translation matrix
-    /// directly.
-    ///
-    /// `color_override` carries the resolution-pipeline output. It is
-    /// threaded into each inner `render_text` call so the per-element
-    /// paint colour is the resolved RGBA rather than the `gs.fill_*`
-    /// field the operator stack carried. The existing per-call
-    /// `current_gs.clone()` (needed to advance `text_matrix` between TJ
-    /// elements) is the only `GraphicsState` allocation on the TJ path
-    /// — the operator-arm-side clone is eliminated.
-    pub fn render_tj_array(
-        &self,
-        pixmap: &mut Pixmap,
-        array: &[TextElement],
-        base_transform: Transform,
-        gs: &GraphicsState,
-        color_override: Option<&crate::rendering::page_renderer::ResolvedColors>,
-        _resources: &Object,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
-        font_cache: &HashMap<String, Arc<crate::fonts::FontInfo>>,
-    ) -> Result<f32> {
-        let paint = GlyphPaint::new(gs, color_override);
-        let mut target = GlyphTarget::Paint {
-            pixmap,
-            paint: &paint,
-            clip: clip_mask,
-        };
-        self.layout_tj_array(&mut target, array, base_transform, gs, doc, font_cache)
     }
 
     fn layout_tj_array(
