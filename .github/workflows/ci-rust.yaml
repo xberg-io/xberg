@@ -11,7 +11,7 @@ jobs:
     name: Reporter ONNX Runtime OCR discard
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5989-reporter-ort-discard' &&
+          github.ref == 'refs/heads/proof/5989-reporter-ort-discard-retry' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -34,7 +34,9 @@ jobs:
         run: |
           set -euo pipefail
           product=ee1954f661318fdfb736fff4da2bad968b4f3ef5
-          test "$(git rev-parse HEAD^)" = eeb57a5deed01f850c6736bdeec1f5eb273c6779
+          test "$(git rev-parse HEAD^)" = 7ae8df4d97f5b23e57062242376a733149888431
+          test "$(git rev-parse HEAD^^)" = eeb57a5deed01f850c6736bdeec1f5eb273c6779
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
           git merge-base --is-ancestor "$product" HEAD
           test "$(git rev-parse "$product^")" = 799dc935191c10792aff3933c32286c283e1dd7e
           git diff --name-only "$product" HEAD > "$RUNNER_TEMP/proof-paths.txt"
@@ -82,6 +84,8 @@ jobs:
           dest-dir: ort-libs
 
       - uses: ./.github/actions/setup-paddle-ocr-models
+        env:
+          HF_HUB_OFFLINE: "0"
         with:
           models: det,cls,rec,doc-ori
 
