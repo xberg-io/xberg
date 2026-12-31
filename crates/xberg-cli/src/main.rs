@@ -1148,10 +1148,15 @@ fn main() -> std::process::ExitCode {
     reason = "formats/api-schema results are the CLI's stdout output contract"
 )]
 fn run() -> Result<()> {
-    if std::env::var_os("XBERG_PROOF_DISABLE_ORT_CPU_ARENA").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        let mut options = xberg::OrtSessionOptions::default();
-        options.cpu_arena = false;
-        xberg::set_ort_session_options(&options);
+    let flag = |name| std::env::var_os(name).as_deref() == Some(std::ffi::OsStr::new("1"));
+    let disable_arena = flag("XBERG_PROOF_DISABLE_ORT_CPU_ARENA");
+    let disable_pattern = flag("XBERG_PROOF_DISABLE_ORT_MEMORY_PATTERN");
+    if disable_arena || disable_pattern {
+        xberg::set_ort_session_options(&xberg::OrtSessionOptions {
+            cpu_arena: !disable_arena,
+            memory_pattern: !disable_pattern,
+            ..Default::default()
+        });
     }
 
     #[cfg(all(target_os = "macos", feature = "ocr"))]

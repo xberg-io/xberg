@@ -7,11 +7,11 @@ permissions:
   contents: read
 
 jobs:
-  paddle-arena-replay:
-    name: CPU ORT arena replay on the pinned USGS report
+  paddle-pattern-replay:
+    name: CPU ORT memory settings replay on the pinned USGS report
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/6090-ort-arena-replay' &&
+          github.ref == 'refs/heads/proof/6090-ort-pattern-replay' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -24,20 +24,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Verify the exact product revision and proof-only change
         shell: bash
         run: |
           set -euo pipefail
-          product=$(git rev-parse HEAD^)
+          previous=4acbd91659761cf73929a84efddd6bcf86637f90
+          test "$(git show -s --format=%P HEAD)" = "$previous"
+          test "$(git rev-parse "$previous^{tree}")" = dee52dda144d1bdb139f75b16906c3cbf67cf3c7
+          product=$(git rev-parse "$previous^")
           test "$product" = 40d9dd08ef0fd53b212d6b44862754e14d662a01
           test "$(git rev-parse "$product^{tree}")" = 76a5535084b29e96f1b0cc0343180d7af9d1e2dc
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $product"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $previous"
           shim=crates/xberg-cli/src/main.rs
-          test "$(git rev-parse "HEAD:$shim")" = 851041acd903a8361669baac0913b5e63d4bc469
-          test "$(git hash-object "$shim")" = 851041acd903a8361669baac0913b5e63d4bc469
+          test "$(git rev-parse "HEAD:$shim")" = 71b1d30f758dd996e15a5892db7d30c477fb1a68
+          test "$(git hash-object "$shim")" = 71b1d30f758dd996e15a5892db7d30c477fb1a68
           test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/ci-rust.yaml "$shim")"
           test "$(uname -m)" = x86_64
           test -x /usr/bin/time
@@ -117,11 +120,11 @@ jobs:
           test -s "$ORT_DYLIB_PATH"
           cargo build --release "${args[@]}" --bin xberg
           printf 'product=%s profile=release features=%s ort=1.32.0 provider=cpu logical_cpus=%s\n' \
-            "$(git rev-parse HEAD^)" "$XBERG_PROOF_FEATURES" "$(nproc)"
+            "$(git rev-parse HEAD~2)" "$XBERG_PROOF_FEATURES" "$(nproc)"
           awk '/^MemTotal:/ {print "host_mem_kib=" $2}' /proc/meminfo
           sha256sum "$CARGO_TARGET_DIR/release/xberg" "$ORT_DYLIB_PATH"
 
-      - name: Compare CPU arena settings on the same Tesseract-first route
+      - name: Compare CPU memory settings on the same Tesseract-first route
         shell: bash
         run: |
           set -euo pipefail
@@ -153,7 +156,15 @@ jobs:
           def fields(lines, message, pattern):
               return [value for line in lines if message in line for value in re.findall(pattern, line)]
 
-          def measure(trial, disable_arena):
+          modes_to_flags = {
+              "default": (False, False),
+              "arena-off": (True, False),
+              "pattern-off": (False, True),
+              "both-off": (True, True),
+          }
+
+          def measure(trial, mode):
+              disable_arena, disable_pattern = modes_to_flags[mode]
               with tempfile.TemporaryDirectory(prefix="xberg-6090-", dir=scratch) as directory:
                   work = Path(directory)
                   timing, log, output = (work / name for name in ("time", "stderr", "plain"))
@@ -166,6 +177,8 @@ jobs:
                   }
                   if disable_arena:
                       env["XBERG_PROOF_DISABLE_ORT_CPU_ARENA"] = "1"
+                  if disable_pattern:
+                      env["XBERG_PROOF_DISABLE_ORT_MEMORY_PATTERN"] = "1"
                   command = ["/usr/bin/timeout", "--kill-after=15s", "900s",
                              "/usr/bin/time", "-f", "%M %e", "-o", str(timing),
                              str(cli), "extract", str(fixture), "--no-config-discovery", "--no-cache",
@@ -204,7 +217,7 @@ jobs:
                   complete = status.returncode == 0 and headers == ["31"] and rss is not None and int(rss[1]) > 0 and bool(content)
                   digest = hashlib.sha256(content).hexdigest() if complete else None
                   row = {
-                      "trial": trial, "cpu_arena": "disabled" if disable_arena else "default", "cap": cap, "exit": status.returncode, "pages": headers,
+                      "trial": trial, "mode": mode, "cpu_arena": int(not disable_arena), "memory_pattern": int(not disable_pattern), "cap": cap, "exit": status.returncode, "pages": headers,
                       "complete": int(complete), "route_ok": int(route_ok), "first_stage": next(iter(modes), None),
                       "tesseract_attempts": modes.count("tesseract"), "tesseract_reads": reads.count("tesseract"),
                       "paddle_attempts": modes.count("paddle-ocr"), "paddle_reads": reads.count("paddle-ocr"),
@@ -220,35 +233,42 @@ jobs:
           def verified(row):
               return bool(row["complete"] and row["route_ok"] and row["stage_failures"] == 0)
 
+          # Three rows of a balanced four-mode order: each mode runs in a distinct slot each time.
+          orders = (
+              ("default", "arena-off", "both-off", "pattern-off"),
+              ("arena-off", "pattern-off", "default", "both-off"),
+              ("pattern-off", "both-off", "arena-off", "default"),
+          )
           equivalent_pairs = 0
           verified_processes = 0
-          for trial in range(1, 4):
-              order = (False, True) if trial % 2 else (True, False)
-              pair = {disabled: measure(trial, disabled) for disabled in order}
-              (default, default_evidence), (disabled, disabled_evidence) = pair[False], pair[True]
-              route_verified = verified(default) and verified(disabled)
-              same_routes = default_evidence[:2] == disabled_evidence[:2]
-              same_rasters = default_evidence[2] == disabled_evidence[2]
-              same_geometry = default_evidence[3] == disabled_evidence[3]
-              same_plain = route_verified and default["plain_sha256"] == disabled["plain_sha256"]
-              equivalent = route_verified and same_routes and same_rasters and same_geometry and same_plain
-              equivalent_pairs += int(equivalent)
-              verified_processes += sum(verified(row) for row, _ in pair.values())
-              print(json.dumps({
-                  "trial": trial,
-                  "route_verified": int(route_verified),
-                  "same_backend_sequence": same_routes,
-                  "same_raster_multiset": same_rasters,
-                  "same_resize_geometry_multiset": same_geometry,
-                  "same_plain_sha256": same_plain,
-                  "disabled_over_default_rss": round(disabled["rss_kib"] / default["rss_kib"], 3) if route_verified else None,
-                  "disabled_over_default_elapsed": (
-                      round(disabled["elapsed_s"] / default["elapsed_s"], 3)
-                      if route_verified and default["elapsed_s"] > 0 else None
-                  ),
-              }), flush=True)
-          print(json.dumps({"equivalent_pairs": equivalent_pairs, "expected_pairs": 3,
-                            "verified_processes": verified_processes, "expected_processes": 6}), flush=True)
-          if (equivalent_pairs, verified_processes) != (3, 6):
-              raise SystemExit("The workflow did not verify six equivalent cold-route measurements")
+          for trial, order in enumerate(orders, start=1):
+              runs = {mode: measure(trial, mode) for mode in order}
+              default, default_evidence = runs["default"]
+              verified_processes += sum(verified(row) for row, _ in runs.values())
+              for mode in ("arena-off", "pattern-off", "both-off"):
+                  candidate, candidate_evidence = runs[mode]
+                  route_verified = verified(default) and verified(candidate)
+                  same_routes = default_evidence[:2] == candidate_evidence[:2]
+                  same_rasters = default_evidence[2] == candidate_evidence[2]
+                  same_geometry = default_evidence[3] == candidate_evidence[3]
+                  same_plain = route_verified and default["plain_sha256"] == candidate["plain_sha256"]
+                  equivalent_pairs += int(route_verified and same_routes and same_rasters and same_geometry and same_plain)
+                  print(json.dumps({
+                      "trial": trial,
+                      "mode_over_default": mode,
+                      "route_verified": int(route_verified),
+                      "same_backend_sequence": same_routes,
+                      "same_raster_multiset": same_rasters,
+                      "same_resize_geometry_multiset": same_geometry,
+                      "same_plain_sha256": same_plain,
+                      "rss_ratio": round(candidate["rss_kib"] / default["rss_kib"], 3) if route_verified else None,
+                      "elapsed_ratio": (
+                          round(candidate["elapsed_s"] / default["elapsed_s"], 3)
+                          if route_verified and default["elapsed_s"] > 0 else None
+                      ),
+                  }), flush=True)
+          print(json.dumps({"equivalent_pairs": equivalent_pairs, "expected_pairs": 9,
+                            "verified_processes": verified_processes, "expected_processes": 12}), flush=True)
+          if (equivalent_pairs, verified_processes) != (9, 12):
+              raise SystemExit("Required equivalent cold-route measurements were missing")
           PYCODE
