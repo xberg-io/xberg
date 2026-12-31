@@ -7,6 +7,7 @@ use crate::layout::TextSpan;
 use crate::structure::table_extractor::Table;
 
 const MAX_NESTED_RULES: usize = 96;
+const MAX_NESTED_GRIDS: usize = 4;
 
 #[derive(Clone, Copy)]
 struct Rule {
@@ -56,9 +57,9 @@ impl Rule {
             })
     }
 
-    fn crosses(self, other: Self) -> bool {
+    fn meets(self, other: Self) -> bool {
         if self.horizontal == other.horizontal {
-            return false;
+            return self.coordinate == other.coordinate && (self.start == other.end || self.end == other.start);
         }
         let (h, v) = if self.horizontal { (self, other) } else { (other, self) };
         (h.start..=h.end).contains(&v.coordinate) && (v.start..=v.end).contains(&h.coordinate)
@@ -74,41 +75,25 @@ struct Grid {
 
 impl Grid {
     fn new(paths: Vec<usize>, rules: &[Rule]) -> Option<Self> {
-        let mut xs = Vec::new();
-        let mut ys = Vec::new();
-        for &index in &paths {
-            let rule = rules[index];
-            if rule.horizontal {
-                ys.push(rule.coordinate);
-            } else {
-                xs.push(rule.coordinate);
-            }
-        }
-        xs.sort_by(f32::total_cmp);
-        ys.sort_by(f32::total_cmp);
-        let full = |axis: &[f32]| axis.len() >= 3 && axis.windows(2).all(|pair| pair[1] - pair[0] > SNAP_TOL);
-        if !full(&xs) || !full(&ys) {
+        let (horizontal, vertical): (Vec<_>, Vec<_>) = paths
+            .iter()
+            .map(|&index| rules[index])
+            .partition(|rule| rule.horizontal);
+        let (ys, x_range) = complete_axis(horizontal)?;
+        let (xs, y_range) = complete_axis(vertical)?;
+        if x_range != [xs[0], *xs.last()?] || y_range != [ys[0], *ys.last()?] {
             return None;
         }
-        // Every rule must run all the way across its own grid. Open rules, merged-cell
-        // layouts, and disconnected fragments stay with the ordinary detector. ~keep
         let half_width = paths.iter().map(|&index| rules[index].half_width).fold(0.0, f32::max);
-        paths
-            .iter()
-            .all(|&index| {
-                let rule = rules[index];
-                let across = if rule.horizontal { &xs } else { &ys };
-                rule.start == across[0] && rule.end == across[across.len() - 1]
-            })
-            .then_some(Self {
-                paths,
-                xs,
-                ys,
-                half_width,
-            })
+        Some(Self {
+            paths,
+            xs,
+            ys,
+            half_width,
+        })
     }
 
-    fn nearly_touches_parent_cell(&self, parent: &Self) -> bool {
+    fn clearance_in_parent_cell(&self, parent: &Self) -> Option<f32> {
         let clearance = |inner: &[f32], outer: &[f32]| {
             let &end = inner.last()?;
             outer.windows(2).find_map(|window| {
@@ -116,16 +101,49 @@ impl Grid {
                 (before > 0.0 && after > 0.0).then_some(before.min(after))
             })
         };
-        clearance(&self.xs, &parent.xs)
-            .zip(clearance(&self.ys, &parent.ys))
-            .is_some_and(|(x, y)| {
-                let separation = x.min(y);
-                separation <= SNAP_TOL && separation > self.half_width + parent.half_width
-            })
+        let x = clearance(&self.xs, &parent.xs)?;
+        let y = clearance(&self.ys, &parent.ys)?;
+        let separation = x.min(y);
+        (separation > self.half_width + parent.half_width).then_some(separation)
+    }
+
+    fn is_separate_from(&self, other: &Self) -> bool {
+        let gap = |a: &[f32], b: &[f32]| (a[0] - b[b.len() - 1]).max(b[0] - a[a.len() - 1]);
+        let clearance = SNAP_TOL.max(self.half_width + other.half_width);
+        gap(&self.xs, &other.xs) > clearance || gap(&self.ys, &other.ys) > clearance
     }
 }
 
-fn partition(paths: &[PathContent]) -> Option<[Grid; 2]> {
+// Certify the full axis before the general detector can snap or bridge gaps.
+fn complete_axis(mut rules: Vec<Rule>) -> Option<(Vec<f32>, [f32; 2])> {
+    rules.sort_unstable_by(|a, b| {
+        if a.coordinate == b.coordinate {
+            a.start.total_cmp(&b.start)
+        } else {
+            a.coordinate.total_cmp(&b.coordinate)
+        }
+    });
+    let groups = rules.chunk_by(|a, b| a.coordinate == b.coordinate);
+    let mut coordinates = Vec::new();
+    let mut across = None;
+    for pieces in groups {
+        let first = pieces.first()?;
+        let last = pieces.last()?;
+        let extent = [first.start, last.end];
+        if extent != *across.get_or_insert(extent)
+            || pieces.windows(2).any(|pair| pair[0].end != pair[1].start)
+            || coordinates
+                .last()
+                .is_some_and(|&prev| first.coordinate - prev <= SNAP_TOL)
+        {
+            return None;
+        }
+        coordinates.push(first.coordinate);
+    }
+    (coordinates.len() >= 3).then_some((coordinates, across?))
+}
+
+fn partition(paths: &[PathContent]) -> Option<Vec<Grid>> {
     if !(12..=MAX_NESTED_RULES).contains(&paths.len()) {
         return None;
     }
@@ -133,24 +151,38 @@ fn partition(paths: &[PathContent]) -> Option<[Grid; 2]> {
     let mut groups = UnionFind::new(rules.len());
     for (index, &rule) in rules.iter().enumerate() {
         for (other, &candidate) in rules[..index].iter().enumerate() {
-            if rule.crosses(candidate) {
+            if rule.meets(candidate) {
                 groups.union(index, other);
             }
         }
     }
-    let mut components = groups.groups().into_values();
-    let first = Grid::new(components.next()?, &rules)?;
-    let second = Grid::new(components.next()?, &rules)?;
-    if components.next().is_some() {
+    let components = groups.groups();
+    if !(2..=MAX_NESTED_GRIDS).contains(&components.len()) {
         return None;
     }
-    if second.nearly_touches_parent_cell(&first) {
-        Some([first, second])
-    } else if first.nearly_touches_parent_cell(&second) {
-        Some([second, first])
-    } else {
-        None
+    let mut grids: Vec<_> = components
+        .into_values()
+        .map(|paths| Grid::new(paths, &rules))
+        .collect::<Option<_>>()?;
+    let mut has_close_inset = false;
+    for (index, grid) in grids.iter().enumerate() {
+        for other in &grids[..index] {
+            if let Some(clearance) = grid
+                .clearance_in_parent_cell(other)
+                .or_else(|| other.clearance_in_parent_cell(grid))
+            {
+                has_close_inset |= clearance <= SNAP_TOL;
+            } else if !grid.is_separate_from(other) {
+                return None;
+            }
+        }
     }
+    grids.sort_unstable_by(|a, b| {
+        b.ys[b.ys.len() - 1]
+            .total_cmp(&a.ys[a.ys.len() - 1])
+            .then_with(|| a.xs[0].total_cmp(&b.xs[0]))
+    });
+    has_close_inset.then_some(grids)
 }
 
 pub(super) fn detect(spans: &[TextSpan], paths: &[PathContent], config: &TableDetectionConfig) -> Option<Vec<Table>> {
@@ -199,10 +231,62 @@ mod tests {
             if reverse {
                 paths.reverse();
             }
-            let [parent, inset] = partition(&paths).expect("one proven inset grid");
+            let grids = partition(&paths).expect("one proven inset grid");
+            let [parent, inset] = grids.as_slice() else {
+                panic!("expected exactly two grids");
+            };
             assert_eq!(parent.paths.len(), 10);
             assert_eq!(inset.paths.len(), 11);
         }
+    }
+
+    #[test]
+    fn keeps_grids_with_exact_endpoint_joined_rules_and_rejects_gaps() {
+        let xs = [60.0, 160.0, 540.0];
+        let ys = [500.0, 570.0, 698.0, 740.0];
+        let splits = [60.0, 110.0, 125.0, 160.0, 540.0];
+        let horizontal = ys
+            .iter()
+            .flat_map(|&y| splits.windows(2).map(move |x| PathContent::line(x[0], y, x[1], y)));
+        let vertical = xs
+            .iter()
+            .flat_map(|&x| ys.windows(2).map(move |y| PathContent::line(x, y[0], x, y[1])));
+        let inner = grid(&[161.6, 211.6, 261.6], &[571.6, 585.6, 599.6, 613.6]);
+        let mut paths: Vec<_> = horizontal.chain(vertical).chain(inner).collect();
+        let grids = partition(&paths).expect("exactly joined parts cover each rule");
+        assert_eq!(grids.len(), 2);
+        assert_eq!(grids[0].xs, xs);
+        assert_eq!(grids[0].ys, ys);
+
+        // A gap smaller than the normal snap tolerance still fails the partition proof.
+        paths[1] = PathContent::line(110.5, ys[0], 125.0, ys[0]);
+        assert!(partition(&paths).is_none());
+    }
+
+    #[test]
+    fn keeps_an_independent_complete_grid_beside_a_close_nested_pair() {
+        let outer = || grid(&[60.0, 160.0, 540.0], &[500.0, 570.0, 698.0, 740.0]);
+        let inner = || grid(&[161.6, 211.6, 261.6], &[571.6, 585.6, 599.6, 613.6]);
+        let other_xs = [60.0, 160.0, 260.0];
+        let independent = grid(&other_xs, &[400.0, 414.0, 428.0]);
+        let mut paths: Vec<_> = independent.chain(inner()).chain(outer()).collect();
+        paths.reverse();
+        let grids = partition(&paths).expect("a proven inset pair and a separate grid");
+        assert_eq!(grids.len(), 3);
+        assert_eq!(grids[2].xs, other_xs);
+        assert_eq!(grids[2].ys, [400.0, 414.0, 428.0]);
+
+        let nearby = grid(&other_xs, &[470.0, 484.0, 498.0]);
+        let paths: Vec<_> = outer().chain(inner()).chain(nearby).collect();
+        assert!(partition(&paths).is_none());
+
+        let mut paths: Vec<_> = outer().chain(inner()).collect();
+        for top in [400.0, 340.0] {
+            paths.extend(grid(&other_xs, &[top - 28.0, top - 14.0, top]));
+        }
+        assert_eq!(partition(&paths).expect("four complete grids").len(), 4);
+        paths.extend(grid(&other_xs, &[252.0, 266.0, 280.0]));
+        assert!(partition(&paths).is_none());
     }
 
     #[test]
