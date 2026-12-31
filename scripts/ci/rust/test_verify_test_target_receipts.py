@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from verify_test_target_receipts import ReceiptError, TargetReceipt, parse_receipts
 
@@ -77,3 +82,42 @@ def test_unmatched_and_empty_receipts_fail() -> None:
         EXPECTED[:1], ["Running tests/other.rs (target/debug/deps/other-abc123)"], "unmatched or ambiguous"
     )
     assert_receipt_error([], [], "selected integration-test target list is empty")
+
+
+@pytest.mark.parametrize("output_valid", [True, False])
+def test_cli_preserves_receipt_validation_in_a_binary_log(tmp_path: Path, output_valid: bool) -> None:
+    selected = tmp_path / "selected.txt"
+    selected.write_text("alpha\n")
+    metadata = tmp_path / "metadata.tsv"
+    metadata.write_text("alpha\t/project/tests/alpha.rs\t/project/Cargo.toml\n")
+    cargo_log = tmp_path / "cargo.log"
+    marker = b"Running tests/alpha.rs (target/debug/deps/alpha-abc123)"
+    if not output_valid:
+        marker = marker.replace(b"alpha.rs", b"alpha\xff.rs")
+    cargo_log.write_bytes(
+        b"diagnostic \xff\n" + marker + b"\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
+        b"0 filtered out; finished in 0.01s\n"
+    )
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("verify_test_target_receipts.py")),
+            "--target-metadata",
+            str(metadata),
+            "--selected-targets",
+            str(selected),
+            "--cargo-log",
+            str(cargo_log),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    if output_valid:
+        assert completed.returncode == 0, completed.stderr
+        assert json.loads(completed.stdout)["observed_targets"] == 1
+    else:
+        assert completed.returncode == 1
+        assert "unmatched or ambiguous Cargo Running marker" in completed.stderr

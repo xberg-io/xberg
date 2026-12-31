@@ -135,7 +135,8 @@ def main() -> int:
     try:
         sources = load_target_sources(args.target_metadata)
         expected = load_expected_targets(args.selected_targets, sources)
-        receipt = parse_receipts(expected, args.cargo_log.read_text().splitlines())
+        log = args.cargo_log.read_text(encoding="utf-8", errors="replace")
+        receipt = parse_receipts(expected, log.splitlines())
     except (OSError, ReceiptError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
