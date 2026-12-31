@@ -1,59 +1,118 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  public-word-counts:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6076-public-word-counts' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact current product source and corpus
+        run: |
+          set -euo pipefail
+          product=0cd38fb9307f623575fc9dda047d5ffa462883d2
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-corpus-baseline-cli
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/regression_pages/arxiv-2403.02507v1-p3.pdf
+
+      - name: Verify the fixture and build the production corpus CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 613b09aded3b56b9d78be23a57402101840e96ef278919d4e1222c379e21fc76 \
+            test_documents/pdf/regression_pages/arxiv-2403.02507v1-p3.pdf | sha256sum --check
+          cargo build --locked --release -p xberg-cli
+          mkdir cli
+          cp target/release/xberg ort-libs/libonnxruntime*.so* cli/
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
+          echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
+
+      - name: Compare exact public counts on Auto and native-only routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import runpy
+          import subprocess
+          import tempfile
+
+          # Retained corpus-reference Plain manifest from 1c0f457ec35307984aee079fe07e6aa892f68e1f.
+          # Historical page receipt: 771 occurrences, 264 distinct rows, OCR=0.
+          # SHA256 of its word TSV: 91392c7c8a122338cd291c542c1a27f35c58a990988249c521de230770d6e9b4.
+          probes = ("i", "hCx", "hu", "Z")
+          reference = (2, 1, 1, 2)
+          words_of = runpy.run_path("scripts/ci/corpus-baseline.py")["words_of"]
+          command = [
+              "cli/xberg", "extract", "test_documents/pdf/regression_pages/arxiv-2403.02507v1-p3.pdf",
+              "--no-config-discovery", "--config", "scripts/ci/corpus-baseline/config.json",
+              "--format", "json", "--no-cache", "--ocr-no-cache",
+          ]
+          print(f"reference_words=771 reference_distinct=264 reference_counts={reference} reference_ocr=false")
+          for route, options in (("auto", []), ("native_only", ["--no-ocr"])):
+              with tempfile.TemporaryDirectory() as cache:
+                  result = subprocess.run(
+                      command + options,
+                      env={**os.environ, "XBERG_CACHE_DIR": cache},
+                      capture_output=True,
+                      timeout=300,
+                      check=False,
+                  )
+              if result.returncode:
+                  raise SystemExit(f"{route} extraction exit={result.returncode}")
+              document = json.loads(result.stdout)["result"]
+              words = words_of(document["content"])
+              if not words:
+                  raise SystemExit(f"{route} extracted no words")
+              method = document.get("extraction_method")
+              if method not in {"native", "ocr", "mixed"}:
+                  raise SystemExit(f"{route} lacks a recognized extraction route")
+              ocr = bool(document.get("metadata", {}).get("ocr_used"))
+              if route == "native_only" and (method != "native" or ocr):
+                  raise SystemExit("Native-only route did not report native extraction")
+              counts = tuple(words[word] for word in probes)
+              reported_loss = sum(max(0, past - now) for past, now in zip(reference[:3], counts[:3], strict=True))
+              historical_z_loss = max(0, reference[3] - counts[3])
+              print(
+                  f"route={route} method={method} ocr={ocr} words={sum(words.values())} distinct={len(words)} "
+                  f"counts={counts} reported_loss={reported_loss} historical_z_loss={historical_z_loss}"
+              )
+          PY
