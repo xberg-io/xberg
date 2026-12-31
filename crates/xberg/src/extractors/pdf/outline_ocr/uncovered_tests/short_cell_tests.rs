@@ -62,6 +62,28 @@ fn repeated_short_cell_rows_add_the_scanned_page_beside_native_text() {
 }
 
 #[test]
+fn an_opaque_soft_mask_does_not_count_as_a_second_scanned_page_image() {
+    let content = "q 612 0 0 792 0 0 cm /Im0 Do Q\n".to_string() + &text_at(750, LABEL);
+    // The page builder assigns the scan to object 6 and its soft mask to object 7. ~keep
+    let image = short_cells_image(8, 0, 36).replacen("/ColorSpace", "/SMask 7 0 R /ColorSpace", 1);
+    let samples = "ff".repeat(612 * 792);
+    let mask = format!(
+        "<< /Type /XObject /Subtype /Image /Width 612 /Height 792 /ColorSpace /DeviceGray \
+         /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {} >>\nstream\n{samples}>\nendstream",
+        samples.len() + 1
+    );
+    let doc = page_with_xobjects("0 0 612 792", &content, &[("Im0", image), ("Opacity", mask)]);
+    let handles = doc.page_image_handles(0).expect("list the painted image and its mask");
+    assert_eq!(handles.len(), 2);
+    assert_eq!(handles.iter().filter(|handle| handle.is_mask()).count(), 1);
+    assert_eq!(handles.iter().filter(|handle| handle.is_soft_mask()).count(), 1);
+    let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the masked scan");
+    assert_eq!(ink.text_rows, 0);
+    assert_eq!(ink.short_cell_marks, 8 * 4 * 3);
+    assert_eq!(pages_of(&doc, LABEL).uncovered, [1]);
+}
+
+#[test]
 fn one_row_of_short_groups_keeps_visible_native_text_without_ocr() {
     let doc = page_with_short_cells(short_cells_image(1, 0, 36), 750);
     let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the sparse control");
