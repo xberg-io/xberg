@@ -2053,8 +2053,12 @@ impl TextRasterizer {
 
                 // A substitute font (one with a database ID) stands in for the font the PDF names,
                 // so a character it does not map is still text of the page. An embedded font is the
-                // font the PDF names, and what it does not map stays blank. ~keep
+                // font the PDF names, and what it does not map stays blank.
+                // `char_at_pos` is the first character of the cluster, so a later glyph of it, such as
+                // a missing combining mark, must not draw that character again. ~keep
+                let starts_cluster = i == 0 || info[i - 1].cluster != info[i].cluster;
                 if !fallback_painted
+                    && starts_cluster
                     && glyph_id == 0
                     && font_id.is_some()
                     && let Some(latin) =

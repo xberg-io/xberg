@@ -530,12 +530,13 @@ fn assert_real_cjk_glyph(actual: &RenderedImage) {
 }
 
 /// A `Symbol` font without an embedded program, coded as the page of #5998: A, B and C are the
-/// three pieces of a tall left parenthesis, D is a letter, and every code is 600 units wide.
+/// three pieces of a tall left parenthesis, D is a letter, E is a combining
+/// macron, and every code is 600 units wide.
 fn symbol_bracket_font(base_font: &str) -> String {
     let widths = "600 ".repeat(256);
     format!(
         "<< /Type /Font /Subtype /Type1 /BaseFont /{base_font} /FirstChar 0 /LastChar 255 /Widths [{widths}] \
-         /Encoding << /Type /Encoding /Differences [65 /parenlefttp /parenleftex /parenleftbt /D] >> >>"
+         /Encoding << /Type /Encoding /Differences [65 /parenlefttp /parenleftex /parenleftbt /D /uni0304] >> >>"
     )
 }
 
@@ -602,6 +603,26 @@ fn a_bundled_fallback_character_leaves_the_rest_of_its_run_in_the_substitute() {
     );
     let bundled = render_without_system_fonts(&run_pdf(&font, b"D DD"));
     assert!(with_space.data != bundled.data, "the letters come from the substitute");
+}
+
+/// A combining mark shares the shaping cluster of its letter. When the substitute has the letter
+/// but not the mark, the letter is not drawn a second time in place of the mark.
+#[test]
+fn a_missing_combining_mark_does_not_repeat_its_letter() {
+    let db = database_without_bracket_pieces();
+    let font = symbol_bracket_font("Symbol");
+    let marked = run_pdf(&font, b"DE");
+    let text: String = marked
+        .extract_chars(0)
+        .unwrap()
+        .iter()
+        .map(|glyph| glyph.char)
+        .collect();
+    assert_eq!(text, "D\u{304}");
+    let marked = render_with_database(&marked, db.clone());
+    let letter = render_with_database(&run_pdf(&font, b"D"), db);
+    assert!(ink_count(&letter) > 0, "the letter draws");
+    assert_eq!(differing_columns(&marked, &letter), Vec::<usize>::new());
 }
 
 const MIXED_FALLBACK_CASE: &str = "XBERG_LATIN_CJK_FALLBACK_CHILD_2510";
