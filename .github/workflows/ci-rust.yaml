@@ -1,59 +1,85 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  iwork-embedded-exact:
+    name: Exact iWork placement and synthetic child extraction
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6095-iwork-head' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PRODUCT: 3c4dd40f5f7fcb61a34e313193f0c9150ffb2e8c
+      PRODUCT_TREE: f2cbcd82a24a38291f9a95e12b2221885963da75
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      FEATURES: iwork,office,archives,pdf,tokio-runtime
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact sources and three bundled synthetic packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          sha256sum --check <<'SUMS'
+          8a8af8ca409a10d8cca0dff10671cf570b45aee9807bb13db677fcdfb887b067  crates/xberg/tests/fixtures/iwork/embedded.key
+          4540bac58a4d719fbf21620d0ad21d20f2b2fc999ea53b590243d1560efad91a  crates/xberg/tests/fixtures/iwork/embedded.numbers
+          f870be3436200636c0b28f78628144979be18ad38dc0f3578c5e18b99804ff45  crates/xberg/tests/fixtures/iwork/embedded.pages
+          SUMS
+          printf 'product=%s tree=%s features=%s synthetic_fixtures=3 app_generated_attachment_fixtures=0\n' \
+            "$PRODUCT" "$PRODUCT_TREE" "$FEATURES"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6095-iwork-head
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Execute the library and public extraction controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          require_passes() {
+            local label=$1 count=$2 log status=0
+            shift 2
+            log="$RUNNER_TEMP/6095-$label.log"
+            cargo test --locked -p xberg --features "$FEATURES" "$@" >"$log" 2>&1 || status=$?
+            printf '%s exit=%d expected_passes=%d\n' "$label" "$status" "$count"
+            grep -E '^error(\[E[0-9]+\]|: could not compile)' "$log" | cut -d ':' -f 1 || true
+            grep -E '^running [0-9]+ tests?$|^test [[:alnum:]_:]+ \.\.\. (ok|FAILED|ignored)$|^test result:' "$log" || true
+            test "$status" -eq 0
+            test "$(grep -Ec '^test [[:alnum:]_:]+ \.\.\. ok$' "$log")" -eq "$count"
+            test "$(grep -Ec "^test result: ok\. $count passed; 0 failed; 0 ignored;" "$log")" -eq 1
+          }
+          require_passes library 75 --lib -- iwork placed_file parent_text
+          for name in a_theme_or_template_slide_in_an_ordinary_member_places_nothing \
+                      a_later_record_of_another_type_leaves_a_placement_open \
+                      the_last_list_of_files_replaces_earlier_ones \
+                      a_malformed_reference_does_not_change_the_parent_text; do
+            test "$(grep -Ec "^test [[:alnum:]_:]+::$name \.\.\. ok$" "$RUNNER_TEMP/6095-library.log")" -eq 1
+          done
+          require_passes public 4 --test iwork_embedded_files
+          for name in pages_returns_the_placed_file numbers_returns_the_placed_file \
+                      keynote_returns_the_placed_file_and_not_the_one_on_a_template_slide \
+                      a_limit_on_the_search_for_files_does_not_change_the_parent_text; do
+            test "$(grep -Fxc "test $name ... ok" "$RUNNER_TEMP/6095-public.log")" -eq 1
+          done
+          echo 'Scope: synthetic packages through the Rust public extraction API; app-produced attachments and language E2E suites are outside this run.'
