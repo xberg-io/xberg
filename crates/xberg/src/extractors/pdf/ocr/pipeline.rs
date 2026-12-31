@@ -7368,14 +7368,7 @@ async fn extract_with_ocr_with_unpruned_text(
             preprocessing,
             ocr_confidence,
         ),
-        WholeReadDiscard {
-            pages: recognition_noise_verdicts
-                .iter()
-                .filter(|verdict| verdict.discarded)
-                .map(|verdict| (verdict.page_index + 1) as u32)
-                .collect(),
-            visible_native_page: read_evidence.discarded_visible_native_page,
-        },
+        whole_read_discard(&recognition_noise_verdicts, &read_evidence),
         read_evidence.unpruned_text,
     ))
 }
@@ -9000,7 +8993,23 @@ pub(crate) async fn run_ocr_pipeline(
     pipeline: &crate::core::config::OcrPipelineConfig,
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
-) -> OcrRunResult<(
+) -> OcrRunResult<WholePipelineOcrOutput> {
+    run_ocr_pipeline_with_discard(
+        content,
+        images,
+        #[cfg(feature = "layout-detection")]
+        layout_detections,
+        config,
+        pipeline,
+        path,
+        page_ocr_hints,
+    )
+    .await
+    .map(|(output, _)| output)
+}
+
+#[cfg(feature = "ocr-pipeline")]
+type WholePipelineOcrOutput = (
     String,
     Vec<crate::types::Table>,
     Vec<crate::types::OcrElement>,
@@ -9011,7 +9020,19 @@ pub(crate) async fn run_ocr_pipeline(
     Vec<crate::types::Formula>,
     ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
     ahash::AHashMap<u32, crate::types::page::PageOcrConfidence>,
-)> {
+);
+
+/// Keep the winning stage's discard and paint evidence for whole-document PDF routing.
+#[cfg(feature = "ocr-pipeline")]
+pub(in crate::extractors::pdf) async fn run_ocr_pipeline_with_discard(
+    content: Option<&bytes::Bytes>,
+    images: Option<&[image::DynamicImage]>,
+    #[cfg(feature = "layout-detection")] layout_detections: Option<&[crate::layout::DetectionResult]>,
+    config: &ExtractionConfig,
+    pipeline: &crate::core::config::OcrPipelineConfig,
+    path: Option<&std::path::Path>,
+    page_ocr_hints: Option<PageOcrHints>,
+) -> OcrRunResult<(WholePipelineOcrOutput, WholeReadDiscard)> {
     let (
         text,
         tables,
@@ -9024,8 +9045,8 @@ pub(crate) async fn run_ocr_pipeline(
         _raw_page_paragraphs,
         preprocessing,
         ocr_confidence,
-        _noise_verdicts,
-        _read_evidence,
+        noise_verdicts,
+        read_evidence,
     ) = Box::pin(run_ocr_pipeline_for_page(
         content,
         images,
@@ -9043,19 +9064,34 @@ pub(crate) async fn run_ocr_pipeline(
     ))
     .await?;
     #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    record_region_replay(&_read_evidence);
+    record_region_replay(&read_evidence);
     Ok((
-        text,
-        tables,
-        elements,
-        doc,
-        usage,
-        page_texts,
-        rasters,
-        formulas,
-        preprocessing,
-        ocr_confidence,
+        (
+            text,
+            tables,
+            elements,
+            doc,
+            usage,
+            page_texts,
+            rasters,
+            formulas,
+            preprocessing,
+            ocr_confidence,
+        ),
+        whole_read_discard(&noise_verdicts, &read_evidence),
     ))
+}
+
+#[cfg(feature = "ocr-pipeline")]
+fn whole_read_discard(verdicts: &[OcrPageNoiseVerdict], evidence: &OcrReadEvidence) -> WholeReadDiscard {
+    WholeReadDiscard {
+        pages: verdicts
+            .iter()
+            .filter(|verdict| verdict.discarded)
+            .map(|verdict| (verdict.page_index + 1) as u32)
+            .collect(),
+        visible_native_page: evidence.discarded_visible_native_page,
+    }
 }
 /// Same as [`run_ocr_pipeline`], but `page_rotation_degrees` -- the page's known PDF
 /// `/Rotate` value, `0` if unrotated or genuinely unknown to the caller -- is forwarded to

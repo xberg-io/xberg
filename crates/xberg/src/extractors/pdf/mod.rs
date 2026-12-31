@@ -1908,17 +1908,20 @@ async fn run_whole_document_ocr_pipeline(
     }
 
     let (
-        mut text,
-        mut ocr_tables,
-        ocr_elements,
-        mut pipeline_doc,
-        llm_usage,
-        mut ocr_pts,
-        pipeline_rasters,
-        pipeline_formulas,
-        preprocessing,
-        pipeline_ocr_confidence,
-    ) = Box::pin(ocr::run_ocr_pipeline(
+        (
+            mut text,
+            mut ocr_tables,
+            ocr_elements,
+            mut pipeline_doc,
+            llm_usage,
+            mut ocr_pts,
+            pipeline_rasters,
+            pipeline_formulas,
+            preprocessing,
+            pipeline_ocr_confidence,
+        ),
+        discard,
+    ) = Box::pin(ocr::run_ocr_pipeline_with_discard(
         Some(content),
         #[cfg(feature = "layout-detection")]
         ocr_images,
@@ -1974,7 +1977,7 @@ async fn run_whole_document_ocr_pipeline(
         layout_gate_audit: ocr_layout_gate_decisions,
         layout_warning,
         layout_render_warnings: layout_glyph_drop_warnings,
-        discard: WholeReadDiscard::default(),
+        discard,
     })
 }
 

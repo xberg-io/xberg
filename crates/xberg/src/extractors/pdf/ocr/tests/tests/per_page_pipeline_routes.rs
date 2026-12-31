@@ -705,6 +705,134 @@ async fn mixed_ocr_later_page_pipeline_route_does_not_leak_page_one_marker() {
 }
 
 #[cfg(pdf_ocr)]
+mod whole_pipeline_discard {
+    use super::*;
+    use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::ExtractedDocument;
+    use std::sync::{Arc, Mutex};
+
+    struct ReadStage {
+        name: &'static str,
+        text: &'static str,
+        reads: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for ReadStage {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            self.reads.lock().unwrap().push(self.name);
+            Ok(ExtractedDocument {
+                content: self.text.to_string(),
+                ..Default::default()
+            })
+        }
+    }
+
+    impl Plugin for ReadStage {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn whole_pdf_pipeline_only_keeps_the_winning_stages_noise_discard() {
+        const NOISE: &str = "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z A B C D";
+        const CLEAN: &str = "These readable paragraphs explain the planned meeting and confirm the revised schedule.";
+        const PDF: &[u8] = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/ocr/scanned_hello.pdf"
+        ));
+        let pdf = bytes::Bytes::from_static(PDF);
+        for (stages, expected_text, discarded_pages) in [
+            (&["noise-stage", "clean-stage"][..], CLEAN, &[][..]),
+            (&["noise-stage"][..], "", &[1][..]),
+            (&["blank-stage"][..], "", &[][..]),
+        ] {
+            let reads = Arc::new(Mutex::new(Vec::new()));
+            let backends = [("noise-stage", NOISE), ("clean-stage", CLEAN), ("blank-stage", "")].map(|(name, text)| {
+                Arc::new(ReadStage {
+                    name,
+                    text,
+                    reads: Arc::clone(&reads),
+                }) as Arc<dyn OcrBackend>
+            });
+            let plugins = crate::plugins::set::PluginSet::with_ocr_backends(backends);
+            let pipeline = OcrPipelineConfig {
+                stages: stages
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| OcrPipelineStage {
+                        backend: name.to_string(),
+                        priority: 100 - index as u32,
+                        language: None,
+                        preprocessing: None,
+                        tesseract_config: None,
+                        paddle_ocr_settings: None,
+                        vlm_config: None,
+                        backend_options: None,
+                    })
+                    .collect(),
+                quality_thresholds: OcrQualityThresholds {
+                    discard_suspected_ocr_noise: true,
+                    prune_symbol_noise_lines: false,
+                    pipeline_min_quality: 0.5,
+                    ..Default::default()
+                },
+            };
+            let ocr = OcrConfig {
+                pipeline: Some(pipeline.clone()),
+                ..Default::default()
+            };
+            let config = ExtractionConfig {
+                use_cache: false,
+                ocr: Some(ocr.clone()),
+                ..Default::default()
+            }
+            .with_plugin_set(plugins);
+            let read = crate::extractors::pdf::run_whole_document_ocr_pipeline(
+                &pdf,
+                &config,
+                None,
+                &ocr,
+                &pipeline,
+                None,
+                #[cfg(feature = "layout-detection")]
+                None,
+                ((None, None), None, Vec::new()),
+            )
+            .await
+            .expect("an explicit pipeline returns its selected stage");
+            assert_eq!(reads.lock().unwrap().as_slice(), stages);
+            assert_eq!(read.page_texts.len(), 1);
+            assert_eq!(read.page_texts[0].trim(), expected_text);
+            assert_eq!(read.discard.pages.as_slice(), discarded_pages);
+            assert!(!read.discard.visible_native_page);
+        }
+    }
+}
+
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn mixed_pipeline_later_page_warning_uses_document_page_number() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
