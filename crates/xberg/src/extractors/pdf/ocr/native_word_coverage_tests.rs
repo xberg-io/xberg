@@ -518,10 +518,39 @@ mod ink_ownership {
 
     #[test]
     fn covered_layer_proof_keeps_achromatic_evidence_under_tight_budget() {
-        // A letter page at 144 dpi has 1,938,816 pixels. This budget admits a 12-byte-per-pixel
-        // render plus one retained byte per pixel, but cannot hold a second raw RGBA raster.
+        // The second 144-dpi render fits beside retained gray samples, but not beside the
+        // full RGBA raster and separate mask required for chromatic ink.
         const TIGHT_BYTES: usize = 26 << 20;
         let body = Rect::new(0.0, 0.0, 612.0, 792.0);
+        let render_mask = |page: &PdfDocument, budget| {
+            xberg_native_pdf::rendering::render_covered_layer_text_ink_mask(
+                page,
+                0,
+                INK_PROOF_DPI,
+                budget,
+                MIN_VISIBLE_CONTRAST,
+                || false,
+            )
+        };
+        let black = pdf_between("0 g", "");
+        let black_mask = render_mask(&black, TIGHT_BYTES)
+            .expect("compact visible black must fit")
+            .expect("uninterrupted render");
+        assert!(black_mask.changed.contains(&1));
+        drop(black_mask);
+
+        let yellow = pdf_between("1 1 0 rg", "");
+        assert!(matches!(
+            render_mask(&yellow, TIGHT_BYTES),
+            Err(xberg_native_pdf::Error::InvalidOperation(message))
+                if message.contains("exceeds security_limits.max_content_size")
+        ));
+        let yellow_mask = render_mask(&yellow, WORKING_BYTES)
+            .expect("visible yellow must fit with room for both renders")
+            .expect("uninterrupted render");
+        assert!(yellow_mask.changed.contains(&1));
+        drop(yellow_mask);
+
         for (paint, cover, expected) in [
             ("0 g", "1 g 0 0 612 792 re f", true),
             ("1 1 0 rg", "1 g 0 0 612 792 re f", true),
