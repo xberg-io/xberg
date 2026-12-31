@@ -89,6 +89,13 @@ pub(super) fn prepare_primary_tables(
         && frame.detached_page.is_none()
         && !frame.has_xobject_document
         && frame.native_render.is_some();
+    if std::env::var_os("XBERG_PROOF_6136_TABLES").is_some() {
+        let page_boxes: Vec<_> = backend_tables.iter().take(8).map(|table| table.bounding_box).collect();
+        eprintln!(
+            "proof6136 stage=backend count={} placement_boxes={page_boxes:?}",
+            backend_tables.len()
+        );
+    }
     collected_tables.append(&mut backend_tables);
 
     PrimaryTableSetup {

@@ -445,6 +445,13 @@ fn assert_table_rectangles(document: &ExtractedDocument, expected: &[[f64; 4]], 
             [bbox.x0, bbox.y0, bbox.x1, bbox.y1]
         })
         .collect();
+    if std::env::var_os("XBERG_PROOF_6136_TABLES").is_some() {
+        eprintln!(
+            "proof6136 stage=published case={page:?} count={} expected={} boxes={actual:?}",
+            actual.len(),
+            expected.len()
+        );
+    }
     assert_eq!(
         actual.len(),
         expected.len(),

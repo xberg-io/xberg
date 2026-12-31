@@ -784,6 +784,14 @@ impl PageOcrContext<'_> {
                 &mut ocr_page_heights[page_idx],
                 |height| ocr_points_per_pixel(lazy_pdf_render_state.as_ref(), page_idx, height),
             );
+            if std::env::var_os("XBERG_PROOF_6136_TABLES").is_some() {
+                let pdf_rotation = lazy_pdf_render_state
+                    .as_ref()
+                    .and_then(|(_, _, rotations)| rotations.get(page_idx));
+                eprintln!(
+                    "proof6136 stage=frame pdf_rotation={pdf_rotation:?} override={page_rotation_override} render=({ocr_render_width},{ocr_render_height}) read=({ocr_layout_width},{ocr_layout_height})"
+                );
+            }
             let recognized_tables = layout_tables::recognize(
                 &ocr_result,
                 render_scaled_detection,
