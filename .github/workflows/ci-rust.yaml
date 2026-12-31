@@ -81,20 +81,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
 
       - name: Verify the exact signed product and public fixture inputs
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^1)" = "$PRODUCT"
-          test "$(git rev-parse 'HEAD^1^{tree}')" = "$PRODUCT_TREE"
-          test "$(git rev-parse 'HEAD^1^1')" = "$BASE"
-          test "$(git rev-parse HEAD^2)" = "$RED"
-          test "$(git rev-parse 'HEAD^2^{tree}')" = "$RED_TREE"
-          test "$(git rev-parse 'HEAD^2^1')" = "$BASE"
+          proof_parent="$(git rev-parse HEAD^1)"
+          test "$proof_parent" = 6f0e307dcce3da58eb2deb551634c0e17e2cfc74
+          test "$(git rev-parse "$proof_parent^1")" = "$PRODUCT"
+          test "$(git rev-parse "$proof_parent^2")" = "$RED"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git rev-parse "$RED^{tree}")" = "$RED_TREE"
+          test "$(git rev-parse "$PRODUCT^1")" = "$BASE"
+          test "$(git rev-parse "$RED^1")" = "$BASE"
           test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git diff --name-only "$PRODUCT" HEAD)" = .github/workflows/ci-rust.yaml
           test_file=crates/xberg/src/extractors/pdf/reconcile/element_source_tests.rs
           test "$(git diff --name-only "$BASE" "$RED")" = "$test_file"
           git diff --exit-code "$RED" "$PRODUCT" -- "$test_file"
@@ -166,19 +169,43 @@ jobs:
           }
 
           receipt_binary() {
-            local artifacts="$1" name="$2" kind="$3"
-            local -a candidates
-            mapfile -t candidates < <(jq -r --arg name "$name" --arg kind "$kind" \
-              'select(.reason == "compiler-artifact" and .target.name == $name and (.target.kind | index($kind)) and .profile.test and .executable != null) | .executable' "$artifacts")
-            test "${#candidates[@]}" -eq 1 || return 1
-            printf '%s\n' "${candidates[0]}"
+            local artifacts="$1" name="$2" source="$3"
+            local manifest target_source rows count binary
+            manifest="$(realpath crates/xberg/Cargo.toml)" || return 1
+            target_source="$(realpath "crates/xberg/$source")" || return 1
+            rows="$(jq -cs --arg name "$name" --arg manifest "$manifest" --arg source "$target_source" '
+              map(select(.reason == "compiler-artifact" and .target.name == $name))
+              | map({
+                  kind: .target.kind,
+                  test_profile: .profile.test,
+                  manifest_match: (.manifest_path == $manifest),
+                  source_match: (.target.src_path == $source),
+                  executable: .executable
+                })
+              | map(.candidate = (
+                  .test_profile and .manifest_match and .source_match
+                  and (.executable | type == "string" and length > 0)
+                ))
+            ' "$artifacts")" || return 1
+            count="$(jq -r 'map(select(.candidate)) | length' <<< "$rows")" || return 1
+            printf 'proof5988 artifact_receipt=%s target=%s candidates=%s metadata=%s\n' \
+              "${artifacts##*/}" "$name" "$count" "$(jq -c 'map(del(.executable))' <<< "$rows")" >&2
+            test "$count" -eq 1 || return 1
+            binary="$(jq -r '.[] | select(.candidate) | .executable' <<< "$rows")" || return 1
+            test -x "$binary" || return 1
+            printf '%s\n' "$binary"
           }
 
           exact_invocation() {
             local binary="$1" name="$2" log="$3" status=0
-            (cd crates/xberg && "$binary" --list --exact "$name") > "$log.list"
-            test "$(grep -Fxc "$name: test" "$log.list")" -eq 1
-            test "$(grep -Ec '^[^ ]+: test$' "$log.list")" -eq 1
+            local list_status=0 matching listed
+            (cd crates/xberg && "$binary" --list --exact "$name") > "$log.list" 2>&1 || list_status=$?
+            matching="$(grep -Fxc "$name: test" "$log.list" || true)"
+            listed="$(grep -Ec '^[^ ]+: test$' "$log.list" || true)"
+            printf 'proof5988 selector_list=%s status=%s matching=%s total=%s\n' "$name" "$list_status" "$matching" "$listed"
+            test "$list_status" -eq 0
+            test "$matching" -eq 1
+            test "$listed" -eq 1
             (cd crates/xberg && "$binary" --exact "$name" --nocapture --test-threads=1) > "$log" 2>&1 || status=$?
             test "$(grep -Fxc 'running 1 test' "$log")" -eq 1
             grep -E '^test result:|^thread .* panicked at ' "$log"
@@ -189,7 +216,7 @@ jobs:
           git switch --detach "$RED"
           red_artifacts="$RUNNER_TEMP/5988-red-artifacts.jsonl"
           build_receipts "$red_artifacts" --lib
-          red_binary="$(receipt_binary "$red_artifacts" xberg lib)"
+          red_binary="$(receipt_binary "$red_artifacts" xberg src/lib.rs)"
           red_sha="$(sha256sum "$red_binary" | cut -d ' ' -f 1)"
           red_log="$RUNNER_TEMP/5988-red.log"
           exact_invocation "$red_binary" "$synthetic" "$red_log"
@@ -202,13 +229,13 @@ jobs:
           git switch --detach "$candidate"
           green_artifacts="$RUNNER_TEMP/5988-green-artifacts.jsonl"
           build_receipts "$green_artifacts" --lib --test "$public_target"
-          green_binary="$(receipt_binary "$green_artifacts" xberg lib)"
+          green_binary="$(receipt_binary "$green_artifacts" xberg src/lib.rs)"
           test "$(sha256sum "$green_binary" | cut -d ' ' -f 1)" != "$red_sha"
-          public_binary="$(receipt_binary "$green_artifacts" "$public_target" test)"
+          public_binary="$(receipt_binary "$green_artifacts" "$public_target" "tests/$public_target.rs")"
           passed=0
           status=0
           for name in "$synthetic" "$allocator" "$whole" "$formats" "$plain"; do
-            log="$RUNNER_TEMP/5988-green-$passed.log"
+            log="$RUNNER_TEMP/5988-green-${name##*::}.log"
             binary="$green_binary"
             if [[ "$name" == structured_output::* ]]; then
               binary="$public_binary"
