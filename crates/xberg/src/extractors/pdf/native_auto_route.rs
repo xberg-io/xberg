@@ -1225,6 +1225,8 @@ fn finish_selected_pages_read(
     match run {
         Ok(mixed_run) => Ok(SelectedPagesRead::Completed(adopt_mixed_run(routing, mixed_run))),
         Err(e @ crate::XbergError::Cancelled) => Err(e),
+        Err(e @ crate::XbergError::Timeout { .. }) => selected_pages_failed(routing, native_text, bounds, pages, e)
+            .map(|(text, _)| SelectedPagesRead::TimedOut(text)),
         Err(e) => selected_pages_failed(routing, native_text, bounds, pages, e).map(SelectedPagesRead::Completed),
     }
 }
@@ -1387,6 +1389,16 @@ fn scanned_pages<'a>(route: &'a OcrRouteInputs<'_>) -> impl Iterator<Item = u32>
 }
 
 #[cfg(ocr_native)]
+fn time_unread_pages(routing: &OcrRoutingState) -> AHashSet<u32> {
+    routing
+        .page_failures
+        .iter()
+        .filter(|failure| !failure.recovered && failure.error == ocr::TIME_LIMIT_UNREAD_PAGE_ERROR)
+        .map(|failure| failure.page)
+        .collect()
+}
+
+#[cfg(ocr_native)]
 async fn probe_rejected_selected_layers(
     route: &mut OcrRouteInputs<'_>,
     routing: &OcrRoutingState,
@@ -1395,10 +1407,14 @@ async fn probe_rejected_selected_layers(
     selected: &[u32],
 ) -> Result<HiddenLayerReads> {
     let accepted = routing.results_map.as_ref();
+    let unread = time_unread_pages(routing);
     let mut excluded = Vec::new();
     let mut added = Vec::new();
     for page in scanned_pages(route) {
-        if !selected.contains(&page) || accepted.is_some_and(|pages| pages.contains_key(&page)) {
+        if !selected.contains(&page)
+            || unread.contains(&page)
+            || accepted.is_some_and(|pages| pages.contains_key(&page))
+        {
             excluded.push(page);
         } else if route.outlined_ocr_pages.uncovered.contains(&page)
             && !judged.contains(&page)
@@ -1612,7 +1628,10 @@ fn put_hidden_layer_reads(
     if method == ExtractionMethod::Ocr {
         return (text, method);
     }
-    reads.pages.retain(|page, _| !stopped.contains(page));
+    let unread = time_unread_pages(routing);
+    reads
+        .pages
+        .retain(|page, _| !stopped.contains(page) && !unread.contains(page));
     if let Some(read) = routing.results_map.as_ref() {
         reads.pages.retain(|page, _| !read.contains_key(page));
     }
@@ -1730,6 +1749,17 @@ mod outlined_pages_tests {
         assert_eq!(route(read), (native.to_owned(), ExtractionMethod::Native));
         assert!(!follow_up_started.get(), "the follow-up cannot use the reserved time");
         assert_eq!(routing.results_map.as_ref().unwrap()[&1], "completed sibling");
+
+        let timeout = Err(crate::XbergError::Timeout {
+            elapsed_ms: 50,
+            limit_ms: 50,
+        });
+        let read = finish_selected_pages_read(&mut routing, native.into(), &boundaries, &[2], Some(timeout)).unwrap();
+        assert_eq!(route(read), (native.to_owned(), ExtractionMethod::Native));
+        assert!(
+            !follow_up_started.get(),
+            "a returned timeout cannot trigger the stock probe"
+        );
 
         let ready = std::future::ready(Err(crate::XbergError::inference("ocr", "selected OCR rejected")));
         let run = read_within_limit(&ExtractionConfig::default(), &mut routing, 1, ready).await;
