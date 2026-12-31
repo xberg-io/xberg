@@ -76,16 +76,18 @@ fn split_span_at_glyph_gaps(span: TextSpan, word_spaced: bool, stretch: f32) -> 
     if segments.len() < 2 {
         return vec![span];
     }
-    cut_into_pieces(span, chars, positions, positions_from_offsets, segments, threshold)
+    cut_into_pieces(span, chars, positions, positions_from_offsets, segments, &[], threshold)
 }
 
-/// One span for each of the `segments`, the first and last glyph of a piece.
+/// One span for each of the `segments`, the first and last glyph of a piece. The piece before each of
+/// the `gaps` takes the width that its gap gives to its last glyph.
 fn cut_into_pieces(
     mut span: TextSpan,
     chars: Vec<(usize, char)>,
     positions: Vec<f32>,
     positions_from_offsets: bool,
     segments: Vec<(usize, usize)>,
+    gaps: &[Gap],
     threshold: f32,
 ) -> Vec<TextSpan> {
     let median_width = glyph_width_median(&span, &chars, &positions, threshold);
@@ -105,8 +107,10 @@ fn cut_into_pieces(
     let had_ink = ink_end.is_some();
     segments
         .into_iter()
-        .map(|(first, last)| {
-            let mut piece = build_piece(&span, &glyphs, first, last, threshold, median_width);
+        .enumerate()
+        .map(|(index, (first, last))| {
+            let gap_width = gaps.get(index).map(|gap| gap.width);
+            let mut piece = build_piece(&span, &glyphs, first, last, gap_width, threshold, median_width);
             if !positions_from_offsets {
                 piece.char_x_offsets.clear();
             }
@@ -414,22 +418,18 @@ fn cut_at_gaps(
     }
     let starts_at_a_boundary = span.split_boundary_before;
     let threshold = span.font_size * CELL_GAP_FONT_SIZE_RATIO;
-    let mut pieces = cut_into_pieces(span, chars, positions, positions_from_offsets, segments, threshold);
+    let mut pieces = cut_into_pieces(
+        span,
+        chars,
+        positions,
+        positions_from_offsets,
+        segments,
+        gaps,
+        threshold,
+    );
     for (index, piece) in pieces.iter_mut().enumerate() {
         // A cut around other ink is no word boundary: the join reads the drawn gap. ~keep
         piece.split_boundary_before = index == 0 && starts_at_a_boundary;
-    }
-    for (gap, piece) in gaps.iter().zip(&mut pieces) {
-        // A range holds only for the box it was measured on, so read it before the resize. ~keep
-        let ink = piece.ink_x_range();
-        if let Some(last) = piece.char_widths.last_mut() {
-            let width = gap.width;
-            // The old width goes first: a new width under its float spacing would be lost. ~keep
-            piece.bbox.width = piece.bbox.width - *last + width;
-            *last = width;
-            let right = piece.bbox.x + piece.bbox.width;
-            piece.set_ink_x_range(ink.map(|(left, _)| (left, right)));
-        }
     }
     pieces
 }
@@ -550,6 +550,7 @@ fn build_piece(
     glyphs: &Glyphs,
     first: usize,
     last: usize,
+    gap_width: Option<f32>,
     threshold: f32,
     median_width: f32,
 ) -> TextSpan {
@@ -561,11 +562,14 @@ fn build_piece(
             if index < last {
                 glyphs.positions[index + 1] - glyphs.positions[index]
             } else {
-                last_glyph_width(glyphs, index, threshold, median_width)
+                gap_width.unwrap_or_else(|| last_glyph_width(glyphs, index, threshold, median_width))
             }
         })
         .collect();
-    let width: f32 = glyph_widths.iter().sum();
+    let width: f32 = match gap_width {
+        Some(last_width) => width_past(x, glyphs.positions[last], last_width),
+        None => glyph_widths.iter().sum(),
+    };
     let mut piece = shell.clone();
     piece.text = glyphs.text[byte_start..byte_end].to_string();
     piece.bbox.x = x;
@@ -586,6 +590,19 @@ fn build_piece(
         piece.split_boundary_before = true;
     }
     piece
+}
+
+/// The width of a box from `x` whose last glyph starts at `origin` and is `last_width` wide. The
+/// edge `x + width` is past `origin`. It comes from the origins, because a sum of the advances can
+/// round to an edge before the last one.
+fn width_past(x: f32, origin: f32, last_width: f32) -> f32 {
+    // The second term bounds the loop below: from one float step at the origin it runs at most once. ~keep
+    let mut width = (origin - x + last_width).max(origin.next_up() - x);
+    // A float step at the size of the width can be larger than one at the origin. ~keep
+    while x + width <= origin {
+        width = width.next_up();
+    }
+    width
 }
 
 fn last_glyph_width(glyphs: &Glyphs, index: usize, threshold: f32, median_width: f32) -> f32 {
@@ -910,6 +927,87 @@ mod tests {
         assert_eq!(spans[0].char_widths, [width]);
         assert_eq!(spans[0].bbox.width, width);
         assert_eq!(spans[0].ink_x_range(), Some((0.0, width)));
+    }
+
+    /// The piece before a gap keeps glyphs at `origins`, and ink starts one float after the last of
+    /// them. Its box and its ink range end at the same edge, past that origin.
+    #[test]
+    fn cut_around_ink_ends_a_kept_piece_past_the_origin_of_its_last_glyph() {
+        let cases: [&[f32]; 10] = [
+            &[0.0],
+            &[500.0],
+            &[0.0, 0.1],
+            &[500.0, 500.1],
+            &[0.0, 0.1, 0.3, 0.7, 1.5, 3.1, 6.3],
+            &[500.0, 500.1, 500.3, 500.7, 501.5, 503.1, 506.3],
+            // Spacing: the steps between the origins are far over a glyph width.
+            &[0.0, 12.3, 24.7],
+            &[500.0, 512.3, 524.7],
+            // The float step at the size of the width is larger than the one at the last origin.
+            &[-300.0, 250.0],
+            &[-10.0, 3.0],
+        ];
+        for origins in cases {
+            let (first, last) = (origins[0], origins[origins.len() - 1]);
+            let next = last + 37.0;
+            let mut offsets = origins.to_vec();
+            offsets.push(next);
+            let mut advances: Vec<f32> = offsets.windows(2).map(|pair| pair[1] - pair[0]).collect();
+            advances.push(2.5);
+            let mut span = span_with_glyphs(&".".repeat(offsets.len()), advances, offsets);
+            span.bbox = Rect::new(first, 0.0, next + 2.5 - first, 10.0);
+            span.set_ink_x_range(Some((first, next + 2.5)));
+            span.set_ink_rooms(vec![room(last, last + 0.2, next)]);
+            span.sequence = 2;
+            let spans = cut_around(vec![span, filler(last.next_up(), 20.0)]);
+            let kept = &spans[0];
+            assert_eq!(kept.text, ".".repeat(origins.len()), "{origins:?}");
+            let right = kept.bbox.x + kept.bbox.width;
+            assert!(right > last, "{origins:?}: {right} not past {last}");
+            let width = kept.bbox.width;
+            let step = (last.next_up() - last).max(width.next_up() - width);
+            assert!(right - last <= 2.0 * step, "{origins:?}: {right} far after {last}");
+            assert_eq!(kept.ink_x_range(), Some((first, right)), "{origins:?}");
+        }
+    }
+
+    /// The room starts one float under the origin at 512, where the float step is half of the step
+    /// at the origin, and ink starts at the origin. The width is half a step there.
+    #[test]
+    fn cut_around_ink_ends_a_glyph_past_its_origin_under_the_float_step_there() {
+        let mut span = span_with_glyphs("..", vec![37.0, 2.5], vec![512.0, 549.0]);
+        span.bbox = Rect::new(512.0, 0.0, 39.5, 10.0);
+        span.set_ink_x_range(Some((512.0, 551.5)));
+        span.set_ink_rooms(vec![room(512.0_f32.next_down(), 512.2, 549.0)]);
+        span.sequence = 2;
+        let spans = cut_around(vec![span, filler(512.0, 20.0)]);
+        assert_eq!(texts(&spans), [".", ".", "1"]);
+        let right = spans[0].bbox.x + spans[0].bbox.width;
+        assert_eq!(right, 512.0_f32.next_up());
+        assert_eq!(spans[0].ink_x_range(), Some((512.0, right)));
+    }
+
+    /// A width far under the float step at the origin starts at that step, not at its own value,
+    /// which is hundreds of millions of floats below it.
+    #[test]
+    fn width_past_starts_at_the_float_step_of_the_origin() {
+        assert_eq!(width_past(500.0, 500.0, 1e-45), 500.0_f32.next_up() - 500.0);
+    }
+
+    /// Origins 0, 0.1 and 37: the sum of the old advances minus the second, plus its new advance,
+    /// ends before the second origin.
+    #[test]
+    fn cut_around_ink_takes_a_kept_box_from_the_updated_advances() {
+        let ink = 0.1_f32.next_up();
+        let mut span = span_with_glyphs("...", vec![0.1, 5.0, 2.5], vec![0.0, 0.1, 37.0]);
+        span.bbox.width = 39.5;
+        span.set_ink_x_range(Some((0.0, 39.5)));
+        span.set_ink_rooms(vec![room(0.1, 0.3, 37.0)]);
+        span.sequence = 2;
+        let spans = cut_around(vec![span, filler(ink, 20.0)]);
+        assert_eq!(texts(&spans), ["..", ".", "1"]);
+        assert_eq!(spans[0].bbox.width, ink);
+        assert_eq!(spans[0].ink_x_range(), Some((0.0, ink)));
     }
 
     #[test]
