@@ -18,6 +18,9 @@ mod layout_tables;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pages/native_evidence.rs"]
 mod native_evidence;
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pages/native_text_recovery.rs"]
+mod native_text_recovery;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", not(feature = "layout-detection")))]
 #[path = "pages/paragraph_filtering.rs"]
 mod paragraph_filtering;
@@ -374,96 +377,30 @@ impl PageOcrContext<'_> {
             config.security_limits.as_ref().unwrap_or(&Default::default()),
         )?;
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        let joined_by_place = page_ocr_hints
-            .as_ref()
-            .is_some_and(|hints| hints.textless.contains(&document_page_number));
-        // The join puts the native lines of a textless page back whole, so no word of them goes in here. ~keep
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        if reads.upright_correction[offset].0 == 0
-            && !joined_by_place
-            && !tall_source_used
-            && !pages_with_recovered_xobject_payload[page_idx]
-            && !has_layout_detections
-            && config.plugins().ocr().read().is_builtin_tesseract(&backend)
-            && let Some(pdf) = detached_page
-                .map(|source| source.document)
-                .or_else(|| lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()))
-            && let Some(edits) = plan_automatic_latin_rows(
-                pdf,
-                (document_page_idx, document_page_number),
-                &ocr_result,
-                page_ocr_hints
-                    .as_ref()
-                    .and_then(|hints| hints.decision_layer(document_page_number)),
+        native_text_recovery::apply(
+            &mut ocr_result,
+            native_text_recovery::PageRead {
                 config,
-                &ocr_output_thresholds,
-            )
-        {
-            use crate::extractors::pdf::reconcile::span_edit;
-            span_edit::apply(span_edit::ReadSurfaces::of(&mut ocr_result), edits);
-        }
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if reads.upright_correction[offset].0 == 0
-            && !joined_by_place
-            && !complete_native_words
-            && !native_ink_owned
-            && !pages_with_recovered_xobject_payload[page_idx]
-            && super::document::resolved_ocr_correction_degrees(&ocr_result.metadata).is_none_or(|angle| angle == 0)
-            && super::document::native_preservation_is_automatic(config, document_page_number)
-            && config.plugins().ocr().read().is_builtin_tesseract(&backend)
-            && let Some(pdf) = detached_page
-                .map(|source| source.document)
-                .or_else(|| lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()))
-        {
-            let limits = super::native_word_coverage::InkProofLimits {
                 thresholds: &ocr_output_thresholds,
-                max_working_bytes: super::hidden_layer::preview_byte_limit(config),
-                cancelled: &|| {
-                    config
-                        .runtime
-                        .cancel_token
-                        .as_ref()
-                        .is_some_and(|token| token.is_cancelled())
-                },
-            };
-            let additions = if !config.requests_scanned_pages()
-                && config
-                    .pdf_options
-                    .as_ref()
-                    .is_none_or(|pdf| !pdf.has_nonzero_raw_margins())
-                && super::layer_token_recovery::is_english_read(&ocr_result)
-            {
-                super::layer_token_recovery::plan_minority_khmer(pdf, document_page_idx, &ocr_result, &limits)
-            } else {
-                None
-            };
-            if let Some(plan) = super::layer_token_recovery::plan_page(
-                pdf,
+                backend: &backend,
+                hints: page_ocr_hints.as_ref(),
+                detached_document: detached_page.map(|source| source.document),
+                rendered_document: lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()),
                 document_page_idx,
-                &ocr_result,
-                page_ocr_hints
-                    .as_ref()
-                    .and_then(|hints| hints.decision_layer(document_page_number)),
-                super::native_word_coverage::InkProofLimits { ..limits },
-            ) {
-                plan.apply(&mut ocr_result, limits.cancelled);
-            }
-            if let Some((additions, leading)) = additions {
-                let before = ocr_result.content.len();
-                let plan = super::layer_token_recovery::plan_minority_khmer_edits(
-                    &ocr_result,
-                    &additions,
-                    leading,
-                    limits.cancelled,
-                );
-                if let Some(rows) = plan.apply(&mut ocr_result) {
-                    leading_khmer_rows.insert(page_idx, rows);
-                }
-                if detached_page.is_some() && ocr_result.content.len() > before {
-                    tracing::debug!(page = document_page_number, "Detached Tesseract read recovered Khmer");
-                }
-            }
-        }
+                document_page_number,
+                upright: reads.upright_correction[offset].0 == 0,
+                tall_source_used,
+                recovered_embedded_payload: pages_with_recovered_xobject_payload[page_idx],
+                has_layout_detections,
+            },
+            #[cfg(feature = "tokio-runtime")]
+            native_text_recovery::LayerRecovery {
+                complete_native_words,
+                native_ink_owned,
+                page_idx,
+                leading_khmer_rows: &mut leading_khmer_rows,
+            },
+        );
         if let Some(psm) = effective_tesseract_psm(config.plugins(), &ocr_result.metadata, &backend_name) {
             page_segmentation_modes.insert(document_page_number, psm);
         }
