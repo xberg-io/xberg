@@ -33,6 +33,7 @@ mod stacked_header_band;
 mod style_carry_tests;
 #[cfg(test)]
 mod test_spans;
+mod three_prose_bands;
 
 pub(crate) use reading_order_memo::ReadingOrderMemoScope;
 
@@ -419,23 +420,28 @@ fn has_balanced_vertical_support(
     shorter_extent > 0.0 && overlap / shorter_extent >= MIN_VERTICAL_OVERLAP_RATIO
 }
 
-fn select_reading_order(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageColumnOrder {
+    Row,
+    Column,
+    FlankedMiddle,
+}
+
+fn select_page_column_order(
     spans: &[xberg_native_pdf::layout::TextSpan],
     page_width: f32,
     page_height: f32,
-) -> xberg_native_pdf::document::ReadingOrder {
-    use xberg_native_pdf::document::ReadingOrder;
-
+) -> PageColumnOrder {
     if !page_width.is_finite() || page_width <= 0.0 || !page_height.is_finite() || page_height <= 0.0 {
-        return ReadingOrder::TopToBottom;
+        return PageColumnOrder::Row;
     }
     let usable: Vec<_> = spans.iter().filter(|span| is_usable_span(span)).collect();
     let Some((content_min, content_max)) = content_bounds(&usable) else {
-        return ReadingOrder::TopToBottom;
+        return PageColumnOrder::Row;
     };
     let content_width = content_max - content_min;
     if content_width < MIN_TWO_COLUMN_CONTENT_WIDTH_PTS {
-        return ReadingOrder::TopToBottom;
+        return PageColumnOrder::Row;
     }
     let body: Vec<_> = usable
         .into_iter()
@@ -451,7 +457,7 @@ fn select_reading_order(
     );
     let right = side_support(body.iter().copied().filter(|span| span.bbox.x >= gutter_x).collect());
     if !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y)) {
-        return ReadingOrder::TopToBottom;
+        return PageColumnOrder::Row;
     }
     if gutter.is_none() {
         let body_count = body.len();
@@ -463,12 +469,27 @@ fn select_reading_order(
             && !crossing_spans_form_column(&crossing)
         {
             if !has_flanked_middle_column(&crossing, &left, &right) {
-                return ReadingOrder::TopToBottom;
+                return PageColumnOrder::Row;
             }
             tracing::trace!(target: "xberg::pdf::column_split", "middle prose has an independent column on both sides");
+            return PageColumnOrder::FlankedMiddle;
         }
     }
-    ReadingOrder::ColumnAware
+    PageColumnOrder::Column
+}
+
+#[cfg(test)]
+fn select_reading_order(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    page_width: f32,
+    page_height: f32,
+) -> xberg_native_pdf::document::ReadingOrder {
+    use xberg_native_pdf::document::ReadingOrder;
+
+    match select_page_column_order(spans, page_width, page_height) {
+        PageColumnOrder::Row => ReadingOrder::TopToBottom,
+        PageColumnOrder::Column | PageColumnOrder::FlankedMiddle => ReadingOrder::ColumnAware,
+    }
 }
 
 /// The gutter of a two-up sheet, two pages printed side by side on one landscape sheet,
@@ -722,8 +743,8 @@ fn apply_xy_cut_if_column_aware(
 ) -> bool {
     use xberg_native_pdf::pipeline::XYCutStrategy;
 
-    let order = select_reading_order(spans.as_slice(), page_width, page_height);
-    if order != xberg_native_pdf::document::ReadingOrder::ColumnAware {
+    let order = select_page_column_order(spans, page_width, page_height);
+    if order == PageColumnOrder::Row {
         return false;
     }
     // The gutter is what lets the XY-cut's heading-run pre-pass tell a heading
@@ -742,6 +763,9 @@ fn apply_xy_cut_if_column_aware(
         "column-aware XY-cut ordered the page"
     );
     *spans = ordered.into_iter().map(|item| item.span).collect();
+    if order == PageColumnOrder::FlankedMiddle {
+        three_prose_bands::read_detached_prose_bands(spans);
+    }
     true
 }
 
