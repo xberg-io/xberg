@@ -60,15 +60,19 @@ impl Crop {
 
 fn read_words(page_read: &OcrPageRead, crop: &Crop, psm: i32) -> Option<Vec<RegionWord>> {
     let read = &page_read.document;
-    if page_read.psm? != psm {
-        return None;
-    }
-    // The legacy reader also accepts positive integral JSON floats.
-    let dimensions = page_read
-        .processed_size
-        .or_else(|| super::super::document::processed_ocr_layout_dimensions(&read.metadata))
-        .filter(|&(width, height)| width > 0 && height > 0)?;
-    if dimensions != crop.dimensions
+    let (dimensions, read_psm) = match read.ocr_read_receipt {
+        Some(receipt) => (receipt.processed_size, receipt.psm),
+        None => (
+            // Legacy metadata can supply positive integral JSON floats when the plugin omitted its size. ~keep
+            page_read
+                .processed_size
+                .or_else(|| super::super::document::processed_ocr_layout_dimensions(&read.metadata)),
+            page_read.psm,
+        ),
+    };
+    let dimensions = dimensions.filter(|&(width, height)| width > 0 && height > 0)?;
+    if read_psm != Some(psm)
+        || dimensions != crop.dimensions
         || !crate::ocr_metadata_keys::is_clean_read(&read.processing_warnings)
         || !read.tables.is_empty()
         || !read.formulas.is_empty()
@@ -89,7 +93,7 @@ fn read_words(page_read: &OcrPageRead, crop: &Crop, psm: i32) -> Option<Vec<Regi
             })
         })
         .collect::<Option<_>>()?;
-    let count = usize::try_from(read.metadata.additional.get("word_count")?.as_u64()?).ok()?;
+    let count = usize::try_from(crate::ocr_receipt::selected_word_count(read)?).ok()?;
     (!words.is_empty() && words.len() <= MAX_READ_WORDS && words.len() == count).then_some(words)
 }
 
@@ -1259,14 +1263,12 @@ async fn read_crop_pair(
 mod tests {
     use super::*;
 
-    #[test]
-    fn typed_probe_keeps_legacy_size_and_psm_acceptance() {
-        use crate::ocr_metadata_keys::{
-            OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
-        };
-        use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrElement};
-        use serde_json::json;
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    use crate::ocr_receipt::{OcrReadReceipt, RetainedWordCount};
+    use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrElement};
+    use serde_json::json;
 
+    fn probe_word() -> (Crop, ExtractedDocument) {
         let region = RegionBox {
             left: 10,
             top: 20,
@@ -1274,6 +1276,28 @@ mod tests {
             bottom: 52,
         };
         let crop = Crop::with_padding(region, region, 0).unwrap();
+        let mut document = ExtractedDocument {
+            ocr_elements: vec![OcrElement {
+                text: "word".into(),
+                geometry: OcrBoundingGeometry::Rectangle {
+                    left: 2,
+                    top: 3,
+                    width: 4,
+                    height: 5,
+                },
+                level: OcrElementLevel::Word,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::ocr_receipt::set_processed_size(&mut document.metadata.additional, 64, 32);
+        crate::ocr_receipt::set_psm(&mut document.metadata.additional, 3);
+        document.metadata.additional.insert("word_count".into(), json!(1));
+        (crop, document)
+    }
+
+    #[test]
+    fn typed_probe_keeps_legacy_size_and_psm_acceptance() {
         for (width, height, psm, accepted) in [
             (json!(64), json!(32), json!("3"), true),
             (json!(64.0), json!(32), json!("3"), true),
@@ -1283,28 +1307,93 @@ mod tests {
             (json!(64), json!(32), json!(3), false),
             (json!(64), json!(32), json!("11"), false),
         ] {
-            let mut document = ExtractedDocument {
-                ocr_elements: vec![OcrElement {
-                    text: "word".into(),
-                    geometry: OcrBoundingGeometry::Rectangle {
-                        left: 2,
-                        top: 3,
-                        width: 4,
-                        height: 5,
-                    },
-                    level: OcrElementLevel::Word,
-                    ..Default::default()
-                }],
-                ..Default::default()
-            };
+            let (crop, mut document) = probe_word();
             document.metadata.additional.extend([
                 (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), width),
                 (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), height),
                 ("psm".into(), psm),
-                ("word_count".into(), json!(1)),
             ]);
             assert_eq!(read_words(&document.into(), &crop, 3).is_some(), accepted);
         }
+    }
+
+    #[test]
+    fn typed_probe_preserves_a_custom_backends_reported_frame_and_mode() {
+        let (crop, mut document) = probe_word();
+        crate::ocr_receipt::set_processed_size(&mut document.metadata.additional, 128, 64);
+        crate::ocr_receipt::set_psm(&mut document.metadata.additional, 11);
+        let read = OcrPageRead {
+            document,
+            processed_size: Some(crop.dimensions),
+            psm: Some(3),
+        };
+        assert!(read_words(&read, &crop, 3).is_some());
+    }
+
+    #[test]
+    fn typed_probe_prefers_native_receipt_to_public_metadata() {
+        let (crop, mut document) = probe_word();
+        crate::ocr_receipt::set_processed_size(&mut document.metadata.additional, 128, 64);
+        crate::ocr_receipt::set_psm(&mut document.metadata.additional, 11);
+        document.metadata.additional.insert("word_count".into(), json!(2));
+        document.ocr_read_receipt = Some(OcrReadReceipt {
+            processed_size: Some(crop.dimensions),
+            psm: Some(3),
+            retained_word_count: RetainedWordCount::Recorded(Some(1)),
+            ..Default::default()
+        });
+        let mut read = OcrPageRead {
+            document,
+            processed_size: Some(crop.dimensions),
+            psm: Some(3),
+        };
+        let words = read_words(&read, &crop, 3).expect("the selected read retains one positioned word");
+        assert_eq!(words[0].text, "word");
+        let RegionBox {
+            left,
+            top,
+            right,
+            bottom,
+        } = words[0].bounds;
+        assert_eq!((left, top, right, bottom), (12, 23, 16, 28));
+
+        read.processed_size = Some((128, 64));
+        read.psm = Some(11);
+        assert!(read_words(&read, &crop, 3).is_some());
+        assert_eq!(read.document.metadata.additional["word_count"], json!(2));
+    }
+
+    #[test]
+    fn typed_probe_requires_the_native_frame_mode_and_word_count() {
+        let (crop, document) = probe_word();
+        let dimensions = Some(crop.dimensions);
+        let mode = Some(3);
+        let count = RetainedWordCount::Recorded(Some(1));
+        let cases = [
+            (None, mode, count, false),
+            (Some((63, 32)), mode, count, false),
+            (dimensions, None, count, false),
+            (dimensions, Some(11), count, false),
+            (dimensions, mode, RetainedWordCount::Recorded(None), false),
+            (dimensions, mode, RetainedWordCount::Recorded(Some(2)), false),
+            (dimensions, mode, RetainedWordCount::Unrecorded, true),
+        ];
+        let observed = cases.map(|(processed_size, psm, retained_word_count, _)| {
+            let mut document = document.clone();
+            document.ocr_read_receipt = Some(OcrReadReceipt {
+                processed_size,
+                psm,
+                retained_word_count,
+                ..Default::default()
+            });
+            let read = OcrPageRead {
+                document,
+                processed_size,
+                psm,
+            };
+            read_words(&read, &crop, 3).is_some()
+        });
+        assert_eq!(observed, cases.map(|(_, _, _, expected)| expected));
     }
 
     #[test]
