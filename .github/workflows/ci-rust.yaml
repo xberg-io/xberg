@@ -80,7 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           submodules: true
 
@@ -88,10 +88,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 0e790bf7d5f4f7d223485e10f40968f36006b7fd
-          test "$(git rev-parse HEAD~2)" = "$BASE"
-          test "$(git rev-parse 'HEAD~2^{tree}')" = 233fecfb15ed5730837c1f56fa5913dd981dd869
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD^)" = 7d77976cd568f2416cc117a9ae9a4056cb507a42
+          test "$(git rev-parse HEAD~3)" = "$BASE"
+          test "$(git rev-parse 'HEAD~3^{tree}')" = 233fecfb15ed5730837c1f56fa5913dd981dd869
           test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
           test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
           diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml \
@@ -156,11 +155,16 @@ jobs:
           ocr_log="$RUNNER_TEMP/5996-ocr.log"
           native_exit=0
           ocr_exit=0
+          started=$SECONDS
           cargo test --locked -p xberg --features pdf --test pdf_regression_pages \
             -- --exact regression_pages_match_their_markdown_snapshots --color never \
             > "$native_log" 2>&1 || native_exit=$?
+          native_elapsed=$((SECONDS - started))
+          started=$SECONDS
           cargo test --locked -p xberg --features "$OCR_FEATURES" --test pdf_regression_pages \
             -- --exact regression_pages_match_their_ocr_layout_snapshots --color never \
             > "$ocr_log" 2>&1 || ocr_exit=$?
+          ocr_elapsed=$((SECONDS - started))
           test -z "$(git status --porcelain --untracked-files=no)"
-          python3 scripts/ci/rust/prove-5996-snapshot-inventory.py "$native_exit" "$native_log" "$ocr_exit" "$ocr_log"
+          python3 scripts/ci/rust/prove-5996-snapshot-inventory.py "$native_exit" "$native_log" "$ocr_exit" "$ocr_log" \
+            --native-elapsed "$native_elapsed" --ocr-elapsed "$ocr_elapsed"

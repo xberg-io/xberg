@@ -127,9 +127,37 @@ def manifest_entries() -> dict[str, str]:
     return entries
 
 
-def inventory(route: str, exit_code: int, log_path: Path, manifest: dict[str, str]) -> bool:
+def diagnose(route: str, exit_code: int, elapsed: int, selector: str, log: str) -> None:
+    collections = re.findall(r"^running ([0-9]+) tests?$", log, re.MULTILINE)
+    outcomes = re.findall(rf"^test {re.escape(selector)} \.\.\. (ok|FAILED|ignored)(?:,.*)?$", log, re.MULTILINE)
+    codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.MULTILINE)))
+    signals = sorted(
+        set(re.findall(r"^.*process didn't exit successfully: .*\(signal: ([0-9]{1,2}),", log, re.MULTILINE))
+    )
+    categories = {
+        "compile": r"^error: could not compile ",
+        "link": r"^error: linking with ",
+        "test_panic": rf"^thread '{re.escape(selector)}' .*panicked at ",
+        "stack_overflow": r"^thread .* has overflowed its stack$",
+        "allocator": r"^memory allocation of [0-9]+ bytes failed$",
+        "disk_full": r"^error: .*No space left on device",
+        "execution_failure": r"^error: test failed,",
+        "abnormal_exit": r"^.*process didn't exit successfully:",
+    }
+    recognized = [label for label, pattern in categories.items() if re.search(pattern, log, re.MULTILINE)]
+    print(
+        f"route={route} selector={selector} cargo_exit={exit_code} elapsed_s={elapsed} "
+        f"collected={','.join(collections[:3]) or '-'} outcome={','.join(outcomes[:3]) or '-'} "
+        f"compiler_codes={','.join(codes[:12]) or '-'} signals={','.join(signals[:8]) or '-'} "
+        f"recognized={','.join(recognized) or '-'}",
+        flush=True,
+    )
+
+
+def inventory(route: str, exit_code: int, log_path: Path, elapsed: int, manifest: dict[str, str]) -> bool:
     selector, expected = TESTS[route]
     log = log_path.read_text(encoding="utf-8", errors="replace")
+    diagnose(route, exit_code, elapsed, selector, log)
     if f"test {selector} ... ok" in log and exit_code == 0:
         if not re.search(r"^test result: ok\. 1 passed; 0 failed; 0 ignored;", log, re.MULTILINE):
             raise ValueError(f"{route} did not run exactly one snapshot test")
@@ -182,12 +210,17 @@ def main() -> None:
     parser.add_argument("native_log", type=Path)
     parser.add_argument("ocr_exit", type=int)
     parser.add_argument("ocr_log", type=Path)
+    parser.add_argument("--native-elapsed", type=int, default=0)
+    parser.add_argument("--ocr-elapsed", type=int, default=0)
     args = parser.parse_args()
     manifest = manifest_entries()
     passed = 0
-    for route, status, log in (("native", args.native_exit, args.native_log), ("ocr", args.ocr_exit, args.ocr_log)):
+    for route, status, log, elapsed in (
+        ("native", args.native_exit, args.native_log, args.native_elapsed),
+        ("ocr", args.ocr_exit, args.ocr_log, args.ocr_elapsed),
+    ):
         try:
-            passed += inventory(route, status, log, manifest)
+            passed += inventory(route, status, log, elapsed, manifest)
         except (OSError, ValueError) as error:
             print(f"route={route} inventory_unavailable={error}", flush=True)
     if passed != len(TESTS):
