@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-#![allow(clippy::too_many_arguments)]
 
 //! # xberg-native-pdf
 //!
