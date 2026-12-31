@@ -1,59 +1,182 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  auto-and-no-paddle-ocr-proof:
+    name: Auto PDF table IDs and no-Paddle output formats
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5988-auto-no-paddle' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      CLI_FEATURES: ocr,paddle-ocr,sceptre-ocr,layout-detection,ort-dynamic,xberg/bundle-tessdata-eng
+      TEST_FEATURES: quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,api
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact merged product and both public fixture inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = ae4ce16900fe7fbc0318e3d59db56a46f54e412d
+          product_digest="$(git ls-tree -r HEAD |
+            awk -F '\t' '$2 != ".github/workflows/ci-rust.yaml"' |
+            sha256sum | cut -d ' ' -f 1)"
+          test "$product_digest" = '1cb1a5cad430c2612c7244b73fadee5fb9fb2af066a504b4d49c243514a70cf2'
+          sha256sum --check <<'PINNED'
+          0007e630efa28f59639975016a8a2560729af47a696f137920557d8bed16344f  crates/xberg/tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf
+          cf665df67f6da4601f2861bc418a960cd99a86e35c9db50b1c0d195be558bef0  crates/xberg/tests/fixtures/ocr/shaded_table_scan.pdf
+          PINNED
+          printf 'CARGO_TARGET_DIR=%s/xberg-5988-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: scanned-pdf-table-id-proof
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Install Poppler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify pinned layout files
+        id: verified-layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$HOME/.cache/xberg/layout"
+          test -f "$ORT_DYLIB_PATH"
+
+      - uses: ./.github/actions/setup-paddle-ocr-models
+        with:
+          models: det,cls,rec,doc-ori
+
+      - name: Build the Auto CLI and verify the feature inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          inventory="$RUNNER_TEMP/5988-cli-dependencies.txt"
+          cargo tree --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" \
+            --edges normal,build --prefix none --format '{p}' > "$inventory"
+          grep -Eq '^xberg-tesseract v' "$inventory"
+          grep -Eq '^xberg-paddle-ocr v' "$inventory"
+          printf 'auto_inventory=tesseract,paddle features=%s\n' "$CLI_FEATURES"
+          cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
+
+      - name: Check the reported Auto invocation and its per-page projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixtures=crates/xberg/tests/fixtures/ocr
+          input="$RUNNER_TEMP/different.pdf"
+          original="$RUNNER_TEMP/5988-auto.json"
+          paged="$RUNNER_TEMP/5988-auto-pages.json"
+          pdfunite "$fixtures/detached_heading_frame_2497/heading-table-0.pdf" "$fixtures/shaded_table_scan.pdf" "$input"
+          test "$(pdfinfo "$input" | awk '/^Pages:/ {print $2}')" = 2
+          test "$(pdftotext "$input" - | wc -w)" -eq 0
+          "$CARGO_TARGET_DIR/debug/xberg" extract "$input" --ocr-mode auto --content-format markdown \
+            --no-cache --format json > "$original"
+          "$CARGO_TARGET_DIR/debug/xberg" extract "$input" --ocr-mode auto --content-format markdown \
+            --no-cache --format json --extract-pages > "$paged"
+          python3 - "$original" "$paged" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          original, paged = (json.loads(Path(path).read_bytes())["result"] for path in sys.argv[1:])
+          for document in (original, paged):
+              assert document["extraction_method"] == "ocr", "The image-only input did not use OCR"
+              ids = [(table["page_number"], table["table_id"]) for table in document["tables"]]
+              assert ids == [(1, "table-1"), (2, "table-2")], f"Wrong document table identities: {ids}"
+
+          def projection(table):
+              return table["page_number"], table["table_id"], table["cells"]
+
+          assert list(map(projection, original["tables"])) == list(map(projection, paged["tables"])), (
+              "Requesting pages changed the document table identities or grids"
+          )
+          pages = paged["pages"]
+          assert [page["page_number"] for page in pages] == [1, 2], "Expected two original page projections"
+          for table, page in zip(original["tables"], pages, strict=True):
+              assert [projection(item) for item in page["tables"]] == [projection(table)], (
+                  "Page and document table identities or grids disagree"
+              )
+              cells = table["cells"]
+              assert cells and cells[0] and any(cell.strip() for row in cells for cell in row), "Empty OCR grid"
+              width = len(cells[0])
+              assert all(len(row) == width for row in cells), "OCR returned a nonrectangular grid"
+              sha = hashlib.sha256(json.dumps(cells, ensure_ascii=False, separators=(",", ":")).encode())
+              print(f"mode=auto route=ocr page={table['page_number']} id={table['table_id']} "
+                    f"rows={len(cells)} cols={width} grid_sha256={sha.hexdigest()}")
+
+          assert original["tables"][0]["cells"] != original["tables"][1]["cells"], "Expected distinct source grids"
+          PY
+
+      - name: Verify the exact no-Paddle output-format regression
+        if: ${{ !cancelled() && steps.verified-layout.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          inventory="$RUNNER_TEMP/5988-test-dependencies.txt"
+          cargo tree --locked -p xberg --no-default-features --features "$TEST_FEATURES" \
+            --edges normal,build,dev --prefix none --format '{p}' > "$inventory"
+          grep -Eq '^xberg v' "$inventory"
+          grep -Eq '^xberg-tesseract v' "$inventory"
+          if grep -Eq '^xberg-paddle-ocr v' "$inventory"; then
+            printf 'Unexpected Paddle dependency in the no-Paddle graph.\n' >&2
+            exit 1
+          fi
+          printf 'test_inventory=tesseract paddle=absent features=%s\n' "$TEST_FEATURES"
+          artifacts="$RUNNER_TEMP/5988-test-artifacts.jsonl"
+          target=pdf_all_pages_native_preservation_2768
+          name=structured_output::every_output_format_accepts_the_same_pages_as_plain_output
+          cargo test --locked -p xberg --no-default-features --features "$TEST_FEATURES" \
+            --test "$target" --no-run --message-format json > "$artifacts" || {
+            status=$?
+            jq -r 'select(.reason == "compiler-message" and .message.level == "error") | .message.rendered' "$artifacts" >&2
+            exit "$status"
+          }
+          mapfile -t binaries < <(jq -r --arg target "$target" \
+            'select(.reason == "compiler-artifact" and .target.name == $target and .executable != null) | .executable' "$artifacts")
+          test "${#binaries[@]}" -eq 1
+          cd crates/xberg
+          listing="$RUNNER_TEMP/5988-test-list.txt"
+          "${binaries[0]}" --list --exact "$name" > "$listing"
+          test "$(grep -Fxc "$name: test" "$listing")" -eq 1
+          test "$(grep -Ec '^[^ ]+: test$' "$listing")" -eq 1
+          log="$RUNNER_TEMP/5988-test-run.txt"
+          if "${binaries[0]}" --exact --test-threads=1 "$name" > "$log" 2>&1; then
+            test "$(grep -Fxc "test $name ... ok" "$log")" -eq 1
+            grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+            printf 'test=%s formats=markdown,html,djot route=mixed control=forced_ocr\n' "$name"
+          else
+            awk '/^test result: FAILED/{print} /panicked at .*\.rs:[0-9]+:[0-9]+:/{print; exit}' "$log"
+            printf 'The one selected no-Paddle regression failed.\n' >&2
+            exit 1
+          fi
