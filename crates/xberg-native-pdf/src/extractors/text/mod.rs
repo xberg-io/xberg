@@ -2899,6 +2899,7 @@ pub struct TextExtractor<'doc> {
     stretched_spans: std::collections::HashMap<usize, f32>,
     /// The seam the last operator left, if it was a `TJ` array or a `Td` right after one.
     pen_seam: Option<PenSeam>,
+    tex_negation: tex_operators::TexNegation,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap
     /// raw, without the fallback-width correction. Reset with `span_sequence_counter`. ~keep
     pen_continuations: AHashSet<SpanKey>,
@@ -3217,6 +3218,7 @@ mod span_ordering;
 pub use ordering_snap::script_stacks;
 pub(crate) use ordering_snap::{OrderingSpan, ordering_script_bases};
 pub use script_stack::{MAX_STACK_MEMBERS, StackSpan, script_stack, stack_parents, stack_reading_order};
+mod tex_operators;
 mod tj_arrays;
 mod turned_runs;
 mod xobjects;

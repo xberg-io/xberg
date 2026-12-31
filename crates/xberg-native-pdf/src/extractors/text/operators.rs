@@ -159,6 +159,7 @@ impl<'doc> TextExtractor<'doc> {
         if self.placed_paint.track {
             self.track_clip(&op)?;
         }
+        let negates_equals = self.read_tex_negation(&op);
         match op {
             Operator::Tf { font, size } => self.op_set_font(font, size)?,
 
@@ -191,8 +192,8 @@ impl<'doc> TextExtractor<'doc> {
                 self.position_pen(tm.multiply(&self.state_stack.current().text_line_matrix));
             }
 
-            Operator::Tj { text } => self.op_show_text(text)?,
-            Operator::TJ { array } => self.op_show_text_array(array, seam, paint_restarts)?,
+            Operator::Tj { text } => self.op_show_text(text, negates_equals)?,
+            Operator::TJ { array } => self.op_show_text_array(array, seam, paint_restarts, negates_equals)?,
             Operator::Quote { text } => self.op_quote(text)?,
             Operator::DoubleQuote {
                 word_space,
@@ -656,7 +657,7 @@ impl<'doc> TextExtractor<'doc> {
     }
 
     /// `Tj`.
-    fn op_show_text(&mut self, text: Vec<u8>) -> Result<()> {
+    fn op_show_text(&mut self, text: Vec<u8>, negates_equals: bool) -> Result<()> {
         // Note: We do NOT skip /Artifact content here.
         // Many PDFs incorrectly mark page content as artifacts.
         // For tagged PDFs, the structure tree already excludes artifacts
@@ -736,6 +737,9 @@ impl<'doc> TextExtractor<'doc> {
                 }
 
                 self.append_and_advance(&text)?;
+                if negates_equals && let Some(buffer) = self.tj_span_buffer.as_mut() {
+                    buffer.finish_tex_negation();
+                }
             } else {
                 self.show_text(&text, true)?;
             }
@@ -751,6 +755,7 @@ impl<'doc> TextExtractor<'doc> {
         array: Vec<TextElement>,
         seam: Option<PenSeam>,
         paint_restarts: Option<&mut Vec<usize>>,
+        negates_equals: bool,
     ) -> Result<()> {
         // Note: We do NOT skip /Artifact content here.
         // Many PDFs incorrectly mark page content as artifacts.
@@ -772,7 +777,7 @@ impl<'doc> TextExtractor<'doc> {
             // "text strings are as long as possible"
             // This creates one span per logical text unit instead of fragmenting ~keep
             let continues_pen = seam == Some(PenSeam::ContinuesPen);
-            let word_boundary_flushed = self.process_tj_array(&array, continues_pen)?;
+            let word_boundary_flushed = self.process_tj_array(&array, continues_pen, negates_equals)?;
             if word_boundary_flushed && self.current_font_gives_widths() {
                 self.pen_seam = Some(PenSeam::TjArrayEnd);
             }

@@ -162,6 +162,7 @@ impl<'doc> TextExtractor<'doc> {
         self.word_spaced_spans.clear();
         self.stretched_spans.clear();
         self.pen_seam = None;
+        self.tex_negation = Default::default();
         self.forget_drawn_end();
         self.pen_continuations.clear();
         self.ocr_layer_spans.clear();

@@ -18,6 +18,8 @@
 
 use std::collections::HashMap;
 
+const ENCODING_NAME: &[u8] = b"/Encoding";
+
 /// Parse the encoding from a Type 1 font program.
 ///
 /// Scans the clear text section of the font program for `/Encoding` array
@@ -26,22 +28,9 @@ use std::collections::HashMap;
 /// Returns a HashMap mapping character codes (u8) to Unicode characters,
 /// with U+FFFD for explicit assignments to unmappable glyphs, or None if no custom encoding is found.
 pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
-    // Find the /Encoding keyword in the clear text section.
-    // The clear text section ends at "currentfile eexec" or at binary data.
-    // We search within the first portion of the file (clear text is typically <10KB). ~keep
-    let search_limit = font_data.len().min(65536);
-    let search_data = &font_data[..search_limit];
-
-    let encoding_pos = find_bytes(search_data, b"/Encoding")?;
-    // What follows the declaration can have `dup` entries of its own. ~keep
-    let search_limit = encoding_pos + declaration(&search_data[encoding_pos..]).len();
-    let search_data = &search_data[..search_limit];
-
-    // Check if it's "/Encoding StandardEncoding def" — if so, return None
-    // to let the default StandardEncoding handling work. ~keep
+    let encoding = type1_encoding_declaration(font_data)?;
     let mut encoding_map = HashMap::new();
-    let standard_encoding = standard_encoding_use(&search_data[encoding_pos + 9..]);
-    match standard_encoding {
+    match standard_encoding_use(&encoding[ENCODING_NAME.len()..]) {
         Some(StandardEncodingUse::Unchanged) => {
             tracing::debug!("Type 1 font uses StandardEncoding (predefined)");
             return None;
@@ -52,38 +41,12 @@ pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
         })),
         None => {}
     }
-    let mut pos = encoding_pos;
-
-    while pos < search_limit {
-        let remaining = &search_data[pos..];
-        let dup_offset = match find_bytes(remaining, b"dup") {
-            Some(off) => off,
-            None => break,
-        };
-        pos += dup_offset + 3;
-
-        let before_dup = &search_data[pos - 3..pos.min(search_limit)];
-        if before_dup == b"def" {
-            break;
-        }
-
-        let remaining = &search_data[pos..search_limit.min(search_data.len())];
-        if let Some((code, glyph_name, consumed)) = parse_dup_entry(remaining) {
-            // An explicit slot assignment replaces any inherited glyph, even when its name
-            // has no Unicode mapping. Leave slots without an assignment alone. ~keep
-            let unicode_char =
-                super::font_dict::glyph_name_to_unicode(&glyph_name).unwrap_or(char::REPLACEMENT_CHARACTER);
-            encoding_map.insert(code, unicode_char);
-            pos += consumed;
-        }
-
-        let remaining = &search_data[pos..search_limit.min(search_data.len())];
-        let trimmed = skip_whitespace(remaining);
-        if trimmed.starts_with(b"readonly") || trimmed.starts_with(b"def") {
-            break;
-        }
+    for (code, glyph_name) in explicit_assignments(encoding) {
+        // An explicit slot assignment replaces any inherited glyph, even when its name
+        // has no Unicode mapping. Leave slots without an assignment alone. ~keep
+        let unicode_char = super::font_dict::glyph_name_to_unicode(glyph_name).unwrap_or(char::REPLACEMENT_CHARACTER);
+        encoding_map.insert(code, unicode_char);
     }
-
     if encoding_map.is_empty() {
         None
     } else {
@@ -93,6 +56,60 @@ pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
         );
         Some(encoding_map)
     }
+}
+
+/// Name explicitly assigned to this byte, using its final assignment in the encoding declaration.
+pub(crate) fn explicit_glyph_name(font_data: &[u8], code: u8) -> Option<&str> {
+    let encoding = type1_encoding_declaration(font_data)?;
+    if standard_encoding_use(&encoding[ENCODING_NAME.len()..]) == Some(StandardEncodingUse::Unchanged) {
+        return None;
+    }
+    explicit_assignments(encoding)
+        .filter_map(|(assigned, name)| (assigned == code).then_some(name))
+        .last()
+}
+
+fn type1_encoding_declaration(font_data: &[u8]) -> Option<&[u8]> {
+    // Find the /Encoding keyword in the clear text section.
+    // The clear text section ends at "currentfile eexec" or at binary data.
+    // We search within the first portion of the file (clear text is typically <10KB). ~keep
+    let search_limit = font_data.len().min(65536);
+    let mut remaining = &font_data[..search_limit];
+    while let Some((token, tail)) = next_token(remaining) {
+        if token == ENCODING_NAME {
+            return Some(declaration(skip_whitespace(remaining)));
+        }
+        if token == b"eexec" {
+            break;
+        }
+        remaining = tail;
+    }
+    None
+}
+
+fn explicit_assignments(mut remaining: &[u8]) -> impl Iterator<Item = (u8, &str)> {
+    std::iter::from_fn(move || {
+        while let Some((token, tail)) = next_token(remaining) {
+            remaining = tail;
+            if token == b"readonly" || token == b"def" {
+                remaining = &[];
+                break;
+            }
+            if token == b"dup"
+                && let Some((code, name, consumed)) = parse_dup_entry(remaining)
+            {
+                remaining = &remaining[consumed..];
+                return Some((code, name));
+            }
+        }
+        None
+    })
+}
+
+fn next_token(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    let data = skip_whitespace(data);
+    let end = data.iter().position(|&byte| is_whitespace(byte) || byte == b'%');
+    (!data.is_empty()).then(|| data.split_at(end.unwrap_or(data.len())))
 }
 
 /// How an `/Encoding` uses StandardEncoding.
@@ -131,15 +148,14 @@ fn declaration(data: &[u8]) -> &[u8] {
 /// Whether a Type 1 font program names StandardEncoding as its encoding instead of listing glyphs.
 /// [`parse_type1_encoding`] gives `None` for such a program.
 pub(crate) fn uses_standard_encoding(font_data: &[u8]) -> bool {
-    let clear_text = &font_data[..font_data.len().min(65536)];
-    find_bytes(clear_text, b"/Encoding").is_some_and(|position| {
-        standard_encoding_use(&clear_text[position + 9..]) == Some(StandardEncodingUse::Unchanged)
+    type1_encoding_declaration(font_data).is_some_and(|encoding| {
+        standard_encoding_use(&encoding[ENCODING_NAME.len()..]) == Some(StandardEncodingUse::Unchanged)
     })
 }
 
 /// Parse a single "CODE /GLYPHNAME put" entry after "dup".
 /// Returns (code, glyph_name, bytes_consumed) or None.
-fn parse_dup_entry(data: &[u8]) -> Option<(u8, String, usize)> {
+fn parse_dup_entry(data: &[u8]) -> Option<(u8, &str, usize)> {
     let mut pos = 0;
 
     while pos < data.len() && is_whitespace(data[pos]) {
@@ -185,12 +201,7 @@ fn parse_dup_entry(data: &[u8]) -> Option<(u8, String, usize)> {
     }
     pos += 3;
 
-    Some((code as u8, glyph_name.to_string(), pos))
-}
-
-/// Find a byte sequence in data, returning its starting offset.
-fn find_bytes(data: &[u8], needle: &[u8]) -> Option<usize> {
-    data.windows(needle.len()).position(|w| w == needle)
+    Some((code as u8, glyph_name, pos))
 }
 
 /// Skip whitespace and comments, returning the remaining slice. A comment goes from `%` to the end
@@ -216,6 +227,29 @@ fn is_glyph_name_char(b: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_type1_glyph_name_keeps_the_final_slot_assignment() {
+        let program = b"/Encoding 256 array dup 54 /negationslash put dup 54 /slash put readonly def\n\
+            /Unused 256 array dup 54 /negationslash put dup 55 /negationslash put readonly def";
+        assert_eq!(explicit_glyph_name(program, 54), Some("slash"));
+        assert_eq!(explicit_glyph_name(program, 55), None);
+    }
+
+    #[test]
+    fn explicit_type1_glyph_name_ignores_commented_assignments() {
+        let program = b"% /Encoding 256 array dup 54 /negationslash put readonly def\n\
+            /Encoding 256 array dup 54 /slash put\n\
+            % dup 54 /negationslash put\nreadonly def";
+        assert_eq!(explicit_glyph_name(program, 54), Some("slash"));
+        assert_eq!(
+            parse_type1_encoding(program).expect("real encoding").get(&54),
+            Some(&'/')
+        );
+        assert!(uses_standard_encoding(
+            b"% /Encoding 256 array dup 54 /negationslash put readonly def\n/Encoding StandardEncoding def"
+        ));
+    }
 
     #[test]
     fn test_parse_type1_encoding_basic() {
