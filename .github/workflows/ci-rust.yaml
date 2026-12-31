@@ -11,7 +11,7 @@ jobs:
     name: Reporter ONNX Runtime OCR discard
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5989-reporter-ort-discard-retry' &&
+          github.ref == 'refs/heads/proof/5989-stock-mobile-models' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 5
+          fetch-depth: 6
           persist-credentials: false
           submodules: true
 
@@ -34,8 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           product=ee1954f661318fdfb736fff4da2bad968b4f3ef5
-          test "$(git rev-parse HEAD^)" = 7ae8df4d97f5b23e57062242376a733149888431
-          test "$(git rev-parse HEAD^^)" = eeb57a5deed01f850c6736bdeec1f5eb273c6779
+          test "$(git rev-parse HEAD^)" = a3fab0f81800f41c8c22da7ad53f4731e18b92f9
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
           git merge-base --is-ancestor "$product" HEAD
           test "$(git rev-parse "$product^")" = 799dc935191c10792aff3933c32286c283e1dd7e
@@ -50,6 +49,7 @@ jobs:
           sha256sum --check <<'PINNED'
           d9c21380343a4c9d512eb590f67958e3ff16098edf18b9d9b9f8e84a174639b0  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/photo-title.pdf
           3ff8d471039963ace93f29358ca95f5ed289e944a3336e6c13a9102bb685b5f9  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/same-colour-title.pdf
+          007c8c7940d0e28e13662b80020364b5060046fd705fdef128ce28f594215f68  crates/xberg/tests/fixtures/ocr/paddle-ledger-clean-2503.png
           PINNED
           printf 'CARGO_TARGET_DIR=%s/xberg-synthesized-discard-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
@@ -89,6 +89,24 @@ jobs:
         with:
           models: det,cls,rec,doc-ori
 
+      - name: Stage and verify the default PP-OCRv6 mobile model artifacts
+        env:
+          HF_HUB_OFFLINE: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision=bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8
+          while read -r checksum artifact; do
+            path=$(hf download xberg-io/paddleocr-onnx-models "$artifact" \
+              --revision "$revision" --cache-dir "$HF_HUB_CACHE" --quiet)
+            printf '%s  %s\n' "$checksum" "$path" | sha256sum --check --status
+            echo "Verified $artifact in the pinned Hub snapshot"
+          done <<'PINNED'
+          b1a4f07289eda88d29239890b94ea2f9e29f5635a33ff6e165bb1b27dcea25fc  v6/det/small/model.onnx
+          0cc734c53747ea66968d286f6e6597fc1c91df121964ab4be5085c156fcac892  v6/rec/small/model.onnx
+          b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  v6/rec/small/dict.txt
+          PINNED
+
       - name: Verify the reporter feature graph and build the CLI
         shell: bash
         run: |
@@ -100,6 +118,24 @@ jobs:
           test -s "$ORT_DYLIB_PATH"
           echo 'reporter_cli_all=1 paddle_ort=1 ort_dynamic=1'
           cargo build --locked -p xberg-cli --features all,ort-dynamic --bin xberg
+
+      - name: Verify the stock Paddle backend reads the clean standalone scan offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$HF_HUB_OFFLINE" = 1
+          if ! "$CARGO_TARGET_DIR/debug/xberg" extract crates/xberg/tests/fixtures/ocr/paddle-ledger-clean-2503.png \
+            --ocr --force-ocr --ocr-backend paddle-ocr --ocr-language eng --content-format plain \
+            --extract-pages --no-cache --ocr-no-cache --format json \
+            > "$RUNNER_TEMP/paddle-control.json" 2> "$RUNNER_TEMP/paddle-control.stderr"; then
+            echo 'proof5989 paddle_offline_control exit=1' >&2
+            exit 1
+          fi
+          jq -e '.result | (.content | test("\\S")) and
+            ((.pages | length) == 1) and
+            (.pages[0].ocr_confidence.backend == "paddle-ocr") and
+            ((.ocr_page_failures // []) | length == 0)' "$RUNNER_TEMP/paddle-control.json" >/dev/null
+          echo 'proof5989 paddle_offline_control exit=0 backend=paddle-ocr nonempty=1 pages=1 failures=0'
 
       - name: Compare stock file extraction routes and reporter expectations
         env:
@@ -128,11 +164,14 @@ jobs:
           rows = {}
           attempted = 0
           stage_receipts = 0
+          successful_paddle_cases = set()
+          failed_paddle_cases = set()
 
           with tempfile.TemporaryDirectory() as work:
               for fixture, filename in fixtures.items():
                   for mode, discard in cases:
                       attempted += 1
+                      case = (fixture, mode, discard)
                       label = f"fixture={fixture} mode={mode} discard={int(discard)}"
                       config = {
                           "ocr_mode": {"mode": mode},
@@ -162,8 +201,21 @@ jobs:
                       events = [line for line in result.stderr.decode(errors="replace").splitlines()
                                 if receipt.fullmatch(line)]
                       stage_receipts += len(events)
+                      selected = "none"
                       for event in events:
                           print(f"{label} {event}")
+                          if not event.startswith("proof5989 stage "):
+                              continue
+                          _, _, backend, phase, _, _, failures = event.split()
+                          backend = backend.removeprefix("backend=")
+                          phase = phase.removeprefix("phase=")
+                          if phase in {"best", "accepted"}:
+                              selected = backend
+                          if backend == "paddle":
+                              if phase == "read" and failures == "failures=0":
+                                  successful_paddle_cases.add(case)
+                              elif phase == "error" or failures != "failures=0":
+                                  failed_paddle_cases.add(case)
                       if result.returncode:
                           print(f"proof5989 {label} exit={result.returncode} outputs=0 stages={len(events)}")
                           continue
@@ -188,11 +240,12 @@ jobs:
                       if method not in {"native", "ocr", "mixed"} or len(pages) != 1:
                           print(f"proof5989 {label} unexpected_method_or_page_count=1 stages={len(events)}")
                           continue
-                      rows[(fixture, mode, discard)] = (method, empty_pages == 1, title, words)
+                      rows[case] = (method, empty_pages == 1, title, words)
                       print(
                           f"proof5989 {label} exit=0 method={method} ocr_used={int(ocr_used)}"
                           f" empty={int(not content)} pages=1 empty_pages={empty_pages}"
-                          f" native_title={int(title)} words={words} failures={failures} discard_warnings={warnings} stages={len(events)}"
+                          f" native_title={int(title)} words={words} failures={failures} discard_warnings={warnings}"
+                          f" stages={len(events)} selected_stage={selected}"
                       )
 
           print(
@@ -222,6 +275,10 @@ jobs:
                                             for fixture in fixtures),
           }
           print("proof5989 reporter " + " ".join(f"{key}={int(ok)}" for key, ok in checks.items()))
-          if not all(checks.values()):
-              raise SystemExit("Reporter policy expectations did not all hold")
+          expected_paddle_cases = {(fixture, mode, True) for fixture in fixtures for mode in ("auto", "force")}
+          missing_paddle = expected_paddle_cases - successful_paddle_cases
+          print(f"proof5989 paddle_reads={len(successful_paddle_cases)} expected_discard_reads=4"
+                f" missing_discard_reads={len(missing_paddle)} failed_cases={len(failed_paddle_cases)}")
+          if missing_paddle or failed_paddle_cases or not all(checks.values()):
+              raise SystemExit("Paddle attribution or reporter policy expectations did not all hold")
           PYCODE
