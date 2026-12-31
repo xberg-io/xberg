@@ -239,19 +239,20 @@ fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &
         .map(|&(before, line)| {
             let (above, below) = holders.split_at(before.min(holders.len()));
             let above = above.iter().rev().find_map(|&holder| holder);
+            // The document can hold a table after the element of the next read line. ~keep
+            let table = above.filter(|&at| matches!(document.elements[at].kind, ElementKind::Table { .. }));
             let at = match below.iter().find_map(|&holder| holder) {
                 // The lines that precede the whole read lead the document: its first element need not hold
                 // the first read line. ~keep
                 _ if before == 0 => 0,
                 Some(holder) if above == Some(holder) => holder + 1,
-                Some(holder) => holder,
+                Some(holder) => table.map_or(holder, |table| holder.max(table + 1)),
                 None => document.elements.len(),
             };
             (at, line)
         })
         .collect();
-    // The document can hold a table and the text beside it in another order than the read. In the order of the
-    // document each line that is in moves the later ones by one. ~keep
+    // The document need not follow the read. In its order, each line that is in moves the later ones by one. ~keep
     at.sort_by_key(|&(at, _)| at);
     for (inserted, (at, line)) in at.into_iter().enumerate() {
         let element = InternalElement::text(
@@ -265,9 +266,9 @@ fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &
     }
 }
 
-/// For each line of the read that is the first row of a table, the index of the element of that table.
+/// The element of each table, at the line of the read that is its first row. The tables can come in any order.
 fn table_holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
-    let mut tables = document
+    let mut tables: Vec<_> = document
         .elements
         .iter()
         .enumerate()
@@ -277,10 +278,14 @@ fn table_holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> 
             };
             Some((at, first_row_key(document.tables.get(table_index as usize)?)?))
         })
-        .peekable();
+        .collect();
     read.trim_end()
         .lines()
-        .map(|line| tables.next_if(|(_, key)| *key == line_key(line)).map(|(at, _)| at))
+        .map(|line| {
+            let key = line_key(line);
+            let found = tables.iter().position(|(_, held)| *held == key)?;
+            Some(tables.remove(found).0)
+        })
         .collect()
 }
 
@@ -315,6 +320,16 @@ mod tests {
     fn element(text: &str) -> InternalElement {
         let level = crate::types::ocr_elements::OcrElementLevel::Block;
         InternalElement::text(ElementKind::OcrText { level }, text, 0)
+    }
+
+    #[test]
+    fn a_blank_line_of_the_read_takes_no_element() {
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element("Title"));
+        document.push_element(element("Note\n\nEnd"));
+        insert_lines(&mut document, "Title\n\nNote", &[(2, "Added")]);
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["Title", "Added", "Note\n\nEnd"]);
     }
 
     #[test]
@@ -391,11 +406,66 @@ mod tests {
     }
 
     #[test]
-    fn lines_keep_their_place_when_the_document_holds_the_table_after_the_text_beside_it() {
+    fn lines_keep_their_side_of_a_table_that_the_document_holds_after_the_text_beside_it() {
         let mut document = with_a_table(["Title", "Beside"], 2);
-        let read = "Title\nYear South\n1 137\nBeside";
-        insert_lines(&mut document, read, &[(1, "Above the table"), (3, "Above the text")]);
-        let expected = ["Title", "Above the text", "Beside", "Above the table", "table"];
+        document.push_element(element("More"));
+        document.elements.swap(2, 3);
+        let read = "Title\nYear South\n1 137\nBeside\nMore";
+        let lines = [(1, "Above the table"), (3, "Below the table"), (4, "Between the texts")];
+        insert_lines(&mut document, read, &lines);
+        let expected = [
+            "Title",
+            "Beside",
+            "Between the texts",
+            "More",
+            "Above the table",
+            "table",
+            "Below the table",
+        ];
+        assert_eq!(order(&document), expected);
+    }
+
+    #[test]
+    fn a_line_between_two_tables_stays_below_the_first_one_when_the_document_holds_it_last() {
+        let table = |head: &str| crate::types::Table {
+            cells: vec![vec![head.into(), "South".into()], vec!["1".into(), "137".into()]],
+            ..Default::default()
+        };
+        let mut document = InternalDocument::new("ocr");
+        document.tables = vec![table("Month"), table("Year")];
+        add_table_elements(&mut document, 2);
+        let read = "Year South\n1 137\nMonth South\n1 137";
+        insert_lines(&mut document, read, &[(2, "Between")]);
+        assert_eq!(order(&document), ["table", "table", "Between"]);
+    }
+
+    #[test]
+    fn a_line_above_a_table_stays_above_it_when_the_document_holds_the_text_before_it_after_the_table() {
+        let mut document = with_a_table(["Beside", "More"], 0);
+        let read = "Beside\nYear South\n1 137\nMore";
+        insert_lines(&mut document, read, &[(1, "Above the table")]);
+        assert_eq!(order(&document), ["Above the table", "table", "Beside", "More"]);
+    }
+
+    #[test]
+    fn a_line_below_a_table_goes_before_the_next_read_line_and_not_right_after_the_table() {
+        let mut document = with_a_table(["Not in the read", "Note"], 0);
+        insert_lines(&mut document, "Year South\n1 137\nNote", &[(2, "Below the table")]);
+        assert_eq!(
+            order(&document),
+            ["table", "Not in the read", "Below the table", "Note"]
+        );
+    }
+
+    #[test]
+    fn two_tables_with_one_head_row_each_hold_their_own_line() {
+        let mut document = with_a_table(["Between", "End"], 0);
+        let table = InternalElement::text(ElementKind::Table { table_index: 1 }, "", 0);
+        insert_elements(&mut document, 2, vec![table]);
+        document.tables.push(document.tables[0].clone());
+        let read = "Year South\n1 137\nBetween\nYear South\n1 137\nEnd";
+        insert_lines(&mut document, read, &[(3, "Above the second table")]);
+        let expected = ["table", "Between", "Above the second table", "table", "End"];
         assert_eq!(order(&document), expected);
     }
 

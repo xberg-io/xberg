@@ -10,14 +10,31 @@ import zlib
 
 from PIL import Image, ImageDraw, ImageFont
 
-FAMILIES = "Lindqvist Okafor Tanaka Beaumont Castillo Novak Haugen Moreau Petrov Vasquez".split()
-BRIDGES = "Granite Willow Falcon Juniper Copper Heron Marble Cedar Osprey Garnet".split()
+FAMILIES = ["Lindqvist", "Okafor", "Tanaka", "Beaumont", "Castillo", "Novak", "Haugen", "Moreau", "Petrov", "Vasquez"]
+BRIDGES = ["Granite", "Willow", "Falcon", "Juniper", "Copper", "Heron", "Marble", "Cedar", "Osprey", "Garnet"]
 HEAD = ["Family", "Bridge", "Start", "Finish", "Hours"]
-ROWS = [[f, b, f"{6 + i}:0{i}", f"{14 + i}:1{i}", f"{21 + i}.{i}"] for i, (f, b) in enumerate(zip(FAMILIES, BRIDGES))]
-VESSELS = "Marigold Sandpiper Thornbury Wexford Kittiwake Pelican Curlew Dunlin Avocet Halcyon".split()
-CARGOES = "timber barley gravel linen salt slate wool coal hops oats".split()
+ROWS = [
+    [f, b, f"{6 + i}:0{i}", f"{14 + i}:1{i}", f"{21 + i}.{i}"]
+    for i, (f, b) in enumerate(zip(FAMILIES, BRIDGES, strict=True))
+]
+VESSELS = [
+    "Marigold",
+    "Sandpiper",
+    "Thornbury",
+    "Wexford",
+    "Kittiwake",
+    "Pelican",
+    "Curlew",
+    "Dunlin",
+    "Avocet",
+    "Halcyon",
+]
+CARGOES = ["timber", "barley", "gravel", "linen", "salt", "slate", "wool", "coal", "hops", "oats"]
 LOADS = [["Vessel", "Cargo", "Arrive", "Depart", "Tonnes"]]
-LOADS += [[v, c, f"{5 + i}:3{i}", f"{13 + i}:4{i}", f"{41 + i}.{i}"] for i, (v, c) in enumerate(zip(VESSELS, CARGOES))]
+LOADS += [
+    [v, c, f"{5 + i}:3{i}", f"{13 + i}:4{i}", f"{41 + i}.{i}"]
+    for i, (v, c) in enumerate(zip(VESSELS, CARGOES, strict=True))
+]
 TITLE = (58, 768, 12, "Quarterly overview")
 NOTE = (58, 28, 10, "Posted at the lock house door")
 SIDE = ["The keeper opens", "the lower gate at", "dawn and closes it", "after the last boat", "has left the basin"]
@@ -31,7 +48,8 @@ def table(rows, top, step=14, left=58, width=100):
 
 def write(name, drawn, typed, turned=False):
     """A picture of the `drawn` words at 300 dpi, and the `typed` lines (x, y, text), all in points on the page as it
-    is shown. A turned page has its content on its side and a `/Rotate` that puts it upright."""
+    is shown. A turned page has its content on its side and a `/Rotate` that puts it upright.
+    """
     image = Image.new("L", (2550, 3300), 255)
     draw = ImageDraw.Draw(image)
     for x, y, size, text in drawn:
@@ -79,3 +97,5 @@ halves = [*table([HEAD, *ROWS[:5]], 700), *table(ROWS[5:], 600)]
 write("line_inside.pdf", [TITLE, *halves, NOTE], [(58, 615, UPPER)])
 loads = table(LOADS, 330, step=22)
 write("two_tables.pdf", [TITLE, *FAMILY, *loads, NOTE], [(58, 370, UPPER), (58, 80, LOWER)])
+cells = [[v, c, b] for v, c, b in zip(VESSELS[:5] + VESSELS[-1:], CARGOES[:6], BRIDGES[:6], strict=True)]
+write("loose_cells.pdf", [TITLE, *FAMILY, *table(cells, 380), NOTE], [(58, 405, UPPER), (58, 80, LOWER)])

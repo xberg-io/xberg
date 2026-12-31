@@ -49,6 +49,26 @@ async fn assert_order(case: &str, pdf: &[u8], parts: &[&str]) {
     }
 }
 
+/// Extract `pdf` to Plain text without a document tree, which follows the order of the page, and check the parts.
+async fn assert_plain_order(case: &str, pdf: &[u8], parts: &[&str]) {
+    let config = ExtractionConfig {
+        use_cache: false,
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
+    let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
+    let mut output = xberg::extract(input, &config).await.expect("extract the page");
+    let text = output.results.remove(0).content;
+    let places: Vec<Vec<usize>> = parts
+        .iter()
+        .map(|part| text.match_indices(part).map(|(at, _)| at).collect())
+        .collect();
+    assert!(
+        places.iter().all(|places| places.len() == 1) && places.is_sorted(),
+        "{case}, Plain without a tree: {parts:?} are at {places:?} in {text}"
+    );
+}
+
 #[tokio::test]
 async fn a_typed_line_between_a_title_and_a_table_prints_between_them() {
     let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/title_above.pdf");
@@ -71,10 +91,21 @@ async fn typed_lines_on_both_sides_of_a_table_print_there() {
 
 #[tokio::test]
 async fn a_typed_line_between_two_tables_prints_between_them() {
-    // The read finds the first table only and prints the second one cell by cell (#5624). ~keep
+    // With some features the document holds the second table before the first one, so the test does not fix the
+    // place of the second table. ~keep
     let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/two_tables.pdf");
+    assert_order("two tables", pdf, &[TITLE, FIRST, LAST, UPPER, LOWER, NOTE]).await;
     let order = [TITLE, FIRST, LAST, UPPER, "Marigold", "Halcyon", LOWER, NOTE];
-    assert_order("two tables", pdf, &order).await;
+    assert_plain_order("two tables", pdf, &order).await;
+}
+
+#[tokio::test]
+async fn a_typed_line_below_a_table_stays_there_when_the_next_table_prints_cell_by_cell() {
+    // With some features the document holds the cells of the second table before the first table. ~keep
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/loose_cells.pdf");
+    assert_order("cells", pdf, &[TITLE, FIRST, LAST, UPPER, LOWER, NOTE]).await;
+    let order = [TITLE, FIRST, LAST, UPPER, "Marigold", "Halcyon", LOWER, NOTE];
+    assert_plain_order("cells", pdf, &order).await;
 }
 
 #[tokio::test]
@@ -87,8 +118,9 @@ async fn typed_lines_around_a_table_beside_a_text_column_print_around_them() {
 #[tokio::test]
 async fn typed_lines_around_a_table_on_a_turned_page_print_around_it() {
     let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/turned.pdf");
-    // The read itself puts the title of this page after the table, with and without a typed line (#5623). ~keep
+    // The Markdown of this page has the title after the table, with and without a typed line. ~keep
     assert_order("turned", pdf, &[UPPER, FIRST, LAST, LOWER]).await;
+    assert_plain_order("turned", pdf, &[TITLE, UPPER, FIRST, LAST, LOWER, NOTE]).await;
 }
 
 /// The rows of a table are one block, so the line follows them.

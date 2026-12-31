@@ -351,6 +351,21 @@ mod tests {
     }
 
     #[test]
+    fn a_line_listed_as_two_cells_owns_the_words_under_both() {
+        let cell = |line: &str, left: f32, right: f32| {
+            let mut cell = at(line, 400.0);
+            (cell.bbox.left, cell.bbox.right) = (left, right);
+            cell
+        };
+        let cells = || vec![cell("Year", 72.0, 150.0), cell("South", 300.0, 360.0)];
+        let boxes = PageLineBoxes {
+            layer: cells(),
+            ocr: cells(),
+        };
+        assert!(lines_not_read_in_place("Year South", Some(&boxes)).is_empty());
+    }
+
+    #[test]
     fn a_line_split_by_the_read_is_held_in_its_place() {
         let half = |line: &str, left: f32, right: f32| {
             let mut half = at(line, 400.0);
