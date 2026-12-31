@@ -1,18 +1,10 @@
 name: CI Docs
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "docs-site/**"
-      - "alef.toml"
-      - ".github/workflows/ci-docs.yaml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: ci-docs-${{ github.ref }}
@@ -20,8 +12,59 @@ concurrency:
 
 jobs:
   docs:
+    name: Build the exact docs candidate
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
-    uses: xberg-io/actions/.github/workflows/reusable-docs-deploy.yml@v1
-    with:
-      deploy: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6133-docs-frozen-build-readonly' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    env:
+      PRODUCT: 45c82ededfdb0fac9b15cbec147bda263f67fc3b
+      PRODUCT_TREE: ada1df62583de4bf5a672f95ba46635cff8acdd3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require only the proof workflow over the signed candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$PRODUCT" HEAD)" = ".github/workflows/ci-docs.yaml"
+          printf 'docs_product=%s tree=%s\n' "$PRODUCT" "$PRODUCT_TREE"
+
+      - name: Install Node.js and pnpm through mise
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: node pnpm
+
+      - name: Install dependencies
+        working-directory: docs-site
+        run: pnpm install --frozen-lockfile
+
+      - name: Build site
+        working-directory: docs-site
+        run: pnpm build
+
+      # ~keep Binding workspaces may require compiled artifacts; prose can use an independent dependency directory.
+      - name: Lint prose
+        if: ${{ hashFiles('.textlintrc.json') != '' }}
+        env:
+          PROSE_DEPENDENCY_DIRECTORY: "."
+          DOCS_DIRECTORY: docs-site
+        run: |
+          pnpm --dir "$PROSE_DEPENDENCY_DIRECTORY" install --frozen-lockfile
+          PROSE_DEPENDENCY_DIRECTORY="$(cd -- "$PROSE_DEPENDENCY_DIRECTORY" && pwd)"
+          # ~keep textlint's --rules-base-directory is an experimental flag that resolves no
+          # rule modules at all on 15.x: the run ends in "No rules found" and exits 1, so this
+          # gate has never linted a document. NODE_PATH reaches the same dependency directory
+          # through node's own resolver while the working directory stays at the repository
+          # root, which is what keeps `.textlintrc.json` discovery and the document glob
+          # root-relative.
+          NODE_PATH="$PROSE_DEPENDENCY_DIRECTORY/node_modules" \
+            "$PROSE_DEPENDENCY_DIRECTORY/node_modules/.bin/textlint" \
+              "$DOCS_DIRECTORY/src/content/docs/**/*.{md,mdx}"
