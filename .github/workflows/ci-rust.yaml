@@ -57,3 +57,74 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  ocr-grid-association-red:
+    name: Exact OCR grid association RED
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5749-grid-cell-association-red'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_BACKTRACE: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact test-only projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_file=crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/table_words.rs
+          test "$(git rev-parse HEAD^)" = 'eb7a20d85a327c41dabf67b2992c9c4ceb896ef4'
+          test "$(git rev-parse "HEAD:$source_file")" = '8b2eee5266b82da224b8075f43bbb5d963275b09'
+          git diff --exit-code HEAD^ HEAD -- . ":(exclude)$source_file" ':(exclude).github/workflows/ci-rust.yaml'
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-pdf-reconciliation-red-linux
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Require existing duplicate control and exact swapped-value RED
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=pdf,ocr,layout-detection,tokio-runtime,bundle-tessdata-eng
+          args=(test --locked -p xberg --no-default-features --features "$features" --lib)
+          suite=extractors::pdf::ocr::pipeline::page_ocr::table_words::tests
+          control="$suite::the_order_of_the_two_tables_does_not_change_which_one_leaves"
+          red="$suite::more_filled_cells_do_not_prove_a_value_still_belongs_to_its_row"
+          source_file=crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/table_words.rs
+          swapped_line="$(grep -nFx '        assert_eq!(tables_held_by_another(&[engine, reassigned]), [false, false]);' "$source_file" | cut -d: -f1)"
+          [[ "$swapped_line" =~ ^[0-9]+$ ]]
+
+          control_log="$RUNNER_TEMP/ocr-grid-control.log"
+          cargo "${args[@]}" "$control" -- --exact 2>&1 | tee "$control_log"
+          grep -Fx 'running 1 test' "$control_log"
+          grep -Fx "test $control ... ok" "$control_log"
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$control_log"
+
+          red_log="$RUNNER_TEMP/ocr-grid-association-red.log"
+          status=0
+          cargo "${args[@]}" "$red" -- --exact >"$red_log" 2>&1 || status=$?
+          cat "$red_log"
+          test "$status" -eq 101
+          grep -Fx 'running 1 test' "$red_log"
+          grep -Fx "test $red ... FAILED" "$red_log"
+          grep -F 'test result: FAILED. 0 passed; 1 failed; 0 ignored;' "$red_log"
+          grep -F "panicked at $source_file:$swapped_line:" "$red_log"
+          grep -F "assertion \`left == right\` failed" "$red_log"
+          grep -F 'left: [true, false]' "$red_log"
+          grep -F 'right: [false, false]' "$red_log"
+          printf 'benign_control_passed=1 swapped_assignment_reproduced=1\n'

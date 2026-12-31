@@ -891,6 +891,45 @@ mod tests {
     }
 
     #[test]
+    fn more_filled_cells_do_not_prove_a_value_still_belongs_to_its_row() {
+        let north = word("North", 1, 1);
+        let district = word("District", 2, 1);
+        let south = word("South", 1, 2);
+        let north_value = word("125", 3, 1);
+        let south_value = word("250", 3, 2);
+        let engine = table_of_rows(
+            1,
+            false,
+            &[
+                &[&[north.clone(), district.clone()], from_ref(&north_value)],
+                &[from_ref(&south), from_ref(&south_value)],
+            ],
+        );
+        let layout = |first_value: &OcrCellWord, second_value: &OcrCellWord| {
+            table_of_rows(
+                2,
+                true,
+                &[
+                    &[from_ref(&north), from_ref(&district), from_ref(first_value)],
+                    &[from_ref(&south), &[], from_ref(second_value)],
+                ],
+            )
+        };
+
+        // The layout can split an existing label across cells while keeping each value with its
+        // original row. Seeing the same literal value somewhere else on the page is insufficient.
+        let matched = layout(&north_value, &south_value);
+        assert_eq!(tables_held_by_another(&[engine.clone(), matched]), [true, false]);
+        let moved = layout(&word("125", 3, 3), &south_value);
+        assert_eq!(tables_held_by_another(&[engine.clone(), moved]), [false, false]);
+
+        // Reassign both original, positioned values to each other's labels. Word coverage is
+        // unchanged, but dropping the engine would lose its distinct row/value associations.
+        let reassigned = layout(&south_value, &north_value);
+        assert_eq!(tables_held_by_another(&[engine, reassigned]), [false, false]);
+    }
+
+    #[test]
     fn a_table_stays_when_the_table_that_holds_its_words_has_no_row_as_wide_as_its_widest_row() {
         let (code, name, size, value) = (
             word("Code", 1, 1),
