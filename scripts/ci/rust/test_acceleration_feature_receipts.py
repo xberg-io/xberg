@@ -64,8 +64,8 @@ class AccelerationFeatureReceiptTests(unittest.TestCase):
         for leg in LEGS:
             with self.subTest(feature=leg[0]):
                 result = run_receipt(leg[0], receipt(*leg))
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertTrue(json.loads(result.stdout)["xberg_rlib"])
+                assert result.returncode == 0, result.stderr
+                assert json.loads(result.stdout)["xberg_rlib"]
 
     def test_binary_or_metadata_only_is_not_a_library_receipt(self) -> None:
         leg = LEGS[0]
@@ -75,8 +75,8 @@ class AccelerationFeatureReceiptTests(unittest.TestCase):
                 entries[0] = artifact("xberg", kind, leg[0])
                 entries[0]["filenames"] = [filename]
                 result = run_receipt(leg[0], entries)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse(json.loads(result.stdout)["xberg_rlib"])
+                assert result.returncode != 0
+                assert not json.loads(result.stdout)["xberg_rlib"]
 
     def test_cargo_success_does_not_replace_backend_engine_or_mkl_evidence(self) -> None:
         leg = LEGS[1]
@@ -90,16 +90,16 @@ class AccelerationFeatureReceiptTests(unittest.TestCase):
                 entries = receipt(*leg)
                 entries.pop(index)
                 result = run_receipt(leg[0], entries)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse(json.loads(result.stdout)[key])
+                assert result.returncode != 0
+                assert not json.loads(result.stdout)[key]
 
     def test_features_and_mkl_libraries_must_come_from_the_expected_records(self) -> None:
         leg = LEGS[1]
         entries = receipt(*leg)
         entries[2]["features"] = ["metal"]
         result = run_receipt(leg[0], entries)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(json.loads(result.stdout)["candle_core_rlib"])
+        assert result.returncode != 0
+        assert not json.loads(result.stdout)["candle_core_rlib"]
 
         entries = receipt(*leg)
         link = entries[3]
@@ -107,5 +107,5 @@ class AccelerationFeatureReceiptTests(unittest.TestCase):
         link["linked_libs"] = libraries[:-1]
         entries.insert(4, {**link, "linked_libs": libraries[-1:]})
         result = run_receipt(leg[0], entries)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(json.loads(result.stdout)["mkl_link_directives"])
+        assert result.returncode != 0
+        assert not json.loads(result.stdout)["mkl_link_directives"]

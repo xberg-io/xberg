@@ -15,7 +15,7 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby-binding-coverage.rb"
+      - "scripts/ci/ruby_binding_coverage.rb"
       - "scripts/ci/php/**"
       - "scripts/e2e/**"
       - "scripts/ci/report-swift-binding-coverage.py"
