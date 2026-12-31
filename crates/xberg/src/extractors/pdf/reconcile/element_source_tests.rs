@@ -240,6 +240,174 @@ fn should_give_the_read_source_to_every_table_of_a_whole_document_read() {
     assert_eq!(tables.source_of(2), ElementSource::Vlm);
 }
 
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn scanned_pdf_tables_have_stable_document_ids_after_reconciliation() {
+    use crate::core::config::{OutputFormat, PageConfig};
+    use crate::extractors::pdf::{NativeBlockingInput, extract_native_blocking, tests::two_page_native_text_pdf};
+    use crate::types::Table;
+
+    let first = Table {
+        cells: vec![vec!["Item".into(), "Count".into()], vec!["Stand".into(), "4".into()]],
+        page_number: 1,
+        table_id: Some("table-1".into()),
+        ..Default::default()
+    };
+    let second = Table {
+        cells: vec![
+            vec!["City".into(), "Year".into(), "Rate".into()],
+            vec!["Cork".into(), "2025".into(), "30".into()],
+        ],
+        page_number: 2,
+        table_id: Some("table-1".into()),
+        ..Default::default()
+    };
+    let reconcile = |format, tables: Vec<Table>| async move {
+        let config = ExtractionConfig {
+            output_format: format,
+            pages: Some(PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            use_cache: false,
+            ..Default::default()
+        };
+        let native = extract_native_blocking(NativeBlockingInput {
+            content: two_page_native_text_pdf().into(),
+            config: config.clone(),
+            #[cfg(feature = "layout-detection")]
+            layout_images: None,
+            #[cfg(feature = "layout-detection")]
+            layout_results: None,
+            #[cfg(feature = "layout-detection")]
+            layout_hints: None,
+            #[cfg(feature = "layout-detection")]
+            layout_acceleration_override: None,
+            #[cfg(feature = "layout-detection")]
+            region_text_layout: None,
+            preopened_native: None,
+        })
+        .expect("native frame of the synthetic two-page PDF");
+
+        // Inject the same page-local identifiers OCR delivers, then let the production PDF
+        // reconciler publish both the structured document and its per-page table copies.
+        let mut read = InternalDocument::new("application/pdf");
+        for (index, table) in tables.iter().enumerate() {
+            read.push_table(table.clone());
+            read.push_element(
+                InternalElement::text(
+                    ElementKind::Table {
+                        table_index: index as u32,
+                    },
+                    "",
+                    0,
+                )
+                .with_page(table.page_number),
+            );
+        }
+        let page_texts = vec!["Inventory of stands".into(), "City rates for Cork".into()];
+        let text = page_texts.join(
+            "
+
+",
+        );
+        let routing = OcrRoutingState {
+            tables,
+            internal_doc: Some(read),
+            page_texts: Some(page_texts),
+            ..Default::default()
+        };
+        build_document(
+            &config,
+            "application/pdf",
+            native,
+            state(ExtractionMethod::Ocr).layout,
+            routing,
+            text,
+            ExtractionMethod::Ocr,
+        )
+        .await
+        .expect("reconcile the whole-document OCR result")
+    };
+    let signature = |table: &Table| (table.page_number, table.table_id.clone(), table.cells.clone());
+    let published = |doc: &InternalDocument| doc.tables.iter().map(signature).collect::<Vec<_>>();
+    let on_pages = |doc: &InternalDocument| {
+        let pages = doc.prebuilt_pages.as_ref().expect("two output pages were requested");
+        assert_eq!(pages.len(), 2);
+        pages
+            .iter()
+            .flat_map(|page| page.tables.iter().map(|table| signature(table)))
+            .collect::<Vec<_>>()
+    };
+
+    let single = reconcile(OutputFormat::Markdown, vec![first.clone()]).await;
+    let repeated = reconcile(OutputFormat::Markdown, vec![first.clone()]).await;
+    assert_eq!(published(&single), [signature(&first)]);
+    assert_eq!(published(&repeated), published(&single));
+    assert_eq!(on_pages(&repeated), on_pages(&single));
+
+    let mut expected_second = second.clone();
+    expected_second.table_id = Some("table-2".into());
+    let expected = [signature(&first), signature(&expected_second)];
+    for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let result = reconcile(format.clone(), vec![first.clone(), second.clone()]).await;
+        assert_eq!(
+            (published(&result), on_pages(&result)),
+            (expected.to_vec(), expected.to_vec()),
+            "{format:?}"
+        );
+    }
+}
+
+#[test]
+fn whole_document_ocr_table_ids_reserve_native_continuations_and_follow_reading_order() {
+    use crate::types::Table;
+
+    let table = |page_number, cell: &str, id: Option<&str>| Table {
+        cells: vec![vec![cell.into()]],
+        page_number,
+        table_id: id.map(str::to_owned),
+        ..Default::default()
+    };
+    let mut native = vec![
+        table(3, "Native head", Some("table-2")),
+        table(4, "Native tail", Some("table-2")),
+    ];
+    let first = table(1, "First page grid", Some("table-1"));
+    let upper = table(2, "Upper grid", Some("table-2"));
+    let lower = table(2, "Lower grid", Some("table-1"));
+    let unidentified = table(1, "Unidentified grid", None);
+    let mut lower_document = lower.clone();
+    lower_document.table_id = None;
+    let mut upper_read = upper.clone();
+    upper_read.table_id = None;
+    let unmatched = table(1, "Unidentified page-only grid", None);
+    let mut document = vec![unidentified.clone(), first.clone(), upper, lower_document];
+    let mut read = vec![first, unidentified, unmatched, lower, upper_read];
+
+    number_whole_document_ocr_tables(&native, &mut read, &mut document);
+    replace_tables_with_ocr_output(&mut native, read);
+
+    let ids = |tables: &[Table]| tables.iter().map(|table| table.table_id.clone()).collect::<Vec<_>>();
+    let expected = |ids: &[Option<&str>]| ids.iter().map(|id| id.map(str::to_owned)).collect::<Vec<_>>();
+    assert_eq!(
+        ids(&document),
+        expected(&[None, Some("table-1"), Some("table-3"), Some("table-4")])
+    );
+    assert_eq!(
+        ids(&native),
+        expected(&[
+            Some("table-1"),
+            None,
+            None,
+            Some("table-4"),
+            Some("table-3"),
+            Some("table-2"),
+            Some("table-2")
+        ])
+    );
+}
+
 /// Native text without a page holds a native table's words, not an OCR table's.
 #[test]
 fn should_match_each_table_against_the_text_of_its_own_read() {

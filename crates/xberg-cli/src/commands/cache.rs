@@ -964,7 +964,6 @@ fn warm_model_families(
     #[cfg(any(
         feature = "embeddings",
         feature = "ner-onnx",
-        feature = "paddle-ocr",
         feature = "classification-onnx",
         feature = "captioning-onnx",
         feature = "reranker",
@@ -1151,7 +1150,6 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
         #[cfg(any(
             feature = "embeddings",
             feature = "ner-onnx",
-            feature = "paddle-ocr",
             feature = "classification-onnx",
             feature = "captioning-onnx",
             feature = "reranker",

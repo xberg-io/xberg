@@ -1,59 +1,124 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  public-forced-ocr-proof:
+    name: Scanned PDF table ID proof
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5988-public-forced-ocr-slim' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      OCR_FEATURES: ocr,paddle-ocr,sceptre-ocr,layout-detection,ort-dynamic,xberg/bundle-tessdata-eng
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify the exact product and public fixture inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          product_digest="$(git ls-tree -r HEAD |
+            awk -F '\t' '$2 != ".github/workflows/ci-rust.yaml"' |
+            sha256sum | cut -d ' ' -f 1)"
+          test "$product_digest" = '840e55e4bd8583d68dccd4d2d2f7a2fca1d4f9157dd35b4c36ad7236d9248e9b'
+          sha256sum --check <<'PINNED'
+          0007e630efa28f59639975016a8a2560729af47a696f137920557d8bed16344f  crates/xberg/tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf
+          cf665df67f6da4601f2861bc418a960cd99a86e35c9db50b1c0d195be558bef0  crates/xberg/tests/fixtures/ocr/shaded_table_scan.pdf
+          PINNED
+          printf 'CARGO_TARGET_DIR=%s/xberg-public-ocr-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: scanned-pdf-table-id-proof
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Install Poppler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - uses: ./.github/actions/setup-paddle-ocr-models
+        with:
+          models: det,cls,rec,doc-ori
+
+      - name: Verify pinned layout files and build the OCR CLI
+        id: build-slim
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$HOME/.cache/xberg/layout"
+          test -f "$ORT_DYLIB_PATH"
+          cargo build --locked -p xberg-cli --no-default-features \
+            --features "$OCR_FEATURES" --bin xberg
+
+      - name: Check both published table projections on the reported forced OCR input
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixtures=crates/xberg/tests/fixtures/ocr
+          input="$RUNNER_TEMP/different.pdf"
+          output="$RUNNER_TEMP/forced-tables.json"
+          pdfunite "$fixtures/detached_heading_frame_2497/heading-table-0.pdf" "$fixtures/shaded_table_scan.pdf" "$input"
+          test "$(pdfinfo "$input" | awk '/^Pages:/ {print $2}')" = 2
+          "$CARGO_TARGET_DIR/debug/xberg" extract "$input" --no-config-discovery --ocr-mode force \
+            --content-format markdown --extract-pages --no-cache --format json > "$output"
+          python3 - "$output" <<'PY'
+          import hashlib
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as file:
+              document = json.load(file)["result"]
+
+          assert document["extraction_method"] == "ocr", "Whole-document OCR did not own extraction"
+          pages = document["pages"]
+          assert [page["page_number"] for page in pages] == [1, 2], "Expected two page projections"
+          tables = document["tables"]
+          expected_ids = [(1, "table-1"), (2, "table-2")]
+
+          def ids(items):
+              return [(item["page_number"], item["table_id"]) for item in items]
+
+          assert ids(tables) == expected_ids, f"Unexpected document table IDs: {ids(tables)}"
+          for table, page in zip(tables, pages, strict=True):
+              assert ids(page["tables"]) == ids([table]), "Page and document table IDs disagree"
+              cells = table["cells"]
+              assert cells and cells[0], "OCR returned an empty grid"
+              width = len(cells[0])
+              assert all(len(row) == width for row in cells), "OCR returned a nonrectangular grid"
+              assert cells == page["tables"][0]["cells"], "Page and document grids disagree"
+              digest = hashlib.sha256(json.dumps(cells, ensure_ascii=False, separators=(",", ":")).encode())
+              print(f"route=ocr page={table['page_number']} id={table['table_id']} "
+                    f"rows={len(cells)} cols={width} grid_sha256={digest.hexdigest()}")
+
+          assert tables[0]["cells"] != tables[1]["cells"], "The two physical tables must be distinct"
+          PY
+
+      - name: Check the same CLI profile with embeddings enabled
+        if: ${{ !cancelled() && steps.build-slim.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo check --locked -p xberg-cli --no-default-features --features "$OCR_FEATURES,embeddings" --bin xberg
