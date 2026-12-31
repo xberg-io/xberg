@@ -5,9 +5,9 @@
 #include <string.h>
 
 int main(void) {
-    XBERGAlefHandle config = xberg_extraction_config_from_json("{}");
+    XbergHandle config = xberg_extraction_config_from_json("{}");
 
-    XBERGAlefHandle input = xberg_extract_input_from_uri("document.pdf");
+    XbergHandle input = xberg_extract_input_from_uri("document.pdf");
     if (input == 0) {
         fprintf(stderr, "Failed to create input (code %d): %s\n",
                 xberg_last_error_code(),
@@ -16,7 +16,7 @@ int main(void) {
         return 1;
     }
 
-    XBERGAlefHandle result = xberg_extract(input, config);
+    XbergHandle result = xberg_extract(input, config);
     if (result == 0) {
         fprintf(stderr, "extraction failed (code %d): %s\n",
                 xberg_last_error_code(),
