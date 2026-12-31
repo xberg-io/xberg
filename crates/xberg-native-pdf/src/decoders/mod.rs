@@ -348,7 +348,7 @@ fn decode_complete_form_filter(filter: &str, input: &[u8], limit: usize, lzw_ear
             create_decoder(canonical)?.decode(payload, limit)
         }
         "BrotliDecode" => brotli::decode(input, limit, true),
-        "Crypt" => Ok(input.to_vec()),
+        "Crypt" => create_decoder(canonical)?.decode(input, limit),
         _ => Err(Error::UnsupportedFilter(format!("{canonical} in Form content"))),
     }
 }
@@ -475,6 +475,24 @@ fn decode_filter(
     }
 }
 
+/// [`decode_filter`] that takes what the filter writes from `work_left`. The caller keeps `output_limit` within it.
+fn decode_filter_within_work(
+    filter_name: &str,
+    input: &[u8],
+    output_limit: usize,
+    work_left: &mut usize,
+) -> Result<Vec<u8>> {
+    // LZW may read a stream more than once, so it counts each attempt itself. ~keep
+    let declares_late_change = filter_name == LZW_LATE_CHANGE_FILTER;
+    if declares_late_change || is_lzw_filter(filter_name) {
+        return lzw::decode_within_work(input, output_limit, declares_late_change, work_left);
+    }
+    let decoded = decode_filter(filter_name, input, output_limit, None);
+    // Another filter that fails does not say what it wrote, so it costs the most that it may have written. ~keep
+    spend_work(work_left, decoded.as_ref().map_or(output_limit, Vec::len))?;
+    decoded
+}
+
 fn decode_stream_with_options_and_expected_size(
     data: &[u8],
     filters: &[String],
@@ -508,13 +526,11 @@ fn decode_stream_with_options_and_expected_size(
         let decoded = if let Some(early_changes) = form_lzw_early_changes {
             let early_change = early_changes.get(filter_index).copied().unwrap_or(true);
             decode_complete_form_filter(filter_name, &current, output_limit, early_change)
+        } else if let Some(left) = work_left.as_deref_mut() {
+            decode_filter_within_work(filter_name, &current, output_limit, left)
         } else {
             decode_filter(filter_name, &current, output_limit, exempt_size)
         };
-        if let Some(left) = work_left.as_deref_mut() {
-            // A failed filter does not say what it wrote, so it costs the most that it may have written. ~keep
-            spend_work(left, decoded.as_ref().map_or(output_limit, Vec::len))?;
-        }
         current = Cow::Owned(decoded.map_err(|error| match error {
             // The crossed byte bound is the one derived from the ratio, so report it as a ratio. A
             // decoder's own lower cap carries a different `max` and stays a byte limit. ~keep
@@ -1063,7 +1079,15 @@ mod tests {
     fn the_crypt_filter_checks_the_limit_before_it_copies() {
         for (limit, fits) in [(0, true), (4, true), (3, false)] {
             assert_eq!(CryptDecoder.decode(b"q Q ", limit).is_ok(), fits, "{limit}");
+            let complete = decode_complete_form_filter("Crypt", b"q Q ", limit, true);
+            assert_eq!(complete.is_ok(), fits, "{limit}");
         }
+        let form = |limit| {
+            let limits = ResourceLimits::default().with_max_decompressed_size(limit);
+            decode_complete_form_stream(b"q Q ", &["Crypt".to_string()], None, &limits, &[true])
+        };
+        assert_eq!(form(4).unwrap(), b"q Q ");
+        assert!(matches!(form(3), Err(Error::LimitExceeded { max: 3, .. })));
     }
 
     /// Each last filter here writes nothing, so a decode that runs it succeeds.
