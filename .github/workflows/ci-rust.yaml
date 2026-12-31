@@ -38,6 +38,12 @@ on:
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      proof_tree:
+        description: "Exact tree of the signed #6094 proof commit; used only on its proof branch"
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -57,3 +63,93 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  proof-6094-captions:
+    name: "6094 caption regressions (proof)"
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6094-epub-caption-review' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          submodules: false
+
+      - name: Verify the exact proof parent and tree
+        shell: bash
+        env:
+          EXPECTED_PARENT: 5e13167702af9aae9fe3469ee3b97504c96c136a
+          EXPECTED_PARENT_TREE: cbd5b67f640dd2a6a2457e96274d799cf4f1bccb
+          EXPECTED_PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_PARENT"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "$EXPECTED_PARENT_TREE"
+          [[ "$EXPECTED_PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)" = ".github/workflows/ci-rust.yaml"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+
+      - name: Run focused caption regression tests
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          RUST_BACKTRACE: short
+        run: |
+          set -euo pipefail
+
+          run_group() {
+            local label="$1"
+            local filter="$2"
+            local exact="$3"
+            local log running passed
+            log="$(mktemp)"
+
+            if [[ "$exact" == true ]]; then
+              if ! cargo test --locked --color never -p xberg --lib --features "office,email" "$filter" -- --exact 2>&1 | tee "$log"; then
+                rm -f "$log"
+                return 1
+              fi
+            else
+              if ! cargo test --locked --color never -p xberg --lib --features "office,email" "$filter" 2>&1 | tee "$log"; then
+                rm -f "$log"
+                return 1
+              fi
+            fi
+
+            running="$(sed -nE 's/^running ([0-9]+) tests?$/\1/p' "$log" | tail -n 1)"
+            passed="$(sed -nE 's/^test result: ok\. ([0-9]+) passed;.*$/\1/p' "$log" | tail -n 1)"
+            rm -f "$log"
+            if [[ ! "$running" =~ ^[1-9][0-9]*$ || "$passed" != "$running" ]]; then
+              printf 'FAIL: %s did not run and pass a positive test count (running=%s, passed=%s)\n' "$label" "${running:-missing}" "${passed:-missing}" >&2
+              return 1
+            fi
+            if [[ "$exact" == true && "$running" != 1 ]]; then
+              printf 'FAIL: %s expected exactly one named test, ran %s\n' "$label" "$running" >&2
+              return 1
+            fi
+            printf 'PASS: %s ran and passed %s test(s)\n' "$label" "$passed"
+          }
+
+          run_group "EPUB caption tests" "extractors::epub::tests::captions::" false
+          run_group "shared HTML structure tests" "extraction::html::structure::tests::" false
+          run_group "Djot renderer tests" "rendering::djot::tests::" false
+          run_group "HTML email keeps table continuation in its list item" "extractors::email::tests::should_keep_text_after_a_table_in_the_same_list_item_of_an_html_body" true
+          run_group "HTML email keeps first text after a leading table in its list item" "extractors::email::tests::should_give_the_text_after_a_leading_table_the_marker_of_its_item_in_an_html_body" true
+          run_group "HTML email keeps sublist continuation scoped to the sublist item" "extractors::email::tests::should_not_let_a_table_in_a_sublist_continue_the_outer_item_in_an_html_body" true
+          run_group "HTML email keeps a closed caption before its table" "extractors::email::tests::should_keep_the_caption_of_a_table_in_an_html_body" true
+          run_group "HTML email keeps a caption at the end of a truncated body" "extractors::email::tests::should_keep_the_caption_of_a_table_cut_off_at_the_end_of_an_html_body" true
+          run_group "HTML email keeps caption annotations aligned after a no-break space" "extractors::email::tests::should_keep_caption_annotations_aligned_after_a_leading_no_break_space" true
+          run_group "HTML email keeps caption annotations aligned with edge whitespace" "extractors::email::tests::should_keep_caption_annotations_aligned_when_the_caption_has_edge_whitespace" true
+          run_group "HTML email keeps caption annotation aligned for italic text after a no-break space" "extractors::email::tests::should_keep_italic_annotations_aligned_after_a_leading_no_break_space" true
