@@ -5510,6 +5510,115 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "archives")]
+    #[test]
+    fn prefer_content_keeps_a_legacy_tar_with_a_valid_checksum() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_old();
+        let data = b"legacy archive text";
+        header.set_mode(0o644);
+        header.set_size(data.len() as u64);
+        header.set_entry_type(tar::EntryType::Regular);
+        builder.append_data(&mut header, "entry.txt", data.as_slice()).unwrap();
+        let mut archive = builder.into_inner().unwrap();
+        let checksum = tar::Header::from_byte_slice(&archive[..512]).cksum().unwrap();
+        archive[148..156].copy_from_slice(format!("{checksum:>6o}\0 ").as_bytes());
+        assert_eq!(&archive[257..263], &[0; 6]);
+
+        let mut backend = tar::Archive::new(archive.as_slice());
+        let mut entries = backend.entries().unwrap();
+        let mut entry = entries.next().unwrap().unwrap();
+        let mut extracted = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut extracted).unwrap();
+        assert_eq!(extracted, data);
+
+        let mut bad_checksum = archive.clone();
+        bad_checksum[148..156].copy_from_slice(b"000000\0 ");
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("old.tar");
+        let limits = SecurityLimits::default();
+        for (case, input, expected) in [
+            ("old header", archive.as_slice(), "application/x-tar"),
+            ("bad checksum", bad_checksum.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("short first member", &archive[..512], PLAIN_TEXT_MIME_TYPE),
+            (
+                "ordinary prose",
+                b"Archive delivery notice.\n".as_slice(),
+                PLAIN_TEXT_MIME_TYPE,
+            ),
+        ] {
+            std::fs::write(&path, input).unwrap();
+            let mut file = File::open(&path).unwrap();
+            let policy = MimeDetectionPolicy::PreferContent;
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                expected,
+                "path: {case}"
+            );
+            assert_eq!(
+                detect_or_validate_bytes(input, Some("old.tar"), None, policy, &limits).unwrap(),
+                expected,
+                "bytes: {case}"
+            );
+        }
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn prefer_content_keeps_parser_compatible_dbf_versions_and_padding() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("row.dbf");
+        let limits = SecurityLimits::default();
+        let policy = MimeDetectionPolicy::PreferContent;
+        for (version, padding) in [(0x04, 0), (0x03, 3), (0x04, 3)] {
+            let first_record: u16 = 65 + padding;
+            let mut dbf = vec![0u8; usize::from(first_record)];
+            dbf[0] = version;
+            dbf[1..4].copy_from_slice(&[126, 1, 1]);
+            dbf[4..8].copy_from_slice(&1u32.to_le_bytes());
+            dbf[8..10].copy_from_slice(&first_record.to_le_bytes());
+            dbf[10..12].copy_from_slice(&4u16.to_le_bytes());
+            dbf[32..36].copy_from_slice(b"Name");
+            dbf[43] = b'C';
+            dbf[48] = 3;
+            dbf[64] = 0x0d;
+            dbf.extend_from_slice(b" Ada");
+            assert!(std::str::from_utf8(&dbf).is_ok());
+            let mut reader = dbase::Reader::new(std::io::Cursor::new(dbf.as_slice())).unwrap();
+            let records = reader.read().unwrap();
+            assert_eq!(records.len(), 1);
+            assert_eq!(
+                records[0].get("Name"),
+                Some(&dbase::FieldValue::Character(Some("Ada".into())))
+            );
+
+            let mut missing_terminator = dbf.clone();
+            missing_terminator[64] = 0;
+            for (input, expected) in [
+                (dbf.as_slice(), DBF_MIME_TYPE),
+                (missing_terminator.as_slice(), PLAIN_TEXT_MIME_TYPE),
+                (&dbf[..dbf.len() - 1], PLAIN_TEXT_MIME_TYPE),
+            ] {
+                std::fs::write(&path, input).unwrap();
+                let mut file = File::open(&path).unwrap();
+                assert_eq!(
+                    detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                    expected,
+                    "path: version {version:#04x}, padding {padding}"
+                );
+                assert_eq!(
+                    detect_or_validate_bytes(input, Some("row.dbf"), None, policy, &limits).unwrap(),
+                    expected,
+                    "bytes: version {version:#04x}, padding {padding}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn plain_text_keeps_an_explicit_binary_mime_or_trusted_extension() {
         use crate::core::config::MimeDetectionPolicy;
