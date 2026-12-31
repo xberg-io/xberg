@@ -147,7 +147,7 @@ impl<'doc> TextExtractor<'doc> {
                     })
                     .collect();
                 let heads: Vec<_> = groups.iter().map(|&j| chars[j]).collect();
-                let order: Vec<_> = crate::text::bidi::reverse_rtl_indices(&heads)
+                let order: Vec<_> = crate::text::bidi::reverse_marked_rtl_indices(&heads)
                     .into_iter()
                     .flat_map(|j| groups[j]..groups.get(j + 1).copied().unwrap_or(chars.len()))
                     .collect();

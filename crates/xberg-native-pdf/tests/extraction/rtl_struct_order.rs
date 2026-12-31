@@ -283,6 +283,20 @@ fn rtl_reversed_chars_per_glyph_matches_the_single_show() {
 }
 
 #[test]
+fn marked_rtl_per_glyph_dates_and_phone_numbers_keep_component_order() {
+    for number in ["12/05/2024", "03-555-1234"] {
+        let visual = format!("םולש {number} םלוע");
+        let marked = PdfDocument::from_bytes(reversed_chars_pdf(&visual, true, true)).unwrap();
+        let text = marked.extract_text(0).unwrap();
+        assert!(text.contains(number), "{text:?}");
+
+        let unmarked = PdfDocument::from_bytes(reversed_chars_pdf(&visual, true, false)).unwrap();
+        let control = unmarked.extract_text(0).unwrap();
+        assert!(control.contains(number), "{control:?}");
+    }
+}
+
+#[test]
 fn empty_reversed_chars_scopes_do_not_change_unmarked_logical_rtl_spacing() {
     fn extract(with_empty_scopes: bool) -> String {
         let bytes = positioned_rtl_pdf("عالمسلام", |glyphs| {

@@ -31,6 +31,20 @@ fn reverse_keep_numbers_keeps_internal_separators() {
 }
 
 #[test]
+fn marked_reverse_keeps_date_and_phone_components_in_drawn_order() {
+    for number in ["12/05/2024", "03-555-1234"] {
+        let visual: Vec<_> = format!("םולש {number} םלוע").chars().collect();
+        let logical: String = reverse_marked_rtl_indices(&visual).into_iter().map(|i| visual[i]).collect();
+        assert_eq!(logical, format!("עולם {number} שלום"));
+    }
+    let visual: Vec<_> = "םולש 12.5 םלוע".chars().collect();
+    let logical: String = reverse_marked_rtl_indices(&visual).into_iter().map(|i| visual[i]).collect();
+    assert_eq!(logical, reverse_rtl_keep_numbers("םולש 12.5 םלוע"));
+    assert_eq!(reverse_rtl_keep_numbers("12/05/2024"), "2024/05/12");
+    assert_eq!(reverse_rtl_keep_numbers("03-555-1234"), "1234-555-03");
+}
+
+#[test]
 fn reverse_keep_numbers_keeps_a_terminator_with_its_number() {
     // UAX #9 W5: a European terminator touching a European number joins it,
     // so the sign stays on the side of the digits it was drawn on.

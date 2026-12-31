@@ -686,13 +686,25 @@ pub fn reverse_rtl_keep_numbers(s: &str) -> String {
 /// Indices in logical order, keeping the characters of each number together.
 /// The indices also let callers retain the geometry of each original glyph.
 pub(crate) fn reverse_rtl_indices(chars: &[char]) -> Vec<usize> {
+    reverse_rtl_indices_with_numeric_separators(chars, false)
+}
+
+/// A marked visual run can contain dates and phone numbers whose components
+/// are drawn left-to-right, including their slash or hyphen separators.
+pub(crate) fn reverse_marked_rtl_indices(chars: &[char]) -> Vec<usize> {
+    reverse_rtl_indices_with_numeric_separators(chars, true)
+}
+
+fn reverse_rtl_indices_with_numeric_separators(chars: &[char], marked: bool) -> Vec<usize> {
     let n = chars.len();
     let is_digit = |c: char| {
         c.is_ascii_digit()
             || ('\u{0660}'..='\u{0669}').contains(&c) // Arabic-Indic ~keep
             || ('\u{06F0}'..='\u{06F9}').contains(&c) // Extended Arabic-Indic ~keep
     };
-    let is_sep = |c: char| matches!(c, '.' | ',' | ':' | '\u{066B}' | '\u{066C}');
+    let is_sep = |c: char| {
+        matches!(c, '.' | ',' | ':' | '\u{066B}' | '\u{066C}') || (marked && matches!(c, '/' | '-'))
+    };
     let mut in_num = mark_number_runs(chars, is_digit, is_sep);
     extend_over_terminators(chars, &mut in_num);
     // Walk right-to-left, emitting number runs forward and every other char
