@@ -3978,7 +3978,6 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut toc = TocState::default();
         let mut placeholder = PlaceholderState::default();
         let mut table_stack: Vec<TableContext> = Vec::new();
-        let mut mc_fallback_depth: u32 = 0;
         let mut alternate_content: Vec<AlternateContent> = Vec::new();
         // Counts the text, drawings, equations, symbols and references read so far, so that an
         // `mc:Choice` can be seen to have contributed. Word writes some characters, such as
@@ -4170,8 +4169,6 @@ impl<R: Read + Seek> DocxParser<R> {
                                 .is_some_and(|alternate| alternate.choice_contributed)
                             {
                                 skip_subtree(reader, budget)?;
-                            } else {
-                                mc_fallback_depth += 1;
                             }
                         }
                         "w:pict" => {
@@ -4181,8 +4178,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             let mut references = StoryReferences::default();
                             let parsed =
                                 super::drawing::parse_vml_pict(reader, budget, hidden_text.as_ref(), &mut references)?;
-                            let is_kept =
-                                mc_fallback_depth == 0 && move_from_depth == 0 && !placeholder.active() && !run_hidden;
+                            let is_kept = move_from_depth == 0 && !placeholder.active() && !run_hidden;
                             out.references.add_text_box(
                                 references,
                                 Place::new(in_deletion(deletion_depth, &table_stack), is_kept),
@@ -4792,9 +4788,6 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "mc:AlternateContent" => {
                             alternate_content.pop();
-                        }
-                        "mc:Fallback" => {
-                            mc_fallback_depth = mc_fallback_depth.saturating_sub(1);
                         }
                         "w:rPrChange" => {
                             in_run_property_change = false;
@@ -10823,6 +10816,27 @@ mod tests {
         );
         assert_eq!(doc.drawings.len(), 1);
         assert_eq!(doc.paragraphs.iter().map(Paragraph::to_text).collect::<String>(), "");
+    }
+
+    #[test]
+    fn a_text_box_in_a_fallback_is_kept_when_its_choice_gives_nothing() {
+        const BOX: &str = "<w:pict><v:textbox><w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></v:textbox></w:pict>";
+        let text_boxes = |doc: &Document| -> Vec<String> {
+            doc.drawings
+                .iter()
+                .filter_map(|drawing| drawing.text_box_content.clone())
+                .collect()
+        };
+
+        let doc = alternate_content_paragraph("<x:shape/>", BOX);
+        assert_eq!(text_boxes(&doc), ["box"]);
+
+        // A choice that has the text box is the one read: the fallback's copy is not added.
+        let doc = alternate_content_paragraph(
+            "<w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing>",
+            BOX,
+        );
+        assert_eq!(text_boxes(&doc), ["box"]);
     }
 
     #[test]
