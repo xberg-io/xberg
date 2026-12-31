@@ -485,6 +485,39 @@ fn incomplete_cell_geometry_and_equal_schemas_keep_the_existing_bridge_join() {
 }
 
 #[test]
+fn an_aggregate_checks_the_last_original_grid_at_the_next_bridge() {
+    let a = bridge_test_grid(0.0, 100.0, 300.0, &[&["Species", "Mass", "Unit"], &["Oak", "4", "kg"]]);
+    let b = bridge_test_grid(0.0, 147.0, 150.0, &[&["Notes", "Count"], &["Samples", "6"]]);
+    let c = bridge_test_grid(0.0, 194.0, 300.0, &[&["Species", "Mass", "Unit"], &["Fir", "9", "kg"]]);
+    let rails = [
+        Edge {
+            coord: 0.0,
+            start: 120.0,
+            end: 167.0,
+        },
+        Edge {
+            coord: 0.0,
+            start: 187.0,
+            end: 194.0,
+        },
+    ];
+    let mut tables = vec![c, a, b];
+    merge_vertically_adjacent_tables(&mut tables, &[], &rails);
+    assert_eq!(
+        tables.iter().map(bridge_test_rows).collect::<Vec<_>>(),
+        [
+            vec![
+                vec!["Species", "Mass", "Unit"],
+                vec!["Oak", "4", "kg"],
+                vec!["Notes", "Count", ""],
+                vec!["Samples", "6", ""],
+            ],
+            vec![vec!["Species", "Mass", "Unit"], vec!["Fir", "9", "kg"]],
+        ],
+    );
+}
+
+#[test]
 fn outlined_same_schema_stack_merges_in_top_down_order() {
     let upper = outlined_grid(0.0, 147.0, 300.0, &[&["Region", "North"], &["Tier", "Gold"]]);
     let lower = outlined_grid(0.0, 100.0, 300.0, &[&["Owner", "Operations"], &["Window", "Night"]]);
