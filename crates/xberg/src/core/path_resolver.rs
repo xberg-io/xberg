@@ -5,7 +5,7 @@
 //! and attaches them to the extraction result.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use bytes::Bytes;
 
@@ -44,9 +44,7 @@ pub(crate) fn resolve_image_path(base_dir: &Path, image_ref: &str) -> Option<Pat
         trimmed
     };
 
-    if path_str.starts_with('/')
-        || (path_str.len() >= 2 && path_str.as_bytes()[0].is_ascii_alphabetic() && path_str.as_bytes()[1] == b':')
-    {
+    if path_str.len() >= 2 && path_str.as_bytes()[0].is_ascii_alphabetic() && path_str.as_bytes()[1] == b':' {
         return None;
     }
 
@@ -60,46 +58,71 @@ pub(crate) fn resolve_image_path(base_dir: &Path, image_ref: &str) -> Option<Pat
     // so `Path::starts_with` passed vacuously and a pure-".." reference like `"../x"`
     // silently resolved to `"x"` instead of being rejected.
     let norm_base = normalize_path(base_dir);
-    let mut components: Vec<std::path::Component<'_>> = norm_base.components().collect();
+    let mut components: Vec<Component<'_>> = norm_base.components().collect();
     let base_len = components.len();
 
     for component in Path::new(path_str).components() {
         match component {
-            std::path::Component::ParentDir => {
+            Component::ParentDir => {
                 if components.len() <= base_len {
                     return None;
                 }
                 components.pop();
             }
-            std::path::Component::CurDir => {}
-            other => components.push(other),
+            Component::CurDir => {}
+            Component::Normal(name) => {
+                // Collecting components pushes each piece as a standalone path. On Windows,
+                // a normal component in the full reference can acquire a prefix on its own. ~keep
+                #[cfg(windows)]
+                {
+                    let mut standalone = Path::new(name).components();
+                    if !matches!(
+                        (standalone.next(), standalone.next()),
+                        (Some(Component::Normal(piece)), None) if piece == name
+                    ) || !is_windows_ordinary_file_name(name)
+                    {
+                        return None;
+                    }
+                }
+                components.push(Component::Normal(name));
+            }
+            Component::Prefix(_) | Component::RootDir => return None,
         }
     }
 
     Some(components.iter().collect())
 }
 
-/// Read an image file and produce an `ExtractedImage`.
-///
-/// Returns `None` if the file does not exist, is not a regular file, exceeds the size
-/// limit, has an unrecognised extension, or -- once the file is known to exist -- turns
-/// out to be a symlink that resolves outside `base_dir`.
-pub(crate) fn read_image_file(path: &Path, base_dir: &Path, image_index: u32) -> Option<ExtractedImage> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    if meta.len() > MAX_IMAGE_SIZE {
-        return None;
+#[cfg(windows)]
+fn is_windows_ordinary_file_name(name: &std::ffi::OsStr) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+
+    // Win32 can interpret a normal path component as a stream or a device before
+    // canonicalization can check its containment. ~keep
+    let name: Vec<_> = name.encode_wide().collect();
+    if name.contains(&u16::from(b':')) {
+        return false;
     }
 
-    // `resolve_image_path` validates only the *structural* safety of the path -- it never
-    // touches the filesystem, so it cannot see a symlink. Now that the file is confirmed to
-    // exist, canonicalise both the resolved path and the base directory and re-check
-    // containment: a symlink inside `base_dir` that points outside it (e.g. a `.png`-named
-    // link to `/etc/shadow`) would otherwise be followed by `fs::read` below, since
-    // `fs::metadata`/`fs::read` both follow symlinks by default.
-    let canonical_path = std::fs::canonicalize(path).ok()?;
+    let stem = name.split(|&unit| unit == u16::from(b'.')).next().unwrap_or_default();
+    let mut stem = String::from_utf16_lossy(stem);
+    stem.make_ascii_uppercase();
+    let stem = stem.trim_end_matches(' ');
+    if matches!(stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return false;
+    }
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    !port.is_some_and(|port| {
+        let mut chars = port.chars();
+        matches!((chars.next(), chars.next()), (Some('0'..='9' | '¹' | '²' | '³'), None))
+    })
+}
+
+/// Read an image file and produce an `ExtractedImage`.
+///
+/// Returns `None` if the file does not resolve inside `base_dir`, is not a regular
+/// file, exceeds the size limit, or has an unrecognised extension.
+pub(crate) fn read_image_file(path: &Path, base_dir: &Path, image_index: u32) -> Option<ExtractedImage> {
     // The parent of a bare file name is empty, which names no directory to the filesystem. ~keep
     let base_dir = if base_dir.as_os_str().is_empty() {
         Path::new(".")
@@ -107,7 +130,13 @@ pub(crate) fn read_image_file(path: &Path, base_dir: &Path, image_index: u32) ->
         base_dir
     };
     let canonical_base = std::fs::canonicalize(base_dir).ok()?;
+    let canonical_path = std::fs::canonicalize(path).ok()?;
     if !canonical_path.starts_with(&canonical_base) {
+        return None;
+    }
+
+    let meta = std::fs::metadata(&canonical_path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_IMAGE_SIZE {
         return None;
     }
 
@@ -230,10 +259,10 @@ fn normalize_path(path: &Path) -> PathBuf {
     let mut components = Vec::new();
     for component in path.components() {
         match component {
-            std::path::Component::ParentDir => {
+            Component::ParentDir => {
                 components.pop();
             }
-            std::path::Component::CurDir => {}
+            Component::CurDir => {}
             c => components.push(c),
         }
     }
@@ -308,6 +337,49 @@ mod tests {
     }
 
     #[test]
+    fn relative_segments_may_cancel_without_crossing_the_base() {
+        let base = Path::new("docs");
+        assert_eq!(
+            resolve_image_path(base, "./unused/../images/./photo.png"),
+            Some(base.join("images").join("photo.png"))
+        );
+        assert_eq!(resolve_image_path(base, "unused/../../photo.png"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_windows_roots_and_non_normal_segments() {
+        let base = Path::new("docs");
+        for reference in [r"\photos\photo.png", r"D:photo.png", r"photos\D:photo.png"] {
+            assert_eq!(resolve_image_path(base, reference), None, "{reference}");
+        }
+        assert_eq!(
+            resolve_image_path(base, r"my photos\unused\..\photo.png"),
+            Some(base.join("my photos").join("photo.png"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolves_only_ordinary_windows_image_names() {
+        let base = Path::new("docs");
+        for name in [
+            "photo:caption",
+            "NUL.png",
+            "aUx .png",
+            "COM0.png",
+            "LPT².png",
+            "CONIN$",
+            "CONOUT$",
+        ] {
+            assert_eq!(resolve_image_path(base, name), None, "{name}");
+        }
+        for name in ["portrait.png", "café photo.png", "LPT10.png"] {
+            assert_eq!(resolve_image_path(base, name), Some(base.join(name)), "{name}");
+        }
+    }
+
+    #[test]
     fn test_reject_ftp_url() {
         let base = Path::new("/home/user/docs");
         assert_eq!(resolve_image_path(base, "ftp://server/img.png"), None);
@@ -366,7 +438,7 @@ mod tests {
 
     // Hardening: `resolve_image_path` only validates path *structure*, never touching the
     // filesystem, so it cannot see a symlink. `read_image_file` now re-checks containment
-    // via `canonicalize` once the file is confirmed to exist. Unix-only: creating a symlink
+    // via `canonicalize` before probing the target as an image. Unix-only: creating a symlink
     // on Windows needs elevated privileges the CI runner may not have, and the bug being
     // fixed is not platform-specific in a way that requires a Windows-side regression here.
 
@@ -389,10 +461,7 @@ mod tests {
         assert_eq!(resolved, link_path);
 
         let image = read_image_file(&resolved, &base_dir, 0);
-        assert!(
-            image.is_none(),
-            "a symlink resolving outside base_dir must be rejected once the file is known to exist"
-        );
+        assert!(image.is_none(), "a symlink resolving outside base_dir must be rejected");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -418,6 +487,19 @@ mod tests {
         assert_eq!(image.data.as_ref(), b"inside".as_slice());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_sibling_directory_with_a_shared_prefix_is_outside_the_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("docs");
+        let sibling = tmp.path().join("docs-copy");
+        std::fs::create_dir(&base).unwrap();
+        std::fs::create_dir(&sibling).unwrap();
+        let image = sibling.join("photo.png");
+        std::fs::write(&image, b"photo").unwrap();
+
+        assert!(read_image_file(&image, &base, 0).is_none());
     }
 
     #[test]
