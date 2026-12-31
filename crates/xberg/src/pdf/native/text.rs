@@ -878,14 +878,20 @@ fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bo
                 result.push('\n');
             }
             first_line = false;
-            append_rebuilt_line(&mut result, line, between_words, &notes);
+            append_rebuilt_line(&mut result, line, between_words, recovered.is_some(), &notes);
         }
     }
     append_turned_lines(&mut result, turned, between_words);
     result
 }
 
-fn append_rebuilt_line(result: &mut String, line: &[&TextSpan], between_words: bool, notes: &HashMap<&str, &TextSpan>) {
+fn append_rebuilt_line(
+    result: &mut String,
+    line: &[&TextSpan],
+    between_words: bool,
+    recovered_grid_row: bool,
+    notes: &HashMap<&str, &TextSpan>,
+) {
     let font_size = line.iter().map(|span| span.font_size).fold(0.0_f32, f32::max);
     let line_space_threshold = font_size * 0.5;
     let mut previous: Option<&TextSpan> = None;
@@ -897,7 +903,12 @@ fn append_rebuilt_line(result: &mut String, line: &[&TextSpan], between_words: b
                 script_boundary: needs_numeric_script_boundary(prev, span, notes, line.get(index + 1).copied()),
                 between_words,
             };
-            push_rebuild_seam(result, prev, span, &seam);
+            // The recovered row has already proved that these decimal cells are distinct.
+            if recovered_grid_row && scan_decimal_literal(&prev.text) && scan_decimal_literal(&span.text) {
+                result.push(' ');
+            } else {
+                push_rebuild_seam(result, prev, span, &seam);
+            }
         }
         result.push_str(&span.text);
         previous = Some(span);
