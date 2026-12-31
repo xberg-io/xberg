@@ -1,59 +1,308 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  japanese-cross-grid-bridge:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6030-real-ja-bridge' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          ref: c56fd50ecd39a6a9fcd5253c208af82bab0e1188
+          path: baseline
+          persist-credentials: false
+
+      - name: Verify the exact proof parent and product blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=281bf7bb1489fef942d1a873d3a7d3a6cda6c570
+          base=288b7248b73cb14dc5d9d0f963e0d2d63b63fb63
+          baseline=c56fd50ecd39a6a9fcd5253c208af82bab0e1188
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse HEAD~5)" = "$base"
+          test "$(git -C baseline rev-parse HEAD)" = "$baseline"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          detector=crates/xberg-native-pdf/src/structure/spatial_table_detector.rs
+          regression=crates/xberg-native-pdf/src/structure/spatial_table_detector/tests/rotation_and_merging.rs
+          diff -u <(printf '%s\n' "$detector" "$regression") <(git diff --name-only "$base" "$product")
+          for path in "$detector" "$regression"; do
+            test "$(git rev-parse "$base:$path")" = "$(git -C baseline rev-parse "HEAD:$path")"
+          done
+          echo "exact_proof_parent=1 baseline_source=1 overlay_files=2"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6030-real-ja-bridge
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Materialize the pinned public Japanese report
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/6030-report.pdf"
+          if ! curl --fail --silent --location --proto '=https' --proto-redir '=https' \
+              --max-filesize 67108864 --max-time 120 --retry 2 \
+              https://www.soumu.go.jp/johotsusintokei/whitepaper/ja/r05/pdf/01fuchuu.pdf \
+              --output "$fixture" 2>"$RUNNER_TEMP/6030-download.log"; then
+            echo "public_fixture_download_ok=0"
+            exit 1
+          fi
+          expected=97eef6d3ff3c387f987254c9fd1ef1bec00f769041ebba61c3ecf58be9e69c30
+          actual="$(sha256sum "$fixture" | cut -d ' ' -f 1)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "public_fixture_pin_ok=0"
+            exit 1
+          fi
+          echo "public_fixture_pin_ok=1 fixture_sha256=$actual"
+
+      - name: Build baseline and exact product overlay with the same toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/6030-target"
+          baseline_cli="$RUNNER_TEMP/6030-baseline"
+          candidate_cli="$RUNNER_TEMP/6030-candidate"
+          (
+            cd baseline
+            cargo build --locked -p xberg-cli --no-default-features --features pdf-ocr --bin xberg
+          )
+          cp "$CARGO_TARGET_DIR/debug/xberg" "$baseline_cli"
+          product=281bf7bb1489fef942d1a873d3a7d3a6cda6c570
+          detector=crates/xberg-native-pdf/src/structure/spatial_table_detector.rs
+          regression=crates/xberg-native-pdf/src/structure/spatial_table_detector/tests/rotation_and_merging.rs
+          for path in "$detector" "$regression"; do
+            git show "$product:$path" > "baseline/$path"
+            test "$(git hash-object "baseline/$path")" = "$(git rev-parse "$product:$path")"
+          done
+          diff -u <(printf '%s\n' "$detector" "$regression") <(git -C baseline diff --name-only)
+          (
+            cd baseline
+            cargo build --locked -p xberg-cli --no-default-features --features pdf-ocr --bin xberg
+          )
+          cp "$CARGO_TARGET_DIR/debug/xberg" "$candidate_cli"
+
+      - name: Compare native Plain and Markdown on the pinned report
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/prove-japanese-nested-table.py" <<'PYTHON'
+          #!/usr/bin/env python3
+          """Compare a signed baseline and candidate using the locally authorized #6030 PDF."""
+
+          import argparse
+          import hashlib
+          import json
+          import re
+          import subprocess
+          from collections.abc import Iterable, Iterator
+          from itertools import groupby
+          from pathlib import Path
+
+          FIXTURE_SHA = "97eef6d3ff3c387f987254c9fd1ef1bec00f769041ebba61c3ecf58be9e69c30"
+          AGE_GRID_SHA = "6121e8c60ec8fb1d3fb758b49ac16027cc76a696e29982750cf889364cc27623"
+          LATER_GRID_SHA = "f9653eda6e10998f873dabe4c1b26d7b8d949f88a86c28e75e6ababc6d260015"
+          PRIOR_PLAIN_SHA = "0b24ba84714d65a97e26ee3f31676777b484a644a311fd92a72bd11cd3fbae26"
+          LOWER_LABELS = (
+              (6, "e7bdf84989150a7b644bfc38d378d53c87dba68df23175ded45e4350861d92f3"),
+              (4, "293eda1e9c58c4187c8efa0c7d61ccb458c6e90ffc6b1aa0362e5f2e1bb84767"),
+          )
+
+
+          def require(condition: bool, message: str) -> None:
+              if not condition:
+                  raise SystemExit(message)
+
+
+          def text_sha(text: str) -> str:
+              return hashlib.sha256(text.encode()).hexdigest()
+
+
+          def grid_sha(rows: list[list[str]]) -> str:
+              normalized = [[" ".join(cell.split()) for cell in row] for row in rows]
+              return text_sha(json.dumps(normalized, ensure_ascii=False, separators=(",", ":")))
+
+
+          def file_sha(path: Path) -> str:
+              with path.open("rb") as contents:
+                  return hashlib.file_digest(contents, "sha256").hexdigest()
+
+
+          def extract(cli: Path, fixture: Path, mode: str, role: str) -> dict:
+              command = [
+                  str(cli),
+                  "extract",
+                  str(fixture),
+                  "--no-config-discovery",
+                  "--no-cache",
+                  "--no-ocr",
+                  "--content-format",
+                  mode,
+                  "--extract-pages",
+                  "--format",
+                  "json",
+              ]
+              if mode == "markdown":
+                  command.extend(("--pdf-page-limit", "1"))
+              process = subprocess.run(command, capture_output=True, check=False, timeout=120)
+              require(process.returncode == 0, f"{role} {mode} native extraction exit {process.returncode}")
+              try:
+                  document = json.loads(process.stdout)["result"]
+              except (ValueError, KeyError):
+                  raise SystemExit(f"{role} {mode} did not return an extraction envelope") from None
+              require(
+                  document["extraction_method"] == "native" and document["metadata"].get("ocr_used", False) is False,
+                  f"{role} {mode} did not prove the OCR-free native route",
+              )
+              expected_pages = [1] if mode == "markdown" else [1, 2, 3, 4]
+              require(
+                  [page["page_number"] for page in document["pages"]] == expected_pages,
+                  f"{role} {mode} did not produce the selected page inventory",
+              )
+              return document
+
+
+          def pipe_cells(line: str) -> list[str]:
+              line = line.strip()
+              if not (line.startswith("|") and line.endswith("|")):
+                  return []
+              return [cell.strip().replace(r"\|", "|") for cell in re.split(r"(?<!\\)\|", line[1:-1])]
+
+
+          def markdown_tables(lines: list[str]) -> list[tuple[int, int, list[list[str]]]]:
+              tables = []
+              for is_pipe_row, group in groupby(enumerate(lines), lambda item: bool(pipe_cells(item[1]))):
+                  if not is_pipe_row:
+                      continue
+                  block = list(group)
+                  rows = [pipe_cells(line) for _, line in block]
+                  if len(rows) < 3 or not all(re.fullmatch(r":?-{3,}:?", cell) for cell in rows[1]):
+                      continue
+                  body = rows[2:] if not any(rows[0]) else [rows[0], *rows[2:]]
+                  tables.append((block[0][0], block[-1][0], body))
+              return tables
+
+
+          def positions(lines: list[str], width: int, expected_sha: str) -> Iterator[int]:
+              for index, line in enumerate(lines):
+                  compact = "".join(line.split())
+                  if any(text_sha(compact[start : start + width]) == expected_sha for start in range(len(compact) - width + 1)):
+                      yield index
+
+
+          def count_age_grids(tables: Iterable[list[list[str]]]) -> int:
+              return sum(
+                  grid_sha(rows[offset : offset + 7]) == AGE_GRID_SHA for rows in tables for offset in range(len(rows) - 6)
+              )
+
+
+          def markdown_receipt(document: dict) -> dict:
+              lines = document["content"].splitlines()
+              tables = markdown_tables(lines)
+              age_tables = [(start, end) for start, end, rows in tables if grid_sha(rows) == AGE_GRID_SHA]
+              later_tables = [start for start, _, rows in tables if grid_sha(rows) == LATER_GRID_SHA]
+              label_positions = [list(positions(lines, width, digest)) for width, digest in LOWER_LABELS]
+              ordered = len(age_tables) == 1 and all(found and min(found) > age_tables[0][1] for found in label_positions)
+              later_table_preserved = len(later_tables) == 1 and ordered and later_tables[0] > age_tables[0][1]
+              document_tables = [table["cells"] for table in document["tables"] if table["page_number"] == 1]
+              page_tables = [table["cells"] for table in document["pages"][0]["tables"]]
+              copies_match = document_tables == page_tables
+              return {
+                  "markdown_shapes": [[len(rows), max(map(len, rows))] for _, _, rows in tables],
+                  "structured_shapes": [[len(rows), max(map(len, rows), default=0)] for rows in document_tables],
+                  "standalone_age": len(age_tables),
+                  "age_grid_uses": count_age_grids(rows for _, _, rows in tables),
+                  "lower_label_counts": list(map(len, label_positions)),
+                  "lower_label_lines": label_positions,
+                  "age_table_lines": age_tables,
+                  "later_table_lines": later_tables,
+                  "age_before_lower_labels": ordered,
+                  "later_table_preserved": later_table_preserved,
+                  "structured_copies_match": copies_match,
+                  "structured_age": sum(grid_sha(rows) == AGE_GRID_SHA for rows in document_tables),
+                  "structured_age_uses": count_age_grids(document_tables),
+                  "structured_later": sum(grid_sha(rows) == LATER_GRID_SHA for rows in document_tables),
+              }
+
+
+          def accepted(receipt: dict) -> bool:
+              return (
+                  receipt["standalone_age"] == receipt["age_grid_uses"] == 1
+                  and [7, 3] in receipt["markdown_shapes"]
+                  and [7, 3] in receipt["structured_shapes"]
+                  and receipt["age_before_lower_labels"]
+                  and receipt["later_table_preserved"]
+                  and receipt["structured_copies_match"]
+                  and receipt["structured_age"] == receipt["structured_age_uses"] == receipt["structured_later"] == 1
+              )
+
+
+          def main() -> None:
+              parser = argparse.ArgumentParser(description=__doc__)
+              parser.add_argument("fixture", type=Path)
+              parser.add_argument("baseline_cli", type=Path)
+              parser.add_argument("candidate_cli", type=Path)
+              args = parser.parse_args()
+              fixture = args.fixture.resolve(strict=True)
+              require(file_sha(fixture) == FIXTURE_SHA, "Unrecognized #6030 fixture")
+              binaries = [args.baseline_cli.resolve(strict=True), args.candidate_cli.resolve(strict=True)]
+              binary_digests = [file_sha(binary) for binary in binaries]
+              require(len(set(binary_digests)) == 2, "Expected two distinct CLI binaries")
+              receipts = []
+              plain_digests = []
+              for role, binary, binary_digest in zip(("baseline", "candidate"), binaries, binary_digests, strict=True):
+                  plain = extract(binary, fixture, "plain", role)
+                  markdown = extract(binary, fixture, "markdown", role)
+                  page_sha = text_sha(plain["pages"][0]["content"])
+                  document_sha = text_sha(plain["content"])
+                  plain_digests.append((page_sha, document_sha))
+                  receipt = markdown_receipt(markdown)
+                  print(
+                      json.dumps(
+                          {
+                              "role": role,
+                              "binary_sha256": binary_digest,
+                              "fixture_sha256": FIXTURE_SHA,
+                              "plain_page_sha256": page_sha,
+                              "plain_document_sha256": document_sha,
+                              "plain_page_matches_historical": page_sha == PRIOR_PLAIN_SHA,
+                              "criteria_met": accepted(receipt),
+                              **receipt,
+                          }
+                      ),
+                      flush=True,
+                  )
+                  receipts.append(receipt)
+              require(len(receipts) == 2, "Expected four reads across baseline and candidate")
+              require(plain_digests[0] == plain_digests[1], "Page-one or whole-document Plain changed")
+              require(not accepted(receipts[0]), "The baseline already meets the page-one table criteria")
+              require(receipts[0]["lower_label_counts"] == receipts[1]["lower_label_counts"], "Lower label occurrence counts changed")
+              require(accepted(receipts[1]), "Candidate did not meet the #6030 page-one Markdown and structured table criteria")
+
+
+          if __name__ == "__main__":
+              main()
+          PYTHON
+          python3 "$RUNNER_TEMP/prove-japanese-nested-table.py" "$RUNNER_TEMP/6030-report.pdf" \
+            "$RUNNER_TEMP/6030-baseline" "$RUNNER_TEMP/6030-candidate"
