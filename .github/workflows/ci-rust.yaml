@@ -1,59 +1,115 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  public-ocr-cell-association:
+    name: Repeated cell association and paired public OCR proof
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5749-repeated-cell-association' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      OCR_FEATURES: ocr,layout-detection,ort-dynamic,xberg/bundle-tessdata-eng
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact baseline and candidate projections
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 5ebfebeb900d092536c04a5bc99bdcb0813a7614
+          baseline="$(git ls-tree -r HEAD^ | sha256sum | cut -d ' ' -f 1)"
+          test "$baseline" = 'c9f6475e7bdc9530071233335595390b03f5661a9219f12a28d56cdbec83cf5b'
+          candidate="$(git ls-tree -r HEAD |
+            awk -F '\t' '$2 != ".github/workflows/ci-rust.yaml" && $2 != "scripts/ci/rust/prove-ocr-cell-association.py"' |
+            sha256sum | cut -d ' ' -f 1)"
+          test "$candidate" = 'b6308d74e2e34217a2ddbf027bee0f0a068042f2b030a18dbfbf60214962cbd4'
+          printf 'CARGO_TARGET_DIR=%s/xberg-ocr-cell-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: paired-ocr-cell-proof
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify layout models and pinned English data
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$HOME/.cache/xberg/layout"
+          test -f "$ORT_DYLIB_PATH"
+          tessdata="$RUNNER_TEMP/xberg-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Require all table word association tests and new placement cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=pdf,ocr,layout-detection,tokio-runtime,bundle-tessdata-eng
+          suite=extractors::pdf::ocr::pipeline::page_ocr::table_words::tests
+          expected=38
+          log="$RUNNER_TEMP/5749-repeated-cell-tests.log"
+          cargo test --locked -p xberg --no-default-features --features "$features" \
+            --lib "$suite::" -- --test-threads=1 2>&1 | tee "$log"
+          grep -Fx "running $expected tests" "$log"
+          grep -F "test result: ok. $expected passed; 0 failed; 0 ignored;" "$log"
+          passed="$(awk -v prefix="test $suite::" 'index($0, prefix) == 1 && / \.\.\. ok$/ {print $2}' "$log" | sort -u | wc -l)"
+          test "$passed" -eq "$expected"
+          for case in \
+            repeated_values_with_disjoint_source_rows_keep_their_cell_owners \
+            repeated_values_with_disjoint_source_columns_keep_their_cell_owners \
+            more_filled_cells_do_not_prove_a_value_still_belongs_to_its_row \
+            a_value_at_two_places_of_the_page_is_two_words; do
+            grep -Fx "test $suite::$case ... ok" "$log"
+          done
+          printf 'table_words_expected=%s table_words_passed=%s\n' "$expected" "$passed"
+
+      - name: Build exact baseline and candidate with the same dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$(git rev-parse HEAD)"
+          git switch --detach 5ebfebeb900d092536c04a5bc99bdcb0813a7614
+          cargo build --locked -p xberg-cli --no-default-features --features "$OCR_FEATURES" --bin xberg
+          cp "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/5749-baseline"
+          git switch --detach "$candidate"
+          cargo build --locked -p xberg-cli --no-default-features --features "$OCR_FEATURES" --bin xberg
+          if cmp -s "$RUNNER_TEMP/5749-baseline" "$CARGO_TARGET_DIR/debug/xberg"; then
+            printf 'Baseline and candidate executables must differ.\n' >&2
+            exit 1
+          fi
+
+      - name: Compare both extraction routes across four pinned public pages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/rust/prove-ocr-cell-association.py \
+            "$RUNNER_TEMP/5749-baseline" "$CARGO_TARGET_DIR/debug/xberg"
