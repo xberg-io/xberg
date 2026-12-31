@@ -11287,8 +11287,6 @@ pub fn pdf_page_count(pdf_bytes: []const u8, password: ?[]const u8) XbergError!u
 /// The payload is parsed in Rust so vendor aliases and nested fields remain intact across language bindings.
 /// `offset_encoding` defaults to `unicode_code_points` and `max_findings` defaults to 10,000 when omitted.
 /// Unknown encodings return a validation error.
-/// A finished DOCX or PDF, including one in a child result, also returns a validation error.
-/// Use `extract_with_external_redaction` to apply findings before packaging.
 pub fn redact_external(document: []const u8, config: []const u8, findings_json: []const u8, offset_encoding: ?[]const u8, max_findings: ?u32) XbergError![]u8 {
     const document_z = try std.fmt.allocPrintSentinel(std.heap.c_allocator, "{s}", .{document}, 0);
     defer std.heap.c_allocator.free(document_z);

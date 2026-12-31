@@ -27911,8 +27911,6 @@ pub fn list_validators() -> Result<Vec<String>, AlefBridgeError> {
 /// The payload is parsed in Rust so vendor aliases and nested fields remain intact across language bindings.
 /// `offset_encoding` defaults to `unicode_code_points` and `max_findings` defaults to 10,000 when omitted.
 /// Unknown encodings return a validation error.
-/// A finished DOCX or PDF, including one in a child result, also returns a validation error.
-/// Use `extract_with_external_redaction` to apply findings before packaging.
 #[cfg(feature = "redaction")]
 pub async fn redact_external(
     document: ExtractedDocument,
