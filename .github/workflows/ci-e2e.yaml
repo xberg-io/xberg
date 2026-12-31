@@ -47,3 +47,64 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-e2e-execution.yaml
+
+  verify-ffi-receipt-proof:
+    name: Verify the exact E2E proof projection
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' &&
+          github.ref == 'refs/heads/proof/6132-e2e-ffi-receipt' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the signed source parent and workflow-only overlay
+        shell: bash
+        env:
+          PRODUCT: e3e6fb9135834d0fb1b38d15b080b5acac0d3276
+          PRODUCT_TREE: 9b9b41ef7700f9b32096143f5dae7d3bcdeb044f
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          diff -u <(printf '%s\t%s\n' M .github/workflows/ci-e2e-execution.yaml M .github/workflows/ci-e2e.yaml) \
+            <(git diff --name-status "$PRODUCT" HEAD)
+          printf '%s  %s\n' 7a75747e7b006001e4e1fa56b3d3755ac4c199dd1591984ca9fb7f3524ca6d16 .github/workflows/ci-e2e-execution.yaml | sha256sum --check
+          printf 'product_source=%s product_tree=%s proof_checkout=%s\n' "$PRODUCT" "$PRODUCT_TREE" "$GITHUB_SHA"
+
+  execute-ffi-receipt-proof:
+    name: Exact E2E FFI receipt proof
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' &&
+          github.ref == 'refs/heads/proof/6132-e2e-ffi-receipt' && github.event_name == 'workflow_dispatch' }}
+    needs: [verify-ffi-receipt-proof]
+    concurrency:
+      group: ci-e2e-execution-${{ github.ref }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/ci-e2e-execution.yaml
+
+  summarize-ffi-receipt-proof:
+    name: Aggregate E2E FFI receipt proof
+    if: >-
+      ${{ always() && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' &&
+          github.ref == 'refs/heads/proof/6132-e2e-ffi-receipt' && github.event_name == 'workflow_dispatch' }}
+    needs: [verify-ffi-receipt-proof, execute-ffi-receipt-proof]
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report the reusable graph outcome
+        shell: bash
+        env:
+          PROJECTION_RESULT: ${{ needs.verify-ffi-receipt-proof.result }}
+          EXECUTION_RESULT: ${{ needs.execute-ffi-receipt-proof.result }}
+        run: |
+          set -euo pipefail
+          printf 'expected_ffi_builds=2 expected_e2e_languages=14 projection=%s reusable_graph=%s\n' \
+            "$PROJECTION_RESULT" "$EXECUTION_RESULT"
+          test "$PROJECTION_RESULT" = success
+          test "$EXECUTION_RESULT" = success

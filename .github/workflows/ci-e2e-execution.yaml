@@ -22,7 +22,9 @@ jobs:
   build-ffi:
     name: Build FFI (${{ matrix.target }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' ||
+          (github.ref == 'refs/heads/proof/6132-e2e-ffi-receipt' && github.event_name == 'workflow_dispatch')) &&
+          (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
@@ -115,7 +117,9 @@ jobs:
   e2e-tests:
     name: E2E (${{ matrix.lang }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' ||
+          (github.ref == 'refs/heads/proof/6132-e2e-ffi-receipt' && github.event_name == 'workflow_dispatch')) &&
+          (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     needs: [build-ffi]
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 360
