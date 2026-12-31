@@ -1906,7 +1906,7 @@ mod outlined_pages_tests {
                     page_failures: vec![crate::types::OcrPageFailure {
                         page: 2,
                         error: ocr::TIME_LIMIT_UNREAD_PAGE_ERROR.into(),
-                        recovered: false,
+                        recovered: true,
                     }],
                 },
                 #[cfg(feature = "formula-recognition")]
@@ -1948,7 +1948,12 @@ mod outlined_pages_tests {
             assert!(partial.starts_with("completed OCR sibling"));
             assert!(partial.ends_with(&format!("{layer}\n\n{layer}")));
             assert_eq!(partial_routing.results_map.as_ref().unwrap().len(), 1);
-            assert!(!partial_routing.page_failures[0].recovered);
+            let [failure] = partial_routing.page_failures.as_slice() else {
+                panic!("the deadline must leave exactly one page diagnostic");
+            };
+            assert_eq!(failure.page, 2);
+            assert_eq!(failure.error, ocr::TIME_LIMIT_UNREAD_PAGE_ERROR);
+            assert!(failure.recovered, "the unread page kept its native text");
 
             let mut routing = OcrRoutingState::default();
             let routed = selected_pages_failed(
