@@ -57,3 +57,116 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  nested-ruled-tables-green:
+    name: Exact nested ruled table proof
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/6030-nested-ruled-tables'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUST_BACKTRACE: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact product and public proof sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '806efaaa34a91f5661f73a6073b83dc75dddd6fe'
+          test "$(git rev-parse "HEAD:scripts/test/check_nested_table_spacing.py")" = '695ac71cd5cc86b8aa8894e8b97b499bbd3e8831'
+          test "$(git rev-parse "HEAD:crates/xberg/src/pdf/native/table/nested_table_spacing_probe.rs")" = '2e4deec7c1615a2c40076210ebf5456a3909225a'
+
+          export GIT_INDEX_FILE="$RUNNER_TEMP/nested-table-product.index"
+          git read-tree HEAD
+          for file in .github/workflows/ci-rust.yaml crates/xberg/src/pdf/native/table.rs; do
+            git update-index --cacheinfo "100644,$(git rev-parse "HEAD^:$file"),$file"
+          done
+          git update-index --force-remove -- scripts/test/check_nested_table_spacing.py \
+            crates/xberg/src/pdf/native/table/nested_table_spacing_probe.rs
+          test "$(git write-tree)" = '2d7f5578b243968b048f09a20d95d5227c6de730'
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-nested-ruled-tables-linux
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Require 3 native partition checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/nested-table-partition.log"
+          cargo test --locked -p xberg-native-pdf --lib nested_rule_grids::tests -- --test-threads=1 2>&1 | tee "$log"
+          grep -Fx 'running 3 tests' "$log"
+          grep -F 'test result: ok. 3 passed; 0 failed; 0 ignored;' "$log"
+          for test in keeps_a_close_inset_grid_distinct_from_the_cell_that_contains_it \
+            leaves_open_or_overlapping_strokes_to_the_ordinary_detector \
+            leaves_far_touching_or_adjacent_grids_to_the_ordinary_detector; do
+            grep -Fx "test structure::spatial_table_detector::nested_rule_grids::tests::$test ... ok" "$log"
+          done
+
+      - name: Generate the two exact public synthetic PDFs
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XBERG_6030_PUBLIC_DIR="$RUNNER_TEMP/nested-table-fixtures"
+          mkdir "$XBERG_6030_PUBLIC_DIR"
+          python3 - <<'PY'
+          import os
+          import runpy
+          from pathlib import Path
+
+          generate = runpy.run_path("scripts/test/check_nested_table_spacing.py")["generate"]
+          directory = Path(os.environ["XBERG_6030_PUBLIC_DIR"])
+          generate(directory / "near.pdf", 1.6)
+          generate(directory / "far.pdf", 6.0)
+          PY
+          (
+            cd "$XBERG_6030_PUBLIC_DIR"
+            printf '%s  %s\n' \
+              2d38c25916bbf5cc2190431f497d2b42b6957d72a74f7e75c73ad52429fe5ae3 near.pdf \
+              92dccdf84b3d9e2b3183abeae0aa60afc661043d60214e81ba3989d6b18c5b64 far.pdf | sha256sum --check
+          )
+          echo "XBERG_6030_PUBLIC_DIR=$XBERG_6030_PUBLIC_DIR" >> "$GITHUB_ENV"
+
+      - name: Require exact near and far native candidate receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          witness=pdf::native::table::nested_table_spacing_probe::reports_native_candidates_before_xberg_conversion_for_nested_table_spacing
+          log="$RUNNER_TEMP/nested-table-native.log"
+          cargo test --locked -p xberg --features pdf --lib "$witness" -- \
+            --exact --ignored --nocapture --test-threads=1 2>&1 | tee "$log"
+          grep -Fx 'running 1 test' "$log"
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+          test "$(grep -Ec 'case=(near|far) tier=(strict|bordered) shapes=' "$log")" -eq 4
+          for case in near far; do
+            for tier in strict bordered; do
+              pattern="case=$case tier=$tier shapes="
+              test "$(grep -Fc "$pattern" "$log")" -eq 1
+              grep -F "$pattern" "$log" | grep -F 'inner_headers=1 inner_number_cells=10 inner_terminal_row=1'
+            done
+            grep -F "case=$case tier=bordered shapes=" "$log" | grep -F 'outer_intro=1 outer_nested_tokens=10'
+          done
+
+      - name: Require near and far Markdown reading order
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p xberg-cli --no-default-features --features core-cli,pdf-ocr,xberg/bundle-tessdata-eng --bin xberg
+          log="$RUNNER_TEMP/nested-table-markdown.log"
+          python3 scripts/test/check_nested_table_spacing.py "${CARGO_TARGET_DIR:-target}/debug/xberg" 2>&1 | tee "$log"
+          test "$(grep -Fxc 'near: PASS' "$log")" -eq 1
+          test "$(grep -Fxc 'far: PASS' "$log")" -eq 1
+          printf 'native_partition_passed=3 native_probe_passed=1 native_cases=4 markdown_cases=2\n'

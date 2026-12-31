@@ -10919,3 +10919,6 @@ mod region_cap_page_tests;
 
 #[cfg(test)]
 mod oblique_overlay_tests;
+
+#[cfg(test)]
+mod nested_table_spacing_probe;
