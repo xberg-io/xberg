@@ -1,27 +1,44 @@
 name: CI Docs
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "docs-site/**"
-      - "alef.toml"
-      - ".github/workflows/ci-docs.yaml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: ci-docs-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  docs:
+  verify-source:
+    name: Verify the exact docs candidate
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6133-docs-frozen-build' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    env:
+      PRODUCT: 45c82ededfdb0fac9b15cbec147bda263f67fc3b
+      PRODUCT_TREE: ada1df62583de4bf5a672f95ba46635cff8acdd3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require only the proof workflow over the signed candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$PRODUCT" HEAD)" = ".github/workflows/ci-docs.yaml"
+          printf 'docs_product=%s tree=%s\n' "$PRODUCT" "$PRODUCT_TREE"
+
+  docs:
+    needs: verify-source
     uses: xberg-io/actions/.github/workflows/reusable-docs-deploy.yml@v1
     with:
-      deploy: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+      deploy: false
