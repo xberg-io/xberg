@@ -1430,7 +1430,7 @@ fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structur
         page_number: 2,
         ..Default::default()
     });
-    let structured_pages = ahash::AHashMap::from([(2, page)]);
+    let mut structured_pages = ahash::AHashMap::from([(2, page)]);
     let replacements = ahash::AHashMap::from([(2, "accepted OCR text".to_string())]);
 
     let (mut plain, _, _) = select_pdf_document(
@@ -1446,7 +1446,8 @@ fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structur
     );
     assert!(plain.tables.is_empty());
 
-    let tables = accepted_mixed_ocr_tables(&structured_pages);
+    let mut tables = Vec::new();
+    merge_mixed_ocr_tables(&mut tables, &mut structured_pages, Default::default());
     attach_unrepresented_tables(&mut plain, tables);
     inject_unrepresented_table_elements(&mut plain, false, &ahash::AHashSet::new(), |_| ElementSource::Native);
 
@@ -3727,9 +3728,9 @@ fn mixed_ocr_tables_replace_only_the_pages_ocr_produced_a_table_for() {
         bounding_box: None,
         ..Default::default()
     });
-    let structured_pages = ahash::AHashMap::from([(2, ocr_page)]);
+    let mut structured_pages = ahash::AHashMap::from([(2, ocr_page)]);
 
-    merge_mixed_ocr_tables(&mut tables, &structured_pages);
+    merge_mixed_ocr_tables(&mut tables, &mut structured_pages, Default::default());
 
     assert_eq!(
         tables.len(),
@@ -3764,7 +3765,11 @@ fn an_ocr_table_replaces_only_the_native_tables_that_it_covers() {
         let mut tables = vec![table("upper", 400.0, 700.0), table("lower", 50.0, 350.0)];
         let mut ocr_page = InternalDocument::new("pdf");
         ocr_page.tables.extend(ocr.iter().cloned());
-        merge_mixed_ocr_tables(&mut tables, &ahash::AHashMap::from([(1, ocr_page)]));
+        merge_mixed_ocr_tables(
+            &mut tables,
+            &mut ahash::AHashMap::from([(1, ocr_page)]),
+            Default::default(),
+        );
         tables.iter().map(test_table_label).collect::<Vec<_>>().join(" ")
     };
     assert_eq!(merged(&[table("ocr", 395.0, 690.0)]), "lower ocr");
@@ -3794,9 +3799,9 @@ fn a_page_ocr_ran_on_but_found_no_table_for_keeps_its_native_table() {
     }];
 
     // Page 1 went to OCR (it is a key in structured_pages) but produced no table there.
-    let structured_pages = ahash::AHashMap::from([(1, InternalDocument::new("pdf"))]);
+    let mut structured_pages = ahash::AHashMap::from([(1, InternalDocument::new("pdf"))]);
 
-    merge_mixed_ocr_tables(&mut tables, &structured_pages);
+    merge_mixed_ocr_tables(&mut tables, &mut structured_pages, Default::default());
 
     assert_eq!(tables.len(), 1);
     assert_eq!(test_table_label(&tables[0]), "native-page-1");

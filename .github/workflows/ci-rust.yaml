@@ -30,11 +30,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          product=a1cc8984cb9325a3496c6dba66d1e21df7cf2fe5
-          git merge-base --is-ancestor "$product" HEAD
-          test "$(git rev-parse "$product^")" = d108bd267596a3475df5f4c1a33d40d893f095ad
-          test "$(git rev-parse "$product^{tree}")" = bcebc3b816e043c22f4110b04551e4a190d9e9d6
-          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          main=7e8a13bec18656834dfd165f72bdc37fdca98612
+          git merge-base --is-ancestor "$main" HEAD
+          workflow=.github/workflows/ci-rust.yaml
+          export GIT_INDEX_FILE="$RUNNER_TEMP/native-context-product.index"
+          git read-tree HEAD
+          git update-index --cacheinfo "100644,$(git rev-parse "$main:$workflow"),$workflow"
+          test "$(git write-tree)" = 22c6023a5a9f8a83cfdf3b081008ca2216160d1f
           test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
 
       - uses: xberg-io/actions/setup-rust@v1
