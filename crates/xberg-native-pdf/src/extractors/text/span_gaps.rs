@@ -889,6 +889,12 @@ mod tests {
         let spans = cut_around(vec![narrow, filler(0.1, 20.0)]);
         assert_eq!(texts(&spans), [".", ".", "1"]);
         assert!((spans[0].bbox.width - 0.1).abs() < 0.01, "{}", spans[0].bbox.width);
+        // Ink before the origin does not hide the ink after it, which fills the room.
+        let mut narrow = points("..");
+        narrow.set_ink_rooms(vec![room(0.0, 0.2, 37.0)]);
+        let spans = cut_around(vec![narrow, filler(-0.2, 20.0), filler(0.1, 20.0)]);
+        assert_eq!(texts(&spans), [".", ".", "1", "1"]);
+        assert!((spans[0].bbox.width - 0.1).abs() < 0.01, "{}", spans[0].bbox.width);
     }
 
     #[test]
