@@ -31,22 +31,35 @@ fn data_ref(field: u32, identifier: u64) -> Vec<u8> {
 /// An object: its identifier, its type, the objects its header lists as held, and its payload.
 type Object = (u64, u32, Vec<u64>, Vec<u8>);
 
-/// An IWA stream of objects in one uncompressed block.
-fn iwa(objects: &[Object]) -> Vec<u8> {
-    let mut stream = Vec::new();
-    for (identifier, object_type, held, payload) in objects {
+/// The archive of one object, with a merge patch when `patch` gives its references and payload.
+fn archive((identifier, object_type, held, payload): &Object, patch: Option<(&[u64], &[u8])>) -> Vec<u8> {
+    let info = |object_type: u32, held: &[u64], payload: &[u8]| {
         let held: Vec<u8> = held.iter().copied().flat_map(varint).collect();
-        let info = [
-            number(1, u64::from(*object_type)),
+        let fields = [
+            number(1, u64::from(object_type)),
             number(3, payload.len() as u64),
             bytes(5, &held),
-        ]
-        .concat();
-        let header = [number(1, *identifier), bytes(2, &info)].concat();
-        stream.extend([varint(header.len() as u64), header, payload.clone()].concat());
+        ];
+        bytes(2, &fields.concat())
+    };
+    let mut header = [number(1, *identifier), info(*object_type, held, payload)].concat();
+    let mut payload = payload.clone();
+    if let Some((held, patch)) = patch {
+        header.extend([info(0, held, patch), number(3, 1)].concat());
+        payload.extend(patch);
     }
+    [varint(header.len() as u64), header, payload].concat()
+}
+
+/// An IWA stream of objects in one uncompressed block.
+fn iwa(objects: &[Object]) -> Vec<u8> {
+    let archives: Vec<_> = objects.iter().map(|object| archive(object, None)).collect();
+    block(&archives.concat())
+}
+
+fn block(stream: &[u8]) -> Vec<u8> {
     let length = (stream.len() as u32).to_le_bytes();
-    [&[1, length[0], length[1], length[2]], stream.as_slice()].concat()
+    [&[1, length[0], length[1], length[2]], stream].concat()
 }
 
 /// A document member that places every `(type, payload)` object. The objects take the
@@ -188,6 +201,76 @@ async fn only_objects_the_document_holds_are_placed() {
         .unwrap();
 
     assert_eq!(paths(&doc), ["Data/placed.txt"]);
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+}
+
+/// Extract a deck with the images 11 to 13, one for each file, followed by `archives`.
+async fn edited(archives: &[Vec<u8>]) -> InternalDocument {
+    let images: Vec<_> = (1..=3)
+        .map(|data| archive(&(10 + data, 3005, Vec::new(), data_ref(11, data)), None))
+        .collect();
+    let content = package(&[
+        (
+            "Index/Document.iwa",
+            &block(&[images.concat(), archives.concat()].concat()),
+        ),
+        ("Index/Metadata.iwa", &metadata(&["one.txt", "two.txt", "three.txt"])),
+        ("Data/one.txt", b"First file"),
+        ("Data/two.txt", b"Second file"),
+        ("Data/three.txt", b"Third file"),
+    ]);
+    attach(&content, IworkApp::Keynote, &ExtractionConfig::default())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn only_the_last_record_of_an_edited_object_counts() {
+    let root = archive(&(1, 1, vec![10], Vec::new()), None);
+    let group = |held: Vec<u64>| archive(&(10, 3008, held, Vec::new()), None);
+
+    // The group once held the first image, and then the second. ~keep
+    let doc = edited(&[root.clone(), group(vec![11]), group(vec![12])]).await;
+    assert_eq!(paths(&doc), ["Data/two.txt"]);
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+
+    // The placed image was given another file. ~keep
+    let replaced = archive(&(11, 3005, Vec::new(), data_ref(11, 3)), None);
+    let doc = edited(&[root.clone(), group(vec![11]), replaced]).await;
+    assert_eq!(paths(&doc), ["Data/three.txt"]);
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+
+    // A complete record settles what an earlier patch left open. ~keep
+    let patched = archive(&(10, 3008, vec![11], Vec::new()), Some((&[13], b"")));
+    let doc = edited(&[root, patched, group(vec![12])]).await;
+    assert_eq!(paths(&doc), ["Data/two.txt"]);
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+}
+
+#[tokio::test]
+async fn a_placement_that_depends_on_a_merge_patch_is_skipped_with_a_warning() {
+    let skipped = |count| {
+        format!("Skipped {count} media object(s): the document holds edits to their placement that Xberg cannot apply")
+    };
+
+    // The patch may have put the third image in place of the second. ~keep
+    let root = archive(&(1, 1, vec![11, 10], Vec::new()), None);
+    let patched = archive(&(10, 3008, vec![12], Vec::new()), Some((&[13], b"")));
+    let doc = edited(&[root.clone(), patched]).await;
+    assert_eq!(paths(&doc), ["Data/one.txt"]);
+    assert_eq!(warnings(&doc), [skipped(2)]);
+
+    // The patch gives a placed image another file. ~keep
+    let image = archive(&(11, 3005, Vec::new(), data_ref(11, 1)), Some((&[], &data_ref(11, 3))));
+    let doc = edited(&[root, image]).await;
+    assert!(doc.children.is_none());
+    assert_eq!(warnings(&doc), [skipped(1)]);
+
+    // A patched object that leads to no media changes nothing. ~keep
+    let root = archive(&(1, 1, vec![11, 10], Vec::new()), None);
+    let patched = archive(&(10, 12026, Vec::new(), Vec::new()), Some((&[], b"")));
+    let doc = edited(&[root, patched]).await;
+    assert_eq!(paths(&doc), ["Data/one.txt"]);
     assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
 }
 
@@ -388,6 +471,43 @@ async fn limits_on_depth_count_and_bytes_apply_to_children() {
     let doc = attach(&content, IworkApp::Pages, &config).await.unwrap();
     assert_eq!(paths(&doc), ["Data/one.txt"]);
     assert!(warnings(&doc)[0].starts_with("Skipped embedded 'Data/two.txt'"));
+}
+
+#[tokio::test]
+async fn files_found_before_the_scan_reaches_its_limit_are_kept() {
+    let filler: Vec<Object> = (1000..1500)
+        .map(|identifier| (identifier, 7, Vec::new(), Vec::new()))
+        .collect();
+    let (document, filler) = (document(&[(3005, data_ref(11, 1))]), iwa(&filler));
+    let metadata = metadata(&["placed.txt"]);
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_iterations: 200,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // The document object is read before the stop, or not at all. ~keep
+    for (long_member, children) in [
+        ("Index/Section.iwa", vec!["Data/placed.txt"]),
+        ("Index/Block.iwa", vec![]),
+    ] {
+        let content = package(&[
+            ("Index/Document.iwa", &document),
+            (long_member, &filler),
+            ("Index/Metadata.iwa", &metadata),
+            ("Data/placed.txt", b"A placed file"),
+        ]);
+
+        let doc = attach(&content, IworkApp::Pages, &config).await.unwrap();
+
+        assert_eq!(paths(&doc), children);
+        assert!(
+            matches!(warnings(&doc)[..], [message] if message.starts_with(&format!("Stopped at '{long_member}'"))),
+            "{:?}",
+            warnings(&doc)
+        );
+    }
 }
 
 #[tokio::test]

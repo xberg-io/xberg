@@ -59,8 +59,9 @@ additional_licenses = [
 user_owned = [
   # Keep the C example curated until Alef presents JSON results. ~keep
   "docs-site/src/snippets-generated/c/contract/embed_texts.md",
-  # Keep the Elixir example curated until Alef supports tagged result presentation. ~keep
+  # Keep the Elixir examples curated until Alef supports tagged result presentation. ~keep
   "docs-site/src/snippets-generated/elixir/contract/embed_texts.md",
+  "docs-site/src/snippets-generated/elixir/format_specific/format_pages_embedded_file.md",
   "e2e/csharp/Xberg.E2eTests.csproj",
   "e2e/dart/pubspec.yaml",
   "e2e/go/go.mod",

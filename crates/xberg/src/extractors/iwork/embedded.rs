@@ -4,7 +4,10 @@
 //! renditions the app made for itself. `Index/Metadata.iwa` maps a data identifier to each file,
 //! and media objects refer to those identifiers. Only a file named by a media object that the
 //! document places becomes a child: each object's archive header lists the objects it holds, and
-//! those lists lead from the document object to everything placed in it. ~keep
+//! those lists lead from the document object to everything placed in it. A later record of an
+//! object replaces an earlier one. A merge patch changes only some fields and cannot be applied
+//! without the full schema, so a placement that depends on a patched object is left out with a
+//! warning. ~keep
 
 use std::collections::{HashMap, HashSet};
 
@@ -173,7 +176,8 @@ fn referenced_files(
     }
 
     // This is a second pass over members the text was read from, so it has budgets of its own. ~keep
-    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(config.runtime.cancel_token.as_ref());
+    let new_budget = || SecurityBudget::for_iwork(limits).with_cancel(config.runtime.cancel_token.as_ref());
+    let mut budget = new_budget();
     let mut expansion = IwaExpansionBudget::from_limits(limits);
     let metadata = read_iwa_file(archive, &format!("{root}{METADATA_MEMBER}"), &mut expansion)?;
     let files = package_files(&metadata, &data_folder, archive, &mut budget)?;
@@ -186,12 +190,10 @@ fn referenced_files(
     members.sort_by(|a, b| natural_path_order(a, b));
 
     let mut objects = Objects::default();
+    let mut stopped = false;
     for member in members {
-        let scanned = read_iwa_file(archive, member, &mut expansion).and_then(|data| {
-            for_each_object(&data, &mut budget, |identifier, message, payload, budget| {
-                objects.add(app, identifier, message, payload, budget)
-            })
-        });
+        let scanned = read_iwa_file(archive, member, &mut expansion)
+            .and_then(|data| for_each_record(&data, &mut budget, |record, budget| objects.add(app, record, budget)));
         match scanned {
             Ok(()) => {}
             Err(XbergError::Cancelled) => return Err(XbergError::Cancelled),
@@ -199,17 +201,25 @@ fn referenced_files(
                 push_warning(
                     warnings,
                     IWORK_WARNING_SOURCE,
-                    format!("Stopped looking for embedded files at '{member}': {error}"),
+                    format!("Stopped at '{member}'; only embedded files found before the stop are returned: {error}"),
                 );
+                stopped = true;
                 break;
             }
             Err(error) => push_member_parse_warning(warnings, member, &error),
         }
     }
-    if !objects.has_document {
+    if !objects.0.contains_key(&DOCUMENT_IDENTIFIER) {
+        if stopped {
+            return Ok(Vec::new());
+        }
         return Err(XbergError::parsing("the package holds no document object"));
     }
-    let found = objects.placed_files(&files, &mut budget)?;
+    // The scan may have used its budget up, and the files it found are still wanted. A walk takes at
+    // most one step for each reference the scan read, so a budget of its own is enough. ~keep
+    let placed = objects.placed(false, &mut new_budget())?;
+    let maybe_placed = objects.placed(true, &mut new_budget())?;
+    let found = objects.placed_files(&files, &placed, &maybe_placed);
     if found.absent > 0 {
         push_warning(
             warnings,
@@ -220,18 +230,53 @@ fn referenced_files(
             ),
         );
     }
+    if found.unresolved > 0 {
+        push_warning(
+            warnings,
+            IWORK_WARNING_SOURCE,
+            format!(
+                "Skipped {} media object(s): the document holds edits to their placement that Xberg cannot apply",
+                found.unresolved
+            ),
+        );
+    }
     Ok(found.paths)
 }
 
-/// The objects of a document, as far as they matter for finding placed files.
+/// One archive of an IWA stream: an object, as one or more messages.
+struct Record<'a> {
+    identifier: u64,
+    /// Whether messages of type 0 are merge patches to the others.
+    should_merge: bool,
+    messages: Vec<(IwaMessageInfo, &'a [u8])>,
+}
+
+/// The objects of a document by identifier, as far as they matter for finding placed files.
 #[derive(Default)]
-struct Objects {
-    /// Whether the document object was read.
-    has_document: bool,
-    /// The objects each object holds.
-    held: HashMap<u64, Vec<u64>>,
-    /// Media objects in member order, each with the data identifiers in its file fields.
-    media: Vec<(u64, Vec<Vec<u64>>)>,
+struct Objects(HashMap<u64, Object>);
+
+/// The current state of one object.
+#[derive(Default)]
+struct Object {
+    /// Where the object comes in member order.
+    position: usize,
+    /// The last complete message of each type.
+    messages: Vec<Message>,
+    /// The objects that merge patches to this one refer to, if it has any patch.
+    patched: Option<Vec<u64>>,
+}
+
+struct Message {
+    object_type: u32,
+    held: Vec<u64>,
+    /// For a media object, the data identifiers in each of its file fields.
+    media: Option<Vec<Vec<u64>>>,
+}
+
+impl Object {
+    fn is_media(&self) -> bool {
+        self.messages.iter().any(|message| message.media.is_some())
+    }
 }
 
 /// The files that placed media objects name.
@@ -240,45 +285,61 @@ struct Found {
     paths: Vec<String>,
     /// How many files the package does not hold.
     absent: usize,
+    /// How many media objects may be placed or not, depending on a merge patch.
+    unresolved: usize,
 }
 
 impl Objects {
-    fn add(
-        &mut self,
-        app: IworkApp,
-        identifier: u64,
-        message: &IwaMessageInfo,
-        payload: &[u8],
-        budget: &mut SecurityBudget,
-    ) -> Result<()> {
-        self.has_document |= identifier == DOCUMENT_IDENTIFIER;
-        if !message.object_references.is_empty() {
-            self.held
-                .entry(identifier)
-                .or_default()
-                .extend(&message.object_references);
+    fn add(&mut self, app: IworkApp, record: Record<'_>, budget: &mut SecurityBudget) -> Result<()> {
+        let position = self.0.len();
+        let object = self.0.entry(record.identifier).or_insert_with(|| Object {
+            position,
+            ..Default::default()
+        });
+        let is_patch = |message: &IwaMessageInfo| record.should_merge && message.object_type == 0;
+        if record.messages.iter().any(|(message, _)| !is_patch(message)) {
+            object.messages.clear();
+            object.patched = None;
         }
-        let alternatives = file_fields(app, message.object_type);
-        if !alternatives.is_empty() {
-            let fields = parse_proto_fields(payload, budget)?;
-            let named = alternatives
-                .iter()
-                .map(|number| field_bytes(&fields, *number).filter_map(reference_identifier).collect())
-                .collect();
-            self.media.push((identifier, named));
+        for (message, payload) in record.messages {
+            if is_patch(&message) {
+                object.patched.get_or_insert_default().extend(message.object_references);
+                continue;
+            }
+            let alternatives = file_fields(app, message.object_type);
+            let media = if alternatives.is_empty() {
+                None
+            } else {
+                let fields = parse_proto_fields(payload, budget)?;
+                let named = |number: &u32| field_bytes(&fields, *number).filter_map(reference_identifier).collect();
+                Some(alternatives.iter().map(named).collect())
+            };
+            object
+                .messages
+                .retain(|earlier| earlier.object_type != message.object_type);
+            object.messages.push(Message {
+                object_type: message.object_type,
+                held: message.object_references,
+                media,
+            });
         }
         Ok(())
     }
 
     /// The identifiers of every object the document holds, directly or through other objects.
-    fn placed(&self, budget: &mut SecurityBudget) -> Result<HashSet<u64>> {
+    /// What a patched object holds is not certain, so it counts only when `with_patched` is set.
+    fn placed(&self, with_patched: bool, budget: &mut SecurityBudget) -> Result<HashSet<u64>> {
         let mut placed = HashSet::from([DOCUMENT_IDENTIFIER]);
         let mut pending = vec![DOCUMENT_IDENTIFIER];
-        while let Some(identifier) = pending.pop() {
-            for held in self.held.get(&identifier).into_iter().flatten() {
+        while let Some(object) = pending.pop().map(|identifier| self.0.get(&identifier)) {
+            let Some(object) = object.filter(|object| with_patched || object.patched.is_none()) else {
+                continue;
+            };
+            let held = object.messages.iter().flat_map(|message| &message.held);
+            for identifier in held.chain(object.patched.iter().flatten()) {
                 budget.step()?;
-                if placed.insert(*held) {
-                    pending.push(*held);
+                if placed.insert(*identifier) {
+                    pending.push(*identifier);
                 }
             }
         }
@@ -286,11 +347,28 @@ impl Objects {
     }
 
     /// Take the files of each placed media object from the first of its fields that leads to one.
-    fn placed_files(&self, files: &HashMap<u64, DataFile>, budget: &mut SecurityBudget) -> Result<Found> {
-        let placed = self.placed(budget)?;
-        let mut found = Found::default();
+    fn placed_files(
+        &self,
+        files: &HashMap<u64, DataFile>,
+        placed: &HashSet<u64>,
+        maybe_placed: &HashSet<u64>,
+    ) -> Found {
+        let mut media: Vec<_> = self
+            .0
+            .iter()
+            .filter(|(identifier, object)| object.is_media() && maybe_placed.contains(identifier))
+            .collect();
+        media.sort_by_key(|(_, object)| object.position);
+        let (certain, unresolved): (Vec<_>, Vec<_>) = media
+            .into_iter()
+            .partition(|(identifier, object)| object.patched.is_none() && placed.contains(identifier));
+        let mut found = Found {
+            unresolved: unresolved.len(),
+            ..Default::default()
+        };
         let mut paths = Vec::new();
-        for (_, fields) in self.media.iter().filter(|(identifier, _)| placed.contains(identifier)) {
+        let messages = certain.iter().flat_map(|(_, object)| &object.messages);
+        for fields in messages.filter_map(|message| message.media.as_ref()) {
             let mut absent = 0usize;
             for named in fields {
                 let mut resolved = false;
@@ -317,7 +395,7 @@ impl Objects {
         let mut seen = HashSet::new();
         paths.retain(|path| seen.insert(*path));
         found.paths = paths.into_iter().cloned().collect();
-        Ok(found)
+        found
     }
 }
 
@@ -337,12 +415,15 @@ fn package_files(
     budget: &mut SecurityBudget,
 ) -> Result<HashMap<u64, DataFile>> {
     let mut files = HashMap::new();
-    for_each_object(metadata, budget, |_, message, payload, budget| {
-        if message.object_type != PACKAGE_METADATA_TYPE {
-            return Ok(());
+    for_each_record(metadata, budget, |record, budget| {
+        let mut entries = Vec::new();
+        for (message, payload) in &record.messages {
+            if message.object_type == PACKAGE_METADATA_TYPE {
+                let package = parse_proto_fields(payload, budget)?;
+                entries.extend(field_bytes(&package, field::PACKAGE_DATA));
+            }
         }
-        let package = parse_proto_fields(payload, budget)?;
-        for data in field_bytes(&package, field::PACKAGE_DATA) {
+        for data in entries {
             let info = parse_proto_fields(data, budget)?;
             let Some(identifier) = field_varint(&info, field::DATA_IDENTIFIER) else {
                 continue;
@@ -371,21 +452,28 @@ fn package_files(
     Ok(files)
 }
 
-/// Call `visit` with the identifier, header and payload of every object in a decoded IWA stream.
-fn for_each_object(
+/// Call `visit` with every record of a decoded IWA stream.
+fn for_each_record(
     data: &[u8],
     budget: &mut SecurityBudget,
-    mut visit: impl FnMut(u64, &IwaMessageInfo, &[u8], &mut SecurityBudget) -> Result<()>,
+    mut visit: impl FnMut(Record<'_>, &mut SecurityBudget) -> Result<()>,
 ) -> Result<()> {
     let mut position = 0usize;
     while position < data.len() {
         budget.step()?;
-        let (identifier, _, messages) = parse_iwa_segment_header(data, &mut position, budget)?;
-        for message in messages {
-            let end = checked_end(position, message.payload_length, data.len(), "IWA object payload")?;
-            visit(identifier, &message, &data[position..end], budget)?;
+        let (identifier, should_merge, infos) = parse_iwa_segment_header(data, &mut position, budget)?;
+        let mut messages = Vec::with_capacity(infos.len());
+        for info in infos {
+            let end = checked_end(position, info.payload_length, data.len(), "IWA object payload")?;
+            messages.push((info, &data[position..end]));
             position = end;
         }
+        let record = Record {
+            identifier,
+            should_merge,
+            messages,
+        };
+        visit(record, budget)?;
     }
     Ok(())
 }
