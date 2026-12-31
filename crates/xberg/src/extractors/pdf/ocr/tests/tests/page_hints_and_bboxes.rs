@@ -1667,6 +1667,53 @@ fn heuristically_restructured_ocr_pages_keep_layout_owned_display_math() {
 
 #[cfg(feature = "ocr-pipeline")]
 #[test]
+fn heuristically_restructured_ocr_pages_keep_formulas_and_other_page_headings() {
+    use crate::pdf::structure::types::LayoutHintClass;
+    use crate::types::internal::ElementKind;
+
+    let mut pages = heading_and_list_ocr_pages();
+    pages.swap(0, 1);
+    let equation = &mut pages[0][0];
+    equation.text = "x^2 + y^2 = z^2".to_owned();
+    equation.lines[0].segments[0].text.clone_from(&equation.text);
+    equation.is_formula = true;
+    equation.layout_class = Some(LayoutHintClass::Formula);
+
+    for explicit_furniture_filter in [false, true] {
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            content_filter: explicit_furniture_filter.then(|| crate::core::config::ContentFilterConfig {
+                strip_repeating_text: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let document = heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &config)
+            .expect("a formula on the first page must not veto reconstruction of the second page");
+        let roles: Vec<_> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element.kind {
+                ElementKind::Formula => Some(("formula", element.page, element.text.as_str())),
+                ElementKind::Heading { .. } if element.text == "ANNUAL REPORT OVERVIEW" => {
+                    Some(("heading", element.page, element.text.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            roles,
+            [
+                ("formula", Some(1), "x^2 + y^2 = z^2"),
+                ("heading", Some(2), "ANNUAL REPORT OVERVIEW"),
+            ],
+            "explicit furniture filter: {explicit_furniture_filter}"
+        );
+    }
+}
+
+#[cfg(feature = "ocr-pipeline")]
+#[test]
 fn heuristically_restructured_ocr_pages_filters_already_classified_pages_when_requested() {
     let mut pages = heading_and_list_ocr_pages();
     pages[0][0].heading_level = Some(1);
