@@ -1,59 +1,99 @@
-name: CI Rust
-
+name: Verify table annotation feature gates
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Signed workflow overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Table annotation feature gate (${{ matrix.profile }})
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5790-wasm-table-annotation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [ocr-wasm, wasm-callers, native-callers]
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Require exact candidate and workflow overlay
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse HEAD^1)" = 3c06f9e261b4584633b880e83ecccb8054c2b7ad
+          test "$(git rev-parse 'HEAD^1^{tree}')" = f56955578bfc81464d05f8514291229391bd3ffb
+          test "$(git rev-parse HEAD~2)" = 04834bf5d756c8a8560b2cf8d8ed0e148ab79361
+          test "$(git diff --name-only HEAD~2 HEAD^1)" = crates/xberg/src/types/tables.rs
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5790-wasm-table-annotation-${{ matrix.profile }}
+          target: ${{ matrix.profile != 'native-callers' && 'wasm32-unknown-unknown' || '' }}
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - uses: xberg-io/actions/install-wasi-sdk@v1
+        if: matrix.profile != 'native-callers'
+      - name: Prove the existing warning and check the supported caller profiles
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          export RUSTFLAGS="${RUSTFLAGS:-} -D warnings"
+          file=crates/xberg/src/types/tables.rs
+          base=04834bf5d756c8a8560b2cf8d8ed0e148ab79361
+          target=()
+          if [[ "$PROFILE" != native-callers ]]; then
+            test -d "$WASI_SYSROOT"
+            rustup target list --installed | grep -Fx wasm32-unknown-unknown
+            target=(--target wasm32-unknown-unknown)
+          fi
+          check() {
+            local features=$1
+            cargo check --locked -p xberg --no-default-features --features "$features" --lib "${target[@]}" --message-format=json
+          }
+          good() {
+            local features=$1
+            local output="$RUNNER_TEMP/annotations-$features.jsonl"
+            check "$features" > "$output"
+            jq -se '[.[]|select(.reason=="compiler-artifact" and .target.name=="xberg" and (.target.src_path|endswith("/crates/xberg/src/lib.rs")))]|length==1' "$output"
+            printf 'features=%s artifact=1 status=passed\n' "$features"
+          }
+          case "$PROFILE" in
+            ocr-wasm)
+              git show "$base:$file" > "$file"
+              status=0
+              check pdf,ocr-wasm > "$RUNNER_TEMP/annotation-baseline.jsonl" || status=$?
+              test "$status" = 101
+              jq -se '[.[]|select(.reason=="compiler-message" and .message.level=="error" and .message.code.code=="dead_code" and (.message.message|contains("drop_stale_cell_annotations")))]|length==1' "$RUNNER_TEMP/annotation-baseline.jsonl"
+              git show "HEAD:$file" > "$file"
+              cmp --silent "$file" <(git show "HEAD:$file")
+              good pdf,ocr-wasm
+              ;;
+            wasm-callers)
+              good pdf,ocr-wasm,redaction
+              good pdf,ocr-wasm,translation
+              ;;
+            native-callers)
+              good pdf,ocr,tokio-runtime
+              ;;
+            *) exit 1 ;;
+          esac
