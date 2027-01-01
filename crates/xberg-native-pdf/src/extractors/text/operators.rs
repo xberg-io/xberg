@@ -753,6 +753,13 @@ impl<'doc> TextExtractor<'doc> {
                     && let Some(mut buffer) = self.tj_span_buffer.take()
                 {
                     if buffer.is_empty() && buffer.accumulated_width == 0.0 {
+                        // An empty show can have made the buffer before the text state changed. ~keep
+                        buffer = TjBuffer::new_with_provenance_cache(
+                            self.state_stack.current(),
+                            self.current_mcid,
+                            self.cached_current_font.clone(),
+                            &self.font_provenance_cache,
+                        );
                         self.continue_tracking_seam(&mut buffer);
                     }
                     self.tj_span_buffer = Some(buffer);

@@ -380,21 +380,24 @@ fn should_split_once_when_two_matrices_set_the_same_place() {
     }
 }
 
-/// Text raised by a whole em does not go on the word that ends below it.
+/// Text raised by a whole em does not go on the word that ends below it, also when a show of nothing
+/// comes before the rise.
 #[test]
 fn should_keep_a_raised_two_letter_word_whole_over_the_end_of_a_word() {
-    let mut font = create_test_font();
-    font.widths = Some(vec![500.0; 95]);
-    font.first_char = Some(32);
-    font.last_char = Some(126);
-    let mut extractor = TextExtractor::new();
-    extractor.add_font("F1".to_string(), font);
-    let stream = "BT /F1 10 Tf 0 Ts 1 0 0 1 72 700 Tm 0 Tc (rive) Tj ET \
-                  BT /F1 10 Tf 10 Ts 1 0 0 1 92 700 Tm 3.6 Tc (of) Tj ET";
-    let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
-    let text: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
-    let text = text.join("|");
-    assert!(text.contains("of") && !text.contains("o f"), "{text}");
+    for raised in ["10 Ts 1 0 0 1 92 700 Tm", "1 0 0 1 92 700 Tm () Tj 10 Ts"] {
+        let mut font = create_test_font();
+        font.widths = Some(vec![500.0; 95]);
+        font.first_char = Some(32);
+        font.last_char = Some(126);
+        let mut extractor = TextExtractor::new();
+        extractor.add_font("F1".to_string(), font);
+        let stream =
+            format!("BT /F1 10 Tf 0 Ts 1 0 0 1 72 700 Tm 0 Tc (rive) Tj ET BT /F1 10 Tf {raised} 3.6 Tc (of) Tj ET");
+        let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+        let text: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+        let text = text.join("|");
+        assert!(text.contains("of") && !text.contains("o f"), "{raised}: {text}");
+    }
 }
 
 /// A `TJ` array at the end of the glyph shows that its spacing is no gap, as a `Tj` does.
@@ -514,8 +517,10 @@ fn should_take_back_the_spacing_of_a_glyph_that_stands_for_three_letters() {
         let span = span.unwrap_or_else(|| panic!("{next}: {spans:?}"));
         let width: f32 = span.char_widths[..letters.len()].iter().sum();
         assert!((width - expected).abs() < 0.05, "{next}: {span:?}");
-        let (second, third) = (span.char_widths[5], span.char_widths[6]);
-        assert!((second - third).abs() < 0.01, "{next}: {:?}", span.char_widths);
+        let letter = (expected - 20.0) / 3.0;
+        for width in &span.char_widths[4..7] {
+            assert!((width - letter).abs() < 0.02, "{next}: {:?}", span.char_widths);
+        }
     }
 }
 
