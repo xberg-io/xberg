@@ -1,59 +1,115 @@
-name: CI Rust
+name: Dart named-config snippet runtime proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact tree of the signed proof commit
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  PRODUCT: 684d323f4bd51fdd631b25cd04fc47df3caa2800
+  PRODUCT_TREE: 65048d1c4bc668423d624ae7d8d0833a53e8eba8
+  ORT_VERSION: "1.32.0"
+  BUILD_PROFILE: ci
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  RUST_MIN_STACK: "16777216"
+  DART_SUPPRESS_ANALYTICS: "true"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  dart-runtime:
+    name: Run four generated Dart snippets
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact signed product projection and proof files
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          test "$GITHUB_REPOSITORY" = xberg-io/xberg
+          test "$GITHUB_REF" = refs/heads/proof/5813-dart-runtime-684
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree_pattern='^[0-9a-f]{40}$'
+          [[ "$PROOF_TREE" =~ $tree_pattern ]]
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/proof-5813-dart-snippets.py > "$RUNNER_TEMP/5813-proof-paths"
+          git diff --name-only "$PRODUCT" HEAD | diff -u "$RUNNER_TEMP/5813-proof-paths" -
+          printf '%s  %s\n' ee86bc66004b06316af258b4ae7c6dd6ca91dcf0d87dfcf294d08ca8f9f6d4cf scripts/ci/proof-5813-dart-snippets.py | sha256sum --check --status
+          python3 scripts/ci/proof-5813-dart-snippets.py --repo "$GITHUB_WORKSPACE"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5813-dart-runtime-x86
+          target: x86_64-unknown-linux-gnu
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: proof-5813-dart-runtime
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: "3.14.5"
+
+      - name: Build the Dart package's native library from the pinned source
+        run: |
+          unset ALEF_FRB_REGENERATE_ON_BUILD
+          native_target="$RUNNER_TEMP/5813-native-target"
+          log="$RUNNER_TEMP/5813-native-build.log"
+          if ! CARGO_TARGET_DIR="$native_target" cargo build --locked --release -p xberg-dart > "$log" 2>&1; then
+            echo "proof5813 native_build=failed"
+            { grep -oE '^error\[E[0-9]{4}\]' "$log" || true; } | sort | uniq -c
+            exit 1
+          fi
+          library="$native_target/release/libxberg_dart.so"
+          test -s "$library"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          echo "DART_PROOF_NATIVE=$library" >> "$GITHUB_ENV"
+          echo "proof5813 native_build=passed"
+
+      - name: Run the pinned snippets against the native library and fixture server
+        run: |
+          native_dir="$(dirname "$DART_PROOF_NATIVE")"
+          export LD_LIBRARY_PATH="$native_dir:${ORT_LIB_LOCATION:-}:/usr/local/lib:${LD_LIBRARY_PATH:-}"
+          python3 scripts/ci/proof-5813-dart-snippets.py --repo "$GITHUB_WORKSPACE"
+          log="$RUNNER_TEMP/5813-runtime.log"
+          set +e
+          bash scripts/e2e/run-with-mock-server.sh python3 scripts/ci/proof-5813-dart-snippets.py \
+            --repo "$GITHUB_WORKSPACE" --library "$DART_PROOF_NATIVE" > "$log" 2>&1
+          rc=$?
+          set -e
+          grep -E '^proof5813 (case=api_[a-z_]+ source_blob=[0-9a-f]{40} fixture_blob=[0-9a-f]{40} emitted_sha256=[0-9a-f]{64}|native_sha256=[0-9a-f]{64}|sdk=3\.14\.5 lock_unchanged=1 local_xberg=1|execution=api_[a-z_]+(-negative)? (exit=-?[0-9]+ endpoint_substitutions=[01] mock_requests=[0-9]+ result_match=[01] result_mismatch=[01] qualified=[01]|timeout=1 qualified=0)|positives=[0-4]/4 negative=[01]/1)$' "$log" || true
+          printf 'proof5813 runner_exit=%d\n' "$rc"
+          test "$rc" -eq 0
+          test "$(grep -c '^proof5813 execution=' "$log")" -eq 5
+          test "$(grep -Fxc 'proof5813 positives=4/4 negative=1/1' "$log")" -eq 1
