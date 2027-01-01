@@ -11040,6 +11040,16 @@ fn append_recognized_tables(
             table.ocr_read =
                 crate::types::TableOcrRead::recognized_layout(word_rows).with_cell_words(outcome.cell_words_at(index));
         }
+        #[cfg(all(feature = "pdf", feature = "ocr"))]
+        crate::extraction::derive::proof_5749_grid(
+            if sidecar.is_some() {
+                "layout_sidecar"
+            } else {
+                "layout_no_sidecar"
+            },
+            index,
+            &table,
+        );
         page_index += 1;
         if let Some(mut sidecar) = sidecar {
             sidecar.table = table.clone();

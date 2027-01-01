@@ -120,6 +120,36 @@ pub(crate) fn backfill_public_tables(result: &mut ExtractedDocument) {
     }
 }
 
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "layout-detection"))]
+pub(crate) fn proof_5749_grid(stage: &str, slot: usize, table: &Table) {
+    if std::env::var_os("XBERG_PROOF_5749_PUBLISHERS").is_none() {
+        return;
+    }
+    use sha2::{Digest, Sha256};
+
+    let origin = if table.ocr_read.layout_words().is_some() {
+        "layout"
+    } else if table.ocr_read.backend_read().is_some() {
+        "backend"
+    } else {
+        "unattributed"
+    };
+    let frame = table
+        .bounding_box
+        .map(|bbox| [bbox.x0, bbox.y0, bbox.x1, bbox.y1].map(f64::to_bits));
+    let Ok(data) = serde_json::to_vec(&(table.page_number, frame, &table.cells)) else {
+        return;
+    };
+    let digest = hex::encode(Sha256::digest(data));
+    let rows = table.cells.len();
+    let cols = table.cells.iter().map(Vec::len).max().unwrap_or_default();
+    let framed = frame.is_some();
+    eprintln!(
+        "proof5749 stage={stage} slot={slot} page={} rows={rows} cols={cols} framed={framed} origin={origin} sha={digest}",
+        table.page_number
+    );
+}
+
 /// Drop the OCR read that each table carries to the page assembly, which is over here. A table of a
 /// prebuilt page and its equal in `doc.tables` both lose it, so they still compare equal. ~keep
 fn drop_table_reads(doc: &mut InternalDocument) {
@@ -1428,6 +1458,10 @@ fn derive(
         pages::adopt_canonical_ocr_headings(&mut doc);
     }
     resolve_relationships(&mut doc);
+    #[cfg(all(feature = "pdf", feature = "ocr", feature = "layout-detection"))]
+    for (slot, table) in doc.tables.iter().enumerate() {
+        proof_5749_grid("typed_document", slot, table);
+    }
     drop_table_reads(&mut doc);
     // Before the pages copy the tables. ~keep
     crate::rendering::table_math::drop_invalid_cell_annotations(&mut doc.tables);
@@ -1574,12 +1608,24 @@ fn derive(
         has_document_structure = document.is_some(),
         "derivation pipeline complete"
     );
+    let tables = share_tables_with_pages(doc.tables, pages.as_deref());
+    #[cfg(all(feature = "pdf", feature = "ocr", feature = "layout-detection"))]
+    {
+        for (slot, table) in tables.iter().enumerate() {
+            proof_5749_grid("final_document", slot, table);
+        }
+        for page in pages.iter().flatten() {
+            for (slot, table) in page.tables.iter().enumerate() {
+                proof_5749_grid("final_page", slot, table);
+            }
+        }
+    }
     ExtractedDocument {
         content,
         mime_type,
         metadata,
         extraction_method,
-        tables: share_tables_with_pages(doc.tables, pages.as_deref()),
+        tables,
         images,
         pages: pages.unwrap_or_default(),
         ocr_elements: ocr_elements.unwrap_or_default(),
