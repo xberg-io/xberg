@@ -2108,6 +2108,15 @@ fn tracking_em(char_space: f32, font_size: f32) -> Option<f32> {
     em.is_finite().then_some(em)
 }
 
+/// The text rise (`Ts`) in em, or 0 when the font size gives no usable em. ~keep
+fn text_rise_em(state: &crate::content::graphics_state::GraphicsState) -> f32 {
+    if state.font_size > 0.0 {
+        state.text_rise / state.font_size
+    } else {
+        0.0
+    }
+}
+
 /// Widen the last glyph by `advance`, which the `letters` it stands for share. ~keep
 fn widen_last_glyph(char_widths: &mut [f32], advance: f32, letters: usize) {
     for width in char_widths.iter_mut().rev().take(letters) {
@@ -2256,11 +2265,7 @@ impl TjBuffer {
             rotation_degrees,
             mirrored: run_is_mirrored(&combined),
             wmode: state.text_wmode,
-            text_rise: if state.font_size > 0.0 {
-                state.text_rise / state.font_size
-            } else {
-                0.0
-            },
+            text_rise: text_rise_em(state),
             render_mode: state.render_mode,
             invisible: paints_invisible_text(state),
             pullback: 0.0,
@@ -2460,18 +2465,13 @@ impl TjBuffer {
     /// start is unchanged, so the run can go on without a span of its own. The font and the writing mode
     /// need no comparison: `Tf` and `Q` flush the run before they change either. ~keep
     fn continues_under(&self, state: &crate::content::graphics_state::GraphicsState) -> bool {
-        let text_rise = if state.font_size > 0.0 {
-            state.text_rise / state.font_size
-        } else {
-            0.0
-        };
         self.fill_color_rgb == state.fill_color_rgb
             && self.char_space == state.char_space
             && self.word_space == state.word_space
             && self.horizontal_scaling == state.horizontal_scaling
             && self.render_mode == state.render_mode
             && self.invisible == paints_invisible_text(state)
-            && self.text_rise == text_rise
+            && self.text_rise == text_rise_em(state)
     }
 
     /// Push one width for each output letter of a code, so `char_widths` and the text stay equal in length.

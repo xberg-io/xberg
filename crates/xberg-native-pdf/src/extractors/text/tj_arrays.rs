@@ -279,7 +279,12 @@ impl<'doc> TextExtractor<'doc> {
         pen.e += lead * pen.a;
         pen.f += lead * pen.b;
         let (along, _, scale) = self.baseline_reach(run.start_matrix, pen);
-        run.settle_taken_back_tracking(along / scale);
+        // A raised or lowered string does not show where the run ends. ~keep
+        if run.text_rise == text_rise_em(self.state_stack.current()) {
+            run.settle_taken_back_tracking(along / scale);
+        } else {
+            run.restore_taken_back_tracking();
+        }
         self.tj_span_buffer = Some(run);
     }
 

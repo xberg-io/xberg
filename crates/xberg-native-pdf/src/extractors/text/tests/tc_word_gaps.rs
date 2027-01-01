@@ -518,3 +518,17 @@ fn should_take_back_the_spacing_of_a_glyph_that_stands_for_three_letters() {
         assert!((second - third).abs() < 0.01, "{next}: {:?}", span.char_widths);
     }
 }
+
+/// A raised string from an array does not show where the run below it ends.
+#[test]
+fn should_keep_the_spacing_of_a_run_before_a_raised_array() {
+    for (rise, width) in [("1 Ts", 37.2), ("-1 Ts", 37.2), ("0 Ts", 33.6)] {
+        let run = "0 Tc (rive) Tj 0.36 Tc (rb) Tj";
+        let next = format!("{rise} 0 Tc [(ank)] TJ");
+        let [spans, _] = spans_at_the_end_of(run, 105.6, "10 0 0 10", &next);
+        let span = spans.iter().find(|span| span.text.starts_with("river b"));
+        let span = span.unwrap_or_else(|| panic!("{rise}: {spans:?}"));
+        let widths: f32 = span.char_widths[..7].iter().sum();
+        assert!((widths - width).abs() < 0.05, "{rise}: {span:?}");
+    }
+}
