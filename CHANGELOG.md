@@ -797,6 +797,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **ocr:** a photo keeps the text that its second, enlarged read finds. In native builds with the `ocr` feature, a few marks misread from the background no longer discard that read when the first one found next to no words, so for example a photographed package or receipt returns its printed words instead of noise (#5204).
 - **pdf:** a page drawn for OCR keeps the characters that the font of the machine does not have. When a PDF names a font without embedding it, a character missing from the substitute font is drawn with the bundled DejaVu Sans; it used to be left blank, so OCR lost it without a warning. (#5998)
 - **pptx:** numeric chart value caches with no point records contribute no separators to slide text. Category slots and blank positions in populated series are preserved.
 - **ocr:** Healthy scan retries attach list markers without reordering body words. Cached Tesseract reads use a new schema so earlier retries do not hide the fix. (#5740)
@@ -870,6 +871,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** element-based results of plain-text extraction carry headings and lists again. (#961)
 - **pdf:** the `pdfium` backend no longer returns U+FFFE where a line ends in a hyphen. Line-end hyphens follow the same policy as the native backend: a word split over two lines is joined (`exam-` / `ple` reads `example`), a known compound or one the document writes mid-line keeps its hyphen, and in other cases the hyphen and line break stay. This also covers pages read under a top or bottom margin, where the hyphen was dropped. A compound that is not recognised and breaks at its hyphen between two lowercase parts is joined, as in the native backend (#4902).
 - **pdf:** a soft hyphen the page shows as a hyphen, such as in a part number or a date, is no longer deleted.
+- **pdf:** plain text and table cells keep the hyphen of a compound that wraps at a soft hyphen when it is a known compound or one the same page (or cell) also prints inside a line: `long-` / `term` reads `long-term`, not `longterm`. A word split by a soft hyphen is still joined (#6193).
 - **pdf:** words in a right-to-left table cell are no longer joined in reverse order.
 - **pdf:** right-to-left text set in two columns reads its right column first; the letters of the columns decide, so a left-to-right block on a right-to-left page still reads its left column first.
 - **pdf:** text turned a quarter turn inside a ruled table stays in the cell it is drawn in and reads along its own baseline, so landscape tables and upright column headers are no longer scattered across columns.

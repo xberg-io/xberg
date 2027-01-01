@@ -37,6 +37,8 @@ mod page_result_accounting;
 mod paragraph_filtering;
 #[path = "pages/primary_tables.rs"]
 mod primary_tables;
+#[path = "pages/public_read_artifacts.rs"]
+mod public_read_artifacts;
 #[path = "pages/selected_read_frame.rs"]
 mod selected_read_frame;
 #[path = "pages/selected_read_preparation.rs"]
@@ -466,36 +468,23 @@ impl PageOcrContext<'_> {
             paint_retention.insert(page_idx, retained);
         }
 
-        if !ocr_result.ocr_elements.is_empty() {
-            let layout_height = page_read_frame.map_or(encoded_batch[offset].3, |(_, height)| height);
-            let elems = &mut ocr_result.ocr_elements;
-            let public_elements = {
-                let (public_elements, outcome) = public_ocr_elements_for_pdf_page(
-                    elems,
-                    base_ocr_config,
-                    document_page_number,
-                    layout_height,
-                    page_margins,
-                );
-                if outcome.missing_geometry && !public_elements.is_empty() {
-                    crate::core::diagnostics::push_warning_deduped(
-                        &mut margin_filter_warnings,
-                        ocr_margin_filter_capability_warning(),
-                    );
-                }
-                public_elements
-            };
-            all_ocr_elements.extend(public_elements);
-        }
-
-        for mut formula in std::mem::take(&mut ocr_result.formulas) {
-            formula.page = Some(document_page_number);
-            if let Some((doc, _, _)) = lazy_pdf_render_state.as_ref() {
-                let (w, h) = (encoded_batch[offset].2, encoded_batch[offset].3);
-                formula_bbox_to_page_points(&mut formula, doc, page_idx, Some(&ocr_result.metadata), w, h);
-            }
-            accumulated_formulas.push(formula);
-        }
+        public_read_artifacts::publish(
+            &mut ocr_result,
+            base_ocr_config,
+            public_read_artifacts::Page {
+                index: page_idx,
+                number: document_page_number,
+                margins: page_margins,
+                processed_raster: page_read_frame,
+                render_raster: (encoded_batch[offset].2, encoded_batch[offset].3),
+                native_render: lazy_pdf_render_state.as_ref(),
+            },
+            public_read_artifacts::Output {
+                elements: &mut all_ocr_elements,
+                formulas: &mut accumulated_formulas,
+                margin_warnings: &mut margin_filter_warnings,
+            },
+        );
 
         let fallback = embedded_image_recovery::read(
             &ocr_result.content,
