@@ -24,8 +24,9 @@ platforms). The Rust crate texts are collected from the same graphs `cargo deny`
 ## HEIF / HEIC / AVIF
 
 HEIF-family input and HEIF output go through [heifer](https://crates.io/crates/heifer), a pure Rust
-decoder and encoder (MIT OR Apache-2.0) listed with the other Rust crates below. No published
-artifact links or ships a native HEIF, HEVC or AV1 codec library.
+decoder and encoder (MIT OR Apache-2.0) listed with the other Rust crates below. AVC-coded HEIF
+images are decoded by [xberg-rust-h264](https://crates.io/crates/xberg-rust-h264), pure Rust as well (MIT OR
+Apache-2.0). No published artifact links or ships a native HEIF, HEVC, AVC or AV1 codec library.
 
 ## libwpd + librevenge (WordPerfect) — MPL-2.0
 

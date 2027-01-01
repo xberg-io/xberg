@@ -11258,6 +11258,7 @@ dependencies = [
  "hayro-jbig2",
  "hayro-jpeg2000",
  "heifer",
+ "heifer-isobmff",
  "hex",
  "hf-hub",
  "html-escape",
@@ -11371,6 +11372,7 @@ dependencies = [
  "xberg-model2vec",
  "xberg-native-pdf",
  "xberg-paddle-ocr",
+ "xberg-rust-h264",
  "xberg-tesseract",
  "yaml_serde",
  "zeroize",
@@ -11642,6 +11644,12 @@ dependencies = [
  "tracing",
  "xberg",
 ]
+
+[[package]]
+name = "xberg-rust-h264"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a7457a9ddf93d3a76b67912f5ffad8cf8a114e52ccfaf2210f4d1e70a90c3eb"
 
 [[package]]
 name = "xberg-swift"
