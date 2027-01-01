@@ -58,9 +58,18 @@ pub(super) fn keep_marks_at_their_letter(spans: &mut Vec<TextSpan>) {
 
     let mut marks: Vec<Vec<usize>> = vec![Vec::new(); spans.len()];
     let mut moved = vec![false; spans.len()];
-    for pair in drawn.windows(2) {
-        let (accent, letter) = (pair[0], pair[1]);
-        if accent < letter && stands_over(&spans[accent], &spans[letter]) {
+    for (place, &accent) in drawn.iter().enumerate() {
+        // An accent is drawn right before or right after its letter. Between two letters that it both overlaps,
+        // nothing shows which one it belongs to. ~keep
+        let before = place.checked_sub(1).map(|place| drawn[place]);
+        let after = drawn.get(place + 1).copied();
+        let mut letters = before
+            .into_iter()
+            .chain(after)
+            .filter(|&letter| stands_over(&spans[accent], &spans[letter]));
+        if let (Some(letter), None) = (letters.next(), letters.next())
+            && accent < letter
+        {
             marks[letter].push(accent);
             moved[accent] = true;
         }
@@ -102,13 +111,12 @@ pub(super) fn keep_marks_at_their_letter(spans: &mut Vec<TextSpan>) {
         }
     }
     let mut taken: Vec<Option<TextSpan>> = std::mem::take(spans).into_iter().map(Some).collect();
-    for index in 0..taken.len() {
-        if moved[index] {
-            continue;
-        }
-        spans.extend(taken[index].take());
-        for &mark in &marks[index] {
-            spans.extend(taken[mark].take());
+    for (index, _) in moved.iter().enumerate().filter(|(_, moved)| !**moved) {
+        // A mark can hold marks of its own, such as the hat of a lowered letter. ~keep
+        let mut pending = vec![index];
+        while let Some(piece) = pending.pop() {
+            spans.extend(taken[piece].take());
+            pending.extend(marks[piece].iter().rev());
         }
     }
 }
@@ -466,29 +474,54 @@ mod tests {
         );
     }
 
-    /// The hat overlaps both letters, and the order of drawing shows that it belongs to the second one.
+    /// The hat overlaps both letters but is drawn next to the second one only.
     #[test]
     fn a_hat_between_two_letters_follows_the_letter_it_is_drawn_with() {
+        let mut spans = drawn(vec![
+            (4, span("\u{2c6}", 204.0, 703.0, 5.0, SIZE)),
+            (1, span("f", 200.0, 700.0, 7.0, SIZE)),
+            (3, span("g", 206.0, 700.0, 7.0, SIZE)),
+            (2, span("denotes the value", 216.0, 700.0, 90.0, SIZE)),
+        ]);
+        keep_marks_at_their_letter(&mut spans);
+        assert_eq!(texts(&spans), ["f", "g", "\u{2c6}", "denotes the value"]);
+    }
+
+    /// The hat overlaps both letters and is drawn between them, so nothing shows where it belongs.
+    #[test]
+    fn a_hat_drawn_between_the_two_letters_it_overlaps_stays_in_place() {
         let mut spans = drawn(vec![
             (2, span("\u{2c6}", 204.0, 703.0, 5.0, SIZE)),
             (1, span("f", 200.0, 700.0, 7.0, SIZE)),
             (3, span("g", 206.0, 700.0, 7.0, SIZE)),
         ]);
         keep_marks_at_their_letter(&mut spans);
-        assert_eq!(texts(&spans), ["f", "g", "\u{2c6}"]);
+        assert_eq!(texts(&spans), ["\u{2c6}", "f", "g"]);
     }
 
-    /// The hat overlaps both letters but is drawn with neither, so nothing shows where it belongs.
+    /// The upper of two accents stands over the lower one, so it follows the letter with it.
     #[test]
-    fn a_hat_drawn_with_neither_of_two_letters_stays_in_place() {
+    fn two_stacked_accents_both_follow_their_letter() {
         let mut spans = drawn(vec![
-            (3, span("\u{2c6}", 204.0, 703.0, 5.0, SIZE)),
-            (1, span("f", 200.0, 700.0, 7.0, SIZE)),
-            (2, span("g", 206.0, 700.0, 7.0, SIZE)),
-            (4, span("denotes the value", 216.0, 700.0, 90.0, SIZE)),
+            (1, span("\u{2c6}", 110.0, 706.0, 2.0, SIZE)),
+            (2, span("\u{2dc}", 110.0, 703.0, 2.0, SIZE)),
+            (3, span("x", 108.0, 700.0, 6.0, SIZE)),
         ]);
         keep_marks_at_their_letter(&mut spans);
-        assert_eq!(texts(&spans), ["\u{2c6}", "f", "g", "denotes the value"]);
+        assert_eq!(texts(&spans), ["x", "\u{2dc}", "\u{2c6}"]);
+    }
+
+    /// A hat drawn between two other pieces of text is not drawn with the letter it stands over.
+    #[test]
+    fn a_hat_drawn_apart_from_its_letter_stays_in_place() {
+        let mut spans = drawn(vec![
+            (3, span("\u{2c6}", 201.0, 703.0, 5.0, SIZE)),
+            (1, span("f", 200.0, 700.0, 7.0, SIZE)),
+            (2, span("is not", 212.0, 700.0, 30.0, SIZE)),
+            (4, span("the value", 246.0, 700.0, 60.0, SIZE)),
+        ]);
+        keep_marks_at_their_letter(&mut spans);
+        assert_eq!(texts(&spans), ["\u{2c6}", "f", "is not", "the value"]);
     }
 
     /// The middle of the text lies inside the left column, whose lines are in two pieces. The gutter is a word space.
