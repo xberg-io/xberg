@@ -1,6 +1,41 @@
 //! OCR pipeline stage execution and result selection.
 
 use super::*;
+#[cfg(feature = "ocr-pipeline")]
+use tracing::Instrument;
+
+#[cfg(feature = "ocr-pipeline")]
+#[derive(Clone, Copy)]
+struct Proof6090Attempt {
+    id: u64,
+    span_id: u64,
+}
+
+#[cfg(feature = "ocr-pipeline")]
+#[derive(Default)]
+struct BlankGateProof {
+    skip: bool,
+    prefix: bool,
+    blank_text: bool,
+    blank_pages: bool,
+    no_stage_tables: bool,
+    no_stage_elements: bool,
+    no_stage_formulas: bool,
+    no_stage_failures: bool,
+    raster: BlankAutomaticPaddleRasterCheck,
+}
+
+#[cfg(feature = "ocr-pipeline")]
+fn proof6090_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| matches!(std::env::var("XBERG_PROOF_6090_ATTEMPT_TRACE").as_deref(), Ok("1")))
+}
+
+#[cfg(feature = "ocr-pipeline")]
+fn next_proof6090_attempt() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 #[cfg(feature = "ocr-pipeline")]
 pub(super) async fn run_pipeline_stage_loop<'a>(
@@ -103,7 +138,36 @@ pub(super) async fn run_pipeline_stage_loop<'a>(
         });
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let unread_before = stop_token.and_then(crate::cancellation::CancellationToken::first_unread_page);
-        let result = Box::pin(extract_with_ocr_for_page(
+        let proof_attempt = proof6090_enabled().then(|| {
+            let id = next_proof6090_attempt();
+            let span = tracing::info_span!(
+                target: "xberg::proof6090",
+                "proof6090_attempt",
+                attempt_id = id,
+                stage_position,
+                page = inputs.page_index_offset + 1,
+                backend = %stage.backend,
+            );
+            let span_id = span.id().map(|span_id| span_id.into_u64()).unwrap_or_default();
+            tracing::info!(
+                target: "xberg::proof6090",
+                event = "pipeline_stage_start",
+                attempt_id = id,
+                attempt_span_id = span_id,
+                stage_position,
+                page = inputs.page_index_offset + 1,
+                backend = %stage.backend,
+                priority = stage.priority,
+                first_requested,
+                automatic_paddle = plan.automatic_paddle,
+                prior_best_result = state.best_result.is_some(),
+                prior_stage_failures = state.stage_failures.len(),
+                prior_unavailable_backends = state.unavailable_backends.len(),
+                "Proof 6090 pipeline stage attempt started"
+            );
+            (Proof6090Attempt { id, span_id }, span)
+        });
+        let extraction = Box::pin(extract_with_ocr_for_page(
             inputs.content,
             inputs.images,
             #[cfg(feature = "layout-detection")]
@@ -116,17 +180,34 @@ pub(super) async fn run_pipeline_stage_loop<'a>(
             page_ocr_hints,
             inputs.page_index_offset,
             inputs.detached_page,
-        ))
-        .await;
+        ));
+        let result = if let Some((_, span)) = proof_attempt.as_ref() {
+            extraction.instrument(span.clone()).await
+        } else {
+            extraction.await
+        };
 
         match result {
             Ok(output) => {
+                if let Some((attempt, _)) = proof_attempt.as_ref() {
+                    tracing::info!(
+                        target: "xberg::proof6090",
+                        event = "pipeline_stage_returned",
+                        attempt_id = attempt.id,
+                        attempt_span_id = attempt.span_id,
+                        stage_position,
+                        page = inputs.page_index_offset + 1,
+                        backend = %stage.backend,
+                        "Proof 6090 pipeline stage returned OCR output"
+                    );
+                }
                 if let Some(output) = select_pipeline_stage(
                     plan,
                     state,
                     stage_position,
                     output,
                     stage_page_failures,
+                    proof_attempt.as_ref().map(|(attempt, _)| *attempt),
                     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
                     unread_before,
                 )? {
@@ -134,6 +215,19 @@ pub(super) async fn run_pipeline_stage_loop<'a>(
                 }
             }
             Err(failed_stage) => {
+                if let Some((attempt, _)) = proof_attempt.as_ref() {
+                    tracing::info!(
+                        target: "xberg::proof6090",
+                        event = "pipeline_stage_failed",
+                        attempt_id = attempt.id,
+                        attempt_span_id = attempt.span_id,
+                        stage_position,
+                        page = inputs.page_index_offset + 1,
+                        backend = %stage.backend,
+                        error_category = failed_stage.error.pdf_ocr_trace_category(),
+                        "Proof 6090 pipeline stage failed"
+                    );
+                }
                 if sparse_trial
                     || matches!(failed_stage.error, crate::XbergError::Cancelled)
                     || crate::extraction::derive::is_invalid_public_ocr_document(&failed_stage.error)
@@ -177,6 +271,7 @@ fn select_pipeline_stage<'a>(
     stage_position: usize,
     output: page_ocr::PageOcrOutput,
     stage_page_failures: &mut Vec<crate::types::OcrPageFailure>,
+    proof_attempt: Option<Proof6090Attempt>,
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))] unread_before: Option<u32>,
 ) -> OcrRunResult<Option<OcrPipelineOutput>> {
     let inputs = plan.inputs;
@@ -268,15 +363,85 @@ fn select_pipeline_stage<'a>(
         merge_ocr_page_failures(stage_page_failures, stage_doc.ocr_page_failures.clone());
     }
 
-    let skip_automatic_paddle = automatic_paddle
-        && read_evidence.no_admitted_images
-        && text.trim().is_empty()
-        && stage_page_texts.iter().all(|text| text.trim().is_empty())
-        && stage_tables.is_empty()
-        && stage_ocr_elements.is_empty()
-        && stage_formulas.is_empty()
-        && stage_doc.as_ref().is_none_or(|doc| doc.ocr_page_failures.is_empty())
-        && can_skip_blank_automatic_paddle_raster(config.plugins(), inputs.images);
+    let blank_gate = if proof_attempt.is_some() {
+        let blank_text = text.trim().is_empty();
+        let blank_pages = stage_page_texts.iter().all(|text| text.trim().is_empty());
+        let no_stage_tables = stage_tables.is_empty();
+        let no_stage_elements = stage_ocr_elements.is_empty();
+        let no_stage_formulas = stage_formulas.is_empty();
+        let no_stage_failures = stage_doc.as_ref().is_none_or(|doc| doc.ocr_page_failures.is_empty());
+        let raster = inspect_blank_automatic_paddle_raster(config.plugins(), inputs.images, true);
+        let prefix = automatic_paddle
+            && read_evidence.no_admitted_images
+            && blank_text
+            && blank_pages
+            && no_stage_tables
+            && no_stage_elements
+            && no_stage_formulas
+            && no_stage_failures;
+        let skip = prefix && raster.eligible;
+        BlankGateProof {
+            skip,
+            prefix,
+            blank_text,
+            blank_pages,
+            no_stage_tables,
+            no_stage_elements,
+            no_stage_formulas,
+            no_stage_failures,
+            raster,
+        }
+    } else {
+        let skip = automatic_paddle
+            && read_evidence.no_admitted_images
+            && text.trim().is_empty()
+            && stage_page_texts.iter().all(|text| text.trim().is_empty())
+            && stage_tables.is_empty()
+            && stage_ocr_elements.is_empty()
+            && stage_formulas.is_empty()
+            && stage_doc.as_ref().is_none_or(|doc| doc.ocr_page_failures.is_empty())
+            && inspect_blank_automatic_paddle_raster(config.plugins(), inputs.images, false).eligible;
+        BlankGateProof {
+            skip,
+            ..Default::default()
+        }
+    };
+    let skip_automatic_paddle = blank_gate.skip;
+    if let Some(attempt) = proof_attempt {
+        tracing::info!(
+            target: "xberg::proof6090",
+            event = "pipeline_blank_gate",
+            attempt_id = attempt.id,
+            attempt_span_id = attempt.span_id,
+            stage_position,
+            page = inputs.page_index_offset + 1,
+            backend = %stage.backend,
+            automatic_paddle,
+            score,
+            threshold = pipeline.quality_thresholds.pipeline_min_quality,
+            quality_threshold_met = score >= pipeline.quality_thresholds.pipeline_min_quality,
+            original_tesseract_raster = read_evidence.original_tesseract_raster,
+            no_admitted_images = read_evidence.no_admitted_images,
+            blank_gate_prefix = blank_gate.prefix,
+            skip_automatic_paddle = blank_gate.skip,
+            blank_text = blank_gate.blank_text,
+            blank_pages = blank_gate.blank_pages,
+            no_stage_tables = blank_gate.no_stage_tables,
+            no_stage_elements = blank_gate.no_stage_elements,
+            no_stage_formulas = blank_gate.no_stage_formulas,
+            no_stage_failures = blank_gate.no_stage_failures,
+            prior_stage_data = best_result.is_some(),
+            prior_stage_failures = stage_failures.len(),
+            blank_raster_eligible = blank_gate.raster.eligible,
+            blank_raster_singleton = blank_gate.raster.singleton,
+            blank_raster_builtin_paddle = blank_gate.raster.builtin_paddle,
+            blank_raster_supported_format = blank_gate.raster.supported_format,
+            blank_raster_uniform = blank_gate.raster.uniform,
+            blank_raster_width = blank_gate.raster.width,
+            blank_raster_height = blank_gate.raster.height,
+            "Proof 6090 pipeline stage selection decision"
+        );
+    }
     if skip_automatic_paddle
         && config
             .runtime
@@ -341,6 +506,38 @@ fn select_pipeline_stage<'a>(
             threshold = pipeline.quality_thresholds.pipeline_min_quality,
             empty = text.trim().is_empty(),
             "Pipeline: deferring a suspected-noise or empty standalone image read to the later VLM stage"
+        );
+    }
+    if let Some(attempt) = proof_attempt {
+        let quality_threshold_met = score >= pipeline.quality_thresholds.pipeline_min_quality;
+        let selected = (quality_threshold_met && !defer_standalone_read) || (skip_automatic_paddle && !sparse_trial);
+        let selection_reason = if defer_standalone_read {
+            "deferred_to_vlm"
+        } else if quality_threshold_met {
+            "quality_threshold"
+        } else if skip_automatic_paddle && !sparse_trial {
+            "blank_automatic_paddle_raster"
+        } else {
+            "below_quality_threshold"
+        };
+        tracing::info!(
+            target: "xberg::proof6090",
+            event = "pipeline_stage_decision",
+            attempt_id = attempt.id,
+            attempt_span_id = attempt.span_id,
+            stage_position,
+            page = inputs.page_index_offset + 1,
+            backend = %stage.backend,
+            automatic_paddle,
+            score,
+            threshold = pipeline.quality_thresholds.pipeline_min_quality,
+            gate_accepts_stage = selected,
+            selection_reason,
+            output_page_texts = stage_page_texts.len(),
+            output_tables = stage_tables.len(),
+            output_ocr_elements = stage_ocr_elements.len(),
+            output_formulas = stage_formulas.len(),
+            "Proof 6090 pipeline stage decision"
         );
     }
     if (score >= pipeline.quality_thresholds.pipeline_min_quality && !defer_standalone_read)

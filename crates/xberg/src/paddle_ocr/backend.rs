@@ -1917,14 +1917,21 @@ impl PaddleOcrBackend {
             Self::get_or_init_engine_for_family(context, family, Arc::clone(&config), acceleration.as_ref()).await?;
 
         let security_limits = security_limits.clone();
+        let proof_attempt_span = proof6090_trace_enabled().then(proof6090_attempt_span).flatten();
 
         let worker = crate::core::extractor::cacheability::blocking(move || {
-            catch_unwind(std::panic::AssertUnwindSafe(|| {
-                Self::perform_ocr(page, &engine, &config, &security_limits, deskew, ruled_repairs)
-            }))
-            .map_err(|_| {
-                crate::XbergError::inference("paddle-ocr", "PaddleOCR inference panicked (ONNX Runtime error)")
-            })?
+            let run = || {
+                catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    Self::perform_ocr(page, &engine, &config, &security_limits, deskew, ruled_repairs)
+                }))
+                .map_err(|_| {
+                    crate::XbergError::inference("paddle-ocr", "PaddleOCR inference panicked (ONNX Runtime error)")
+                })?
+            };
+            match proof_attempt_span {
+                Some(span) => span.in_scope(run),
+                None => run(),
+            }
         });
         let mut raster = tokio::task::spawn_blocking(worker)
             .await
@@ -2301,6 +2308,10 @@ impl PaddleOcrBackend {
             message: e.to_string(),
             source: Some(Box::new(e)),
         })?;
+        let original_width = img.width();
+        let original_height = img.height();
+        let proof_trace = proof6090_trace_enabled();
+        let original_uniform = proof_trace.then(|| proof6090_uniform_rgb(img.as_raw()));
         let (img, deskew_failure) =
             crate::image::deskew::deskew_paddle_page(deskew, img, retained_source_bytes, security_limits);
         drop(raster_holder);
@@ -2322,6 +2333,33 @@ impl PaddleOcrBackend {
         options.most_angle = most_angle;
         options.rec_batch_size = rec_batch_size;
 
+        let proof_raster = proof_trace.then(|| {
+            (
+                proof6090_attempt_span_id(),
+                blake3::hash(img.as_raw()).to_hex()[..16].to_string(),
+                original_uniform.unwrap_or(false),
+                proof6090_uniform_rgb(img.as_raw()),
+            )
+        });
+        if let Some((attempt_span_id, raster_id, original_uniform, processed_uniform)) = proof_raster.as_ref() {
+            tracing::info!(
+                target: "xberg::proof6090",
+                event = "paddle_detector_start",
+                attempt_span_id = ?attempt_span_id,
+                route = if attempt_span_id.is_some() { "pipeline" } else { "direct_or_non_pipeline" },
+                raster_id,
+                original_raster_eligible = original_width > 0 && original_height > 0,
+                original_uniform,
+                processed_uniform,
+                original_width,
+                original_height,
+                source_width = processed_width,
+                source_height = processed_height,
+                detector_side_limit = max_side_len,
+                detector_padding = padding,
+                "Proof 6090 Paddle detector started"
+            );
+        }
         let result = ocr_engine
             .detect_detailed(
                 &img,
@@ -2333,6 +2371,28 @@ impl PaddleOcrBackend {
 
         let drop_score = config.drop_score;
         let total_detected = result.text_blocks.len();
+        if let Some((attempt_span_id, raster_id, original_uniform, processed_uniform)) = proof_raster.as_ref() {
+            tracing::info!(
+                target: "xberg::proof6090",
+                event = "paddle_detector_complete",
+                attempt_span_id = ?attempt_span_id,
+                route = if attempt_span_id.is_some() { "pipeline" } else { "direct_or_non_pipeline" },
+                raster_id,
+                original_raster_eligible = original_width > 0 && original_height > 0,
+                original_uniform,
+                processed_uniform,
+                original_width,
+                original_height,
+                source_width = processed_width,
+                source_height = processed_height,
+                detector_side_limit = max_side_len,
+                detector_padding = padding,
+                detected_blocks = total_detected,
+                kept_blocks = result.text_blocks.iter().filter(|block| passes_drop_score(block.block.text_score, drop_score)).count(),
+                omitted_regions,
+                "Proof 6090 Paddle detector completed"
+            );
+        }
         let mut discarded = DropScoreDiscardStats::default();
         let mut kept_box_scores = BoxScoreSummary::default();
         let mut discarded_box_scores = BoxScoreSummary::default();
@@ -2652,6 +2712,31 @@ impl PaddleOcrBackend {
         let elements = lines.iter().chain(words).cloned().collect::<Vec<_>>();
         config.select_elements(&elements)
     }
+}
+
+fn proof6090_trace_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| matches!(std::env::var("XBERG_PROOF_6090_ATTEMPT_TRACE").as_deref(), Ok("1")))
+}
+
+fn proof6090_attempt_span() -> Option<tracing::Span> {
+    let span = tracing::Span::current();
+    span.metadata()
+        .is_some_and(|metadata| metadata.name() == "proof6090_attempt")
+        .then_some(span)
+}
+
+fn proof6090_attempt_span_id() -> Option<u64> {
+    let span = tracing::Span::current();
+    span.metadata()
+        .is_some_and(|metadata| metadata.name() == "proof6090_attempt")
+        .then(|| span.id().map(|id| id.into_u64()))
+        .flatten()
+}
+
+fn proof6090_uniform_rgb(raw: &[u8]) -> bool {
+    let mut pixels = raw.chunks_exact(3);
+    pixels.next().is_some_and(|first| pixels.all(|pixel| pixel == first))
 }
 
 impl Plugin for PaddleOcrBackend {

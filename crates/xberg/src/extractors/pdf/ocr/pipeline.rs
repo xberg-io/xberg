@@ -9566,32 +9566,81 @@ fn pdf_page_count(content: &bytes::Bytes, config: &ExtractionConfig) -> Option<u
 }
 
 #[cfg(feature = "ocr-pipeline")]
-fn can_skip_blank_automatic_paddle_raster(
+#[derive(Clone, Copy, Default)]
+struct BlankAutomaticPaddleRasterCheck {
+    eligible: bool,
+    singleton: bool,
+    builtin_paddle: bool,
+    supported_format: bool,
+    uniform: bool,
+    width: u32,
+    height: u32,
+}
+
+#[cfg(feature = "ocr-pipeline")]
+fn inspect_blank_automatic_paddle_raster(
     plugins: &crate::plugins::set::PluginSet,
     images: Option<&[image::DynamicImage]>,
-) -> bool {
+    report_details: bool,
+) -> BlankAutomaticPaddleRasterCheck {
     #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
     {
-        let Some([image]) = images else {
-            return false;
+        let singleton = images.is_some_and(|images| images.len() == 1);
+        let builtin_paddle = if report_details || singleton {
+            plugins.ocr().read().has_builtin_paddle()
+        } else {
+            false
         };
-        if !plugins.ocr().read().has_builtin_paddle() {
-            return false;
+        let Some([image]) = images else {
+            return BlankAutomaticPaddleRasterCheck {
+                singleton,
+                builtin_paddle,
+                ..Default::default()
+            };
+        };
+        if !builtin_paddle && !report_details {
+            return BlankAutomaticPaddleRasterCheck {
+                singleton: true,
+                builtin_paddle,
+                width: image.width(),
+                height: image.height(),
+                ..Default::default()
+            };
         }
         // Sampled ink can miss faint or sparse text. Check the retained raster exactly. ~keep
         let bytes = image.as_bytes();
         let channels = match image.color() {
             image::ColorType::Rgb8 => 3,
             image::ColorType::Rgba8 if bytes.get(3) == Some(&255) => 4,
-            _ => return false,
+            _ => {
+                return BlankAutomaticPaddleRasterCheck {
+                    singleton: true,
+                    builtin_paddle,
+                    width: image.width(),
+                    height: image.height(),
+                    ..Default::default()
+                };
+            }
         };
         let mut pixels = bytes.chunks_exact(channels);
-        pixels.next().is_some_and(|first| pixels.all(|pixel| pixel == first))
+        let uniform = pixels.next().is_some_and(|first| pixels.all(|pixel| pixel == first));
+        BlankAutomaticPaddleRasterCheck {
+            eligible: builtin_paddle && uniform,
+            singleton: true,
+            builtin_paddle,
+            supported_format: true,
+            uniform,
+            width: image.width(),
+            height: image.height(),
+        }
     }
     #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
     {
-        let _ = (plugins, images);
-        false
+        let _ = (plugins, report_details);
+        BlankAutomaticPaddleRasterCheck {
+            singleton: images.is_some_and(|images| images.len() == 1),
+            ..Default::default()
+        }
     }
 }
 

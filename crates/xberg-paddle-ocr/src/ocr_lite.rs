@@ -17,6 +17,31 @@ use crate::{
     scale_param::ScaleParam,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+fn proof6090_trace_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| matches!(std::env::var("XBERG_PROOF_6090_ATTEMPT_TRACE").as_deref(), Ok("1")))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn proof6090_trace_enabled() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn proof6090_attempt_span_id() -> Option<u64> {
+    let span = tracing::Span::current();
+    span.metadata()
+        .is_some_and(|metadata| metadata.name() == "proof6090_attempt")
+        .then(|| span.id().map(|id| id.into_u64()))
+        .flatten()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn proof6090_attempt_span_id() -> Option<u64> {
+    None
+}
+
 const VISUAL_LINE_Y_TOLERANCE_PX: u32 = 10;
 
 #[derive(Debug, Clone, Copy)]
@@ -243,11 +268,28 @@ impl PaddleOcrEngine {
         let padding_src = OcrUtils::make_padding(img_src, options.padding)?;
 
         let scale = ScaleParam::get_scale_param(&padding_src, resize);
-        tracing::debug!(
-            resize_width = scale.dst_width,
-            resize_height = scale.dst_height,
-            "PaddleOCR: image resized"
-        );
+        if proof6090_trace_enabled() {
+            let attempt_span_id = proof6090_attempt_span_id();
+            tracing::info!(
+                target: "xberg::proof6090",
+                event = "paddle_detector_geometry",
+                attempt_span_id = ?attempt_span_id,
+                route = if attempt_span_id.is_some() { "pipeline" } else { "direct_or_non_pipeline" },
+                source_width = img_src.width(),
+                source_height = img_src.height(),
+                resize_width = scale.dst_width,
+                resize_height = scale.dst_height,
+                padding = options.padding,
+                max_side_len,
+                "Proof 6090 Paddle detector geometry"
+            );
+        } else {
+            tracing::debug!(
+                resize_width = scale.dst_width,
+                resize_height = scale.dst_height,
+                "PaddleOCR: image resized"
+            );
+        }
 
         self.detect_once_detailed(&padding_src, &scale, options, should_stop)
     }
