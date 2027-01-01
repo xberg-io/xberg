@@ -25,23 +25,24 @@ on:
       - "mise-tasks/nli/**"
       - "tools/benchmark-harness/nli_qualification/**"
       - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
       - ".github/workflows/publish.yaml"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/actions/setup-paddle-ocr-models/**"
       - ".github/actions/qualify-ocr-paddle-sideways/**"
       - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
       - "test_documents"
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      proof_tree:
+        description: Exact proof overlay commit tree SHA-1
+        required: false
+        type: string
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
@@ -51,9 +52,113 @@ jobs:
   execute:
     if: >-
       ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
     concurrency:
       group: ci-rust-execution-${{ github.ref }}
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  proof-5790-backend-result-accounting:
+    if: >-
+      ${{ github.ref == 'refs/heads/proof/5790-backend-accounting-exact-tests' && github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' && inputs.proof_tree != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Fetch exact proof ancestry
+        shell: bash
+        run: git fetch --no-tags --deepen=2 origin "$GITHUB_SHA"
+
+      - name: Verify exact proof tree and source ancestry
+        env:
+          EXPECTED_PROOF_TREE: ${{ inputs.proof_tree }}
+          EXPECTED_SOURCE_TREE: 18c980e6c20fefe9a11892070682624d8fcf823d
+          EXPECTED_BASE_HEAD: f7459df0d29e3f5b2e7e09508162917cd6417e2e
+          EXPECTED_TEST_DOCUMENTS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" = 2
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "$EXPECTED_SOURCE_TREE"
+          test "$(git rev-parse HEAD^1^1)" = "$EXPECTED_BASE_HEAD"
+          test "$(git -C test_documents rev-parse HEAD)" = "$EXPECTED_TEST_DOCUMENTS"
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5790-backend-result-accounting
+          target: wasm32-unknown-unknown
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Verify native failure and retry test binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5790-receipts.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          features=pdf,ocr,tokio-runtime
+          run_target() {
+            local target=$1 expected=$2
+            cargo test --locked -p xberg --no-default-features --features "$features" \
+              --test "$target" --no-run --message-format=json > "$dir/$target.build" 2> "$dir/$target.stderr"
+            local binary
+            binary=$(jq -ser --arg target "$target" '
+              [.[] | select(.reason=="compiler-artifact" and .target.kind==["test"] and .target.name==$target
+                and (.target.src_path|endswith("/crates/xberg/tests/"+$target+".rs")) and .executable!=null)
+                | .executable] | select(length==1) | .[0]' "$dir/$target.build")
+            test -x "$binary"
+            "$binary" --list --color never > "$dir/$target.list"
+            awk '/: test$/ {sub(/: test$/, ""); print}' "$dir/$target.list" | LC_ALL=C sort > "$dir/$target.expected"
+            test "$(wc -l < "$dir/$target.expected")" -eq "$expected"
+            test "$(LC_ALL=C sort -u "$dir/$target.expected" | wc -l)" -eq "$expected"
+            grep -Fxq helpers::tests::test_get_test_documents_dir "$dir/$target.expected"
+            grep -Fxq helpers::tests::test_test_documents_available "$dir/$target.expected"
+            local status=0
+            "$binary" --test-threads=1 --color never > "$dir/$target.outcomes" 2> "$dir/$target.test-stderr" || status=$?
+            awk '$1=="test" && $3=="..." && $4=="ok" {print $2}' "$dir/$target.outcomes" |
+              LC_ALL=C sort > "$dir/$target.observed"
+            local passed
+            passed="$(wc -l < "$dir/$target.observed" | tr -d ' ')"
+            printf 'target=%s listed=%s named_passes=%s exit=%s\n' "$target" "$expected" "$passed" "$status"
+            if [[ "$status" != 0 ]]; then
+              awk '$1=="test" && $3=="..." && $4=="FAILED" {print "failed_test=" $2}' "$dir/$target.outcomes"
+              return "$status"
+            fi
+            test "$passed" = "$expected"
+            cmp -s "$dir/$target.expected" "$dir/$target.observed"
+            grep -Eq "^test result: ok\. $expected passed; 0 failed; 0 ignored;" "$dir/$target.outcomes"
+          }
+          run_target ocr_page_failures 30
+          run_target pdf_empty_background_retry 18
+          echo 'native_no_layout_targets=2 exact_named_passes=48'
+
+      - name: Check the real OCR-WASM target without layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/5790-wasm.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          status=0
+          cargo check --locked -p xberg --no-default-features --features pdf,ocr-wasm --lib \
+            --target wasm32-unknown-unknown --message-format=json > "$dir/build" 2> "$dir/stderr" || status=$?
+          if [[ "$status" != 0 ]]; then
+            jq -r 'select(.reason=="compiler-message") | .message.code.code // empty' "$dir/build" | sort -u
+            exit "$status"
+          fi
+          jq -se '[.[]|select(.reason=="compiler-artifact" and .target.name=="xberg"
+            and (.target.src_path|endswith("/crates/xberg/src/lib.rs"))
+            and any(.filenames[]; contains("/wasm32-unknown-unknown/")))]|length==1' "$dir/build"
+          echo 'target=wasm32-unknown-unknown exact_xberg_artifact=1'
