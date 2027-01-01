@@ -1,59 +1,148 @@
-name: CI Rust
+name: Generated binding publish guard and Rust packages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact tree of the signed workflow-only child
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  crate-packages:
+    name: Eight private bindings and nine release packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          submodules: false
+          persist-credentials: false
+
+      - name: Verify the exact main snapshot and proof overlay
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          main=7bcd3129ceb8a71980dcedfe2557145c14c5e010
+          main_tree=de2172d25fc60cab75ba48faf785a38ea16c3271
+          test "$GITHUB_REPOSITORY" = xberg-io/xberg
+          test "$GITHUB_REF" = refs/heads/proof/5876-release-packages-7bcd
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$main"
+          test "$(git rev-parse "$main^{tree}")" = "$main_tree"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git diff --name-only "$main" HEAD)" = .github/workflows/ci-rust.yaml
+          test -z "$(git status --porcelain)"
+          printf 'proof5876 main=%s main_tree=%s proof_tree=%s\n' "$main" "$main_tree" "$PROOF_TREE"
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-crate-packages
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Install mise
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          install-args: python
+
+      - name: Verify publication is disabled for all eight generated crates
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo metadata --locked --format-version 1 --no-deps > "$RUNNER_TEMP/5876-metadata.json"
+          python3 - "$RUNNER_TEMP/5876-metadata.json" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          import tomllib
+
+          manifests = {
+              name: Path(f"crates/{name}/Cargo.toml")
+              for name in ("xberg-ffi", "xberg-jni", "xberg-node", "xberg-php", "xberg-py", "xberg-wasm")
+          }
+          manifests.update({name: Path(f"packages/{language}/rust/Cargo.toml") for name, language in (
+              ("xberg-dart", "dart"), ("xberg-swift", "swift"),
+          )})
+          metadata = json.loads(Path(sys.argv[1]).read_text())
+          for name, path in manifests.items():
+              authored = tomllib.loads(path.read_text())["package"]
+              matches = [package for package in metadata["packages"] if package["name"] == name]
+              if authored["name"] != name or authored.get("publish") is not False:
+                  raise SystemExit(f"manifest does not disable publication: {path}")
+              if len(matches) != 1 or matches[0].get("publish") != [] or (
+                  Path(matches[0]["manifest_path"]).resolve() != path.resolve()
+              ):
+                  raise SystemExit(f"Cargo does not report the expected unpublished member: {name}")
+              print(f"proof5876 unpublished={name}")
+          print(f"proof5876 unpublished_count={len(manifests)}")
+          PY
+
+          status=0
+          cargo publish --locked --dry-run -p xberg-ffi > "$RUNNER_TEMP/5876-ffi.log" 2>&1 || status=$?
+          test "$status" -ne 0
+          # shellcheck disable=SC2016
+          grep -qxF 'error: `xberg-ffi` cannot be published.' "$RUNNER_TEMP/5876-ffi.log"
+          # shellcheck disable=SC2016
+          grep -qxF '`package.publish` must be set to `true` or a non-empty list in Cargo.toml to publish.' \
+            "$RUNNER_TEMP/5876-ffi.log"
+          printf 'proof5876 ffi_dry_run=publish_disabled exit=%s\n' "$status"
+
+      - name: Package and verify published crates
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/5876-release-target"
+          mise run rust:check:packages 2>&1 | tee "$RUNNER_TEMP/5876-packages.log"
+          python3 - "$RUNNER_TEMP/5876-packages.log" "$RUNNER_TEMP/5876-metadata.json" <<'PY'
+          import collections
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import sys
+          import tarfile
+          import tomllib
+
+          wanted = {
+              "xberg-tesseract", "xberg-model2vec", "xberg-paddle-ocr", "xberg-candle-ocr",
+              "xberg-gliner", "xberg-libwpd", "xberg-native-pdf", "xberg", "xberg-cli",
+          }
+          metadata = json.loads(Path(sys.argv[2]).read_text())
+          versions = {package["name"]: package["version"] for package in metadata["packages"] if package["name"] in wanted}
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          actual = collections.Counter(re.findall(r"(?m)^\s*Verifying (\S+) v(\S+)\s*$", log))
+          if versions.keys() != wanted or actual != collections.Counter(versions.items()):
+              raise SystemExit("Cargo did not verify the nine expected crate versions exactly once each")
+          if log.splitlines().count("Verified 9 of 9 crate package(s)") != 1:
+              raise SystemExit("release package helper completion receipt missing or repeated")
+          directory = Path(os.environ["CARGO_TARGET_DIR"]) / "package"
+          expected_archives = {f"{name}-{version}.crate" for name, version in versions.items()}
+          if {archive.name for archive in directory.glob("*.crate")} != expected_archives:
+              raise SystemExit("actual package archive set differs from the nine verified crates")
+          for name, version in sorted(versions.items()):
+              prefix = f"{name}-{version}"
+              with tarfile.open(directory / f"{prefix}.crate", "r:gz") as archive:
+                  manifest = archive.extractfile(f"{prefix}/Cargo.toml")
+                  if manifest is None:
+                      raise SystemExit(f"missing normalized manifest for {name}")
+                  package = tomllib.loads(manifest.read().decode())["package"]
+                  if package["name"] != name or package["version"] != version:
+                      raise SystemExit(f"unexpected normalized package identity for {name}")
+              print(f"proof5876 verified_archive={name} version={version}")
+          print(f"proof5876 verified_archive_count={len(expected_archives)}")
+          PY
+          git diff --exit-code HEAD
