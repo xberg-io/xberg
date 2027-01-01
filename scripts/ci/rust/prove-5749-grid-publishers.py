@@ -86,10 +86,26 @@ def collect(cli: str, path: Path) -> None:
     )
     require(result.returncode == 0, f"{path.name}: CLI exit={result.returncode}")
     document = json.loads(result.stdout)["result"]
-    require(document["extraction_method"] == "ocr", f"{path.name}: forced OCR route missing")
-    pages = document.get("pages", [])
+    pages = document.get("pages", []) if isinstance(document, dict) else None
+    tables = document.get("tables", []) if isinstance(document, dict) else None
+    page_tables = (
+        pages[0].get("tables", [])
+        if isinstance(pages, list) and pages and isinstance(pages[0], dict)
+        else None
+    )
+    page_count = len(pages) if isinstance(pages, list) else -1
+    document_table_count = len(tables) if isinstance(tables, list) else -1
+    page_table_count = len(page_tables) if isinstance(page_tables, list) else -1
+    route = document.get("extraction_method") if isinstance(document, dict) else None
+    print(
+        f"fixture_counts case={'p26' if path.name == FIXTURES[0][0] else 'p19'} "
+        f"route={'ocr' if route == 'ocr' else 'other'} page_count={page_count} "
+        f"document_tables={document_table_count} page_tables={page_table_count}"
+    )
+    require(route == "ocr", f"{path.name}: forced OCR route missing")
+    require(isinstance(pages, list), f"{path.name}: pages are not a list")
     require([page["page_number"] for page in pages] == [1], f"{path.name}: single page projection missing")
-    tables, page_tables = document["tables"], pages[0]["tables"]
+    require(isinstance(tables, list) and isinstance(page_tables, list), f"{path.name}: tables are not lists")
     require(len(tables) == 2 and bool(page_tables), f"{path.name}: unexpected public table multiplicity")
     if path.name == FIXTURES[1][0]:
         require(len(page_tables) == 1, "p19: expected one page projection")
@@ -176,12 +192,19 @@ def main() -> None:
     require(len(sys.argv) == 2, "usage: prove-5749-grid-publishers.py CLI")
     with tempfile.TemporaryDirectory(prefix="ocr-publisher-proof-") as directory:
         executed = 0
+        failed = 0
         for name, sha, size in FIXTURES:
             fixture = Path(directory) / name
-            fetch(fixture, sha, size)
-            collect(sys.argv[1], fixture)
-            executed += 1
+            try:
+                fetch(fixture, sha, size)
+                executed += 1
+                collect(sys.argv[1], fixture)
+            except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+                case = "p26" if name == FIXTURES[0][0] else "p19"
+                print(f"fixture_check_failed case={case} failure=1")
+                failed += 1
     require(executed == 2, "expected two executed fixture exposures")
+    require(failed == 0, f"fixture_checks_failed={failed}")
     print(f"executed_exposures={executed}/2")
 
 
