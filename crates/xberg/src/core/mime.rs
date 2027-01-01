@@ -2050,7 +2050,7 @@ pub(crate) fn detect_mime_type_from_bytes_with_limits(content: &[u8], limits: &S
 /// wins over it. An extension naming a binary format does not: exports that are really text
 /// often carry one. A tag or comment at the start of another text format does not change its
 /// type, as for a file of its own.
-#[cfg(any(feature = "archives", feature = "email", feature = "office"))]
+#[cfg(any(feature = "archives", feature = "email", feature = "office", feature = "iwork"))]
 pub(crate) fn member_mime_type(
     name: &str,
     bytes: &[u8],
@@ -2087,7 +2087,7 @@ pub(crate) fn member_mime_type(
     detected.filter(|mime| mime != "application/octet-stream")
 }
 
-#[cfg(any(feature = "archives", feature = "email", feature = "office"))]
+#[cfg(any(feature = "archives", feature = "email", feature = "office", feature = "iwork"))]
 fn is_binary_format(mime: &str) -> bool {
     const PREFIXES: [&str; 8] = [
         "application/pdf",

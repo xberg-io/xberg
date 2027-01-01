@@ -60,6 +60,10 @@ HWP can return recognized compound-file `Package` streams from `BinData` as chil
 ODT and ODP extraction return referenced OLE objects as child documents when Xberg recognizes the embedded format.
 Archive depth, file count, and embedded size limits apply.
 
+Pages, Numbers, and Keynote extraction return files placed in the document, such as PDFs, audio, and video, as child documents.
+Files the document does not refer to are left out, as are pictures and files that belong to the theme.
+Audio and video need transcription to be configured. Set `max_archive_depth` to `0` to disable child extraction.
+
 ### Text & Markup
 
 RTF can return recognized compound-file `Package` streams from embedded body objects as child documents. The parent preserves the displayed object preview.
