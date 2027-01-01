@@ -603,8 +603,56 @@ impl PdfDocument {
                         }
                     }
                 }
-                n >= 3
+                n >= 3 || Self::has_strong_measured_ink_overlap(prev, span, fs)
             }
+    }
+
+    /// Keep a same-font word continuation together when its measured visible ink overlaps
+    /// substantially, even if a coarse width table does not provide varied per-glyph advances. ~keep
+    fn has_strong_measured_ink_overlap(prev: &TextSpan, span: &TextSpan, font_size: f32) -> bool {
+        if !font_size.is_finite()
+            || font_size <= 0.0
+            || prev.font_name.is_empty()
+            || prev.font_name != span.font_name
+            || prev.font_weight != span.font_weight
+            || prev.is_italic != span.is_italic
+            || prev.bbox.y != span.bbox.y
+            || prev.font_size != span.font_size
+            || prev.wmode != 0
+            || span.wmode != 0
+            || prev.rotation_degrees != 0.0
+            || span.rotation_degrees != 0.0
+            || prev.text_rise != span.text_rise
+            || prev.rtl_draw_logical
+            || span.rtl_draw_logical
+            || prev.mirrored
+            || span.mirrored
+            || prev.sheared
+            || span.sheared
+        {
+            return false;
+        }
+        let Some(previous_last) = prev.text.chars().next_back() else {
+            return false;
+        };
+        let Some(next_first) = span.text.chars().next() else {
+            return false;
+        };
+        if !previous_last.is_alphabetic()
+            || !next_first.is_alphabetic()
+            || (previous_last.is_lowercase() && next_first.is_uppercase())
+        {
+            return false;
+        }
+        let (Some((previous_ink_start, previous_ink_end)), Some((next_ink_start, next_ink_end))) =
+            (prev.ink_x_range(), span.ink_x_range())
+        else {
+            return false;
+        };
+        previous_ink_start < next_ink_start
+            && next_ink_start < previous_ink_end
+            && previous_ink_end < next_ink_end
+            && previous_ink_end - next_ink_start > font_size * 0.25
     }
 
     /// Keep a small, separate numeric script from changing the value of a
