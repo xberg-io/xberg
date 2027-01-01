@@ -466,6 +466,31 @@ mod tests {
         );
     }
 
+    /// The hat overlaps both letters, and the order of drawing shows that it belongs to the second one.
+    #[test]
+    fn a_hat_between_two_letters_follows_the_letter_it_is_drawn_with() {
+        let mut spans = drawn(vec![
+            (2, span("\u{2c6}", 204.0, 703.0, 5.0, SIZE)),
+            (1, span("f", 200.0, 700.0, 7.0, SIZE)),
+            (3, span("g", 206.0, 700.0, 7.0, SIZE)),
+        ]);
+        keep_marks_at_their_letter(&mut spans);
+        assert_eq!(texts(&spans), ["f", "g", "\u{2c6}"]);
+    }
+
+    /// The hat overlaps both letters but is drawn with neither, so nothing shows where it belongs.
+    #[test]
+    fn a_hat_drawn_with_neither_of_two_letters_stays_in_place() {
+        let mut spans = drawn(vec![
+            (3, span("\u{2c6}", 204.0, 703.0, 5.0, SIZE)),
+            (1, span("f", 200.0, 700.0, 7.0, SIZE)),
+            (2, span("g", 206.0, 700.0, 7.0, SIZE)),
+            (4, span("denotes the value", 216.0, 700.0, 90.0, SIZE)),
+        ]);
+        keep_marks_at_their_letter(&mut spans);
+        assert_eq!(texts(&spans), ["\u{2c6}", "f", "g", "denotes the value"]);
+    }
+
     /// The middle of the text lies inside the left column, whose lines are in two pieces. The gutter is a word space.
     #[test]
     fn columns_of_unequal_width_with_a_narrow_gutter_stay_columns() {

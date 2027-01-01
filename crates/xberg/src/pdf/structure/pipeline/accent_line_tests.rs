@@ -206,19 +206,31 @@ fn should_start_a_paragraph_at_a_new_line_after_a_sign() {
     assert_eq!(texts(&group(line)), ["the value =", "Results of the test"]);
 }
 
-/// NIST SP 800-22 page 33 sets `N \u{2013} F`, a lowered `M`, and a hyphen for the next minus sign.
-#[test]
-fn should_read_a_hyphen_after_a_lowered_mark_as_a_minus_sign() {
+/// A line that ends its first formula on a lowered `M`, goes on with `sign`, and ends with prose.
+fn line_through_a_lowered_mark(sign: &str) -> Vec<SegmentData> {
     let mark = SegmentData {
         font_size: 7.0,
         height: 7.0,
         ..seg("M", 133.0, 6.0, 373.0)
     };
-    let line = vec![
+    vec![
         seg("N \u{2013} F", 108.0, 25.0, 375.1),
         mark,
-        seg("- ", 142.0, 7.0, 375.1),
+        seg(sign, 142.0, 7.0, 375.1),
         seg("F = the rest", 149.0, 60.0, 375.1),
-    ];
+    ]
+}
+
+/// NIST SP 800-22 page 33 sets `N \u{2013} F`, a lowered `M`, and a hyphen for the next minus sign.
+#[test]
+fn should_read_a_hyphen_after_a_lowered_mark_as_a_minus_sign() {
+    let line = line_through_a_lowered_mark("- ");
     assert_eq!(texts(&group(line)), ["N \u{2013} F M - F = the rest"]);
+}
+
+/// A bullet is never a minus sign, so it opens a list entry at the same place. It prints as a middle dot.
+#[test]
+fn should_start_a_list_entry_at_a_bullet_after_a_lowered_mark() {
+    let line = line_through_a_lowered_mark("\u{2022} ");
+    assert_eq!(texts(&group(line)), ["N \u{2013} F M", "\u{b7} F = the rest"]);
 }
