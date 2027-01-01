@@ -3713,6 +3713,37 @@ fn a_line_added_to_a_photo_does_not_repeat_a_word_of_the_first_read() {
     }
 }
 
+/// The first read has one `1`, the second read has two beside each other. Only the one that the first read has
+/// is left out, in whichever order the two stand.
+#[test]
+fn a_line_added_to_a_photo_keeps_the_second_print_of_a_repeated_word() {
+    for (known, other) in [
+        ([100, 10, 110, 40], [120, 10, 130, 40]),
+        ([120, 10, 130, 40], [100, 10, 110, 40]),
+    ] {
+        let mut primary = with_recognition_confidence(document(&[("1", known, &[("1", known)])]), 0.4);
+        let candidate = document(&[(
+            "1 1 ITEM TOTAL",
+            [100, 10, 400, 40],
+            &[
+                ("1", known.min(other)),
+                ("1", known.max(other)),
+                ("ITEM", [150, 10, 250, 40]),
+                ("TOTAL", [270, 10, 400, 40]),
+            ],
+        )]);
+        let candidate = with_recognition_confidence(candidate, 0.9);
+        assert!(super::merge(&mut primary, &candidate, None, false, MergeMode::AddOnly));
+        let expected = ["1", "1", "ITEM", "TOTAL"];
+        let mut words = words_of(&primary);
+        words.sort_unstable();
+        assert_eq!(words, expected);
+        let mut text: Vec<_> = primary.content.split_whitespace().collect();
+        text.sort_unstable();
+        assert_eq!(text, expected);
+    }
+}
+
 /// The cells of Mach 3.31 and 3.32 of a tilted table. The second read holds `55.` of the upper row in the line
 /// of the lower one, where the first read has `53.` in the upper row.
 #[test]

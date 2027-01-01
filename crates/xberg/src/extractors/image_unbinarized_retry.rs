@@ -1919,11 +1919,40 @@ fn new_line_from_words(candidate_index: usize, mut words: Vec<AddedWord>) -> Opt
     })
 }
 
-fn holds_word_at_place(lines: &[TextLine], candidate: &Word, mapped: &BoxBounds) -> bool {
-    lines
-        .iter()
-        .flat_map(|line| &line.words)
-        .any(|known| known.key == candidate.key && word_shares_place(known, candidate, mapped))
+/// Which words of `candidate_line` the first read already prints. A box that lies on the word repeats it. A box
+/// that is only near may be a second print of that word, so each word of the first read accounts for one of them.
+fn words_already_printed(primary: &[TextLine], candidate_line: &TextLine, fit: WordFit) -> Vec<bool> {
+    let known_words = primary.iter().flat_map(|line| &line.words).collect::<Vec<_>>();
+    let mut printed = vec![false; candidate_line.words.len()];
+    let mut accounted = vec![false; known_words.len()];
+    let mut near = Vec::new();
+    for (word_index, word) in candidate_line.words.iter().enumerate() {
+        if word.key.is_empty() {
+            continue;
+        }
+        let mapped = fit.map_word(word);
+        for (known_index, known) in known_words.iter().enumerate() {
+            if known.key != word.key || !word_shares_place(known, word, &mapped) {
+                continue;
+            }
+            if known.bounds.overlap_share(&mapped) >= MIN_OVERLAP_SHARE {
+                printed[word_index] = true;
+                accounted[known_index] = true;
+            } else {
+                let distance =
+                    (known.bounds.center_x() - mapped.center_x()).hypot(known.bounds.center_y() - mapped.center_y());
+                near.push((distance, word_index, known_index));
+            }
+        }
+    }
+    near.sort_by(|left, right| left.0.total_cmp(&right.0));
+    for (_, word_index, known_index) in near {
+        if !printed[word_index] && !accounted[known_index] {
+            printed[word_index] = true;
+            accounted[known_index] = true;
+        }
+    }
+    printed
 }
 
 fn merge_new_line(
@@ -1946,15 +1975,16 @@ fn merge_new_line(
     let mut has_added = false;
     let mut replacements = Vec::new();
     let mut second_readings = Vec::new();
-    for candidate_word in &candidate_line.words {
-        if candidate_word.key.is_empty() {
+    // The line that prints a word already can be too short for the candidate line to sit on it. ~keep
+    let already_printed = match mode {
+        MergeMode::AddOnly => words_already_printed(primary, candidate_line, fit),
+        MergeMode::Replace => vec![false; candidate_line.words.len()],
+    };
+    for (candidate_word, already_printed) in candidate_line.words.iter().zip(already_printed) {
+        if candidate_word.key.is_empty() || already_printed {
             continue;
         }
         let mapped = fit.map_word(candidate_word);
-        // The line that prints this word already can be too short for the candidate line to sit on it. ~keep
-        if mode == MergeMode::AddOnly && holds_word_at_place(primary, candidate_word, &mapped) {
-            continue;
-        }
         match classify_new_line_word(
             (candidate_index, candidate_word),
             mapped,
