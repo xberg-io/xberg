@@ -158,7 +158,37 @@ fn has_complete_iterator_words(elements: &[OcrElement], inventory: WordInventory
     count == inventory.count
 }
 
+pub(super) fn caption_checkpoint(stage: &str, text: Option<&str>) {
+    if std::env::var("XBERG_PROOF_5856_CAPTION").as_deref() != Ok("1") {
+        return;
+    }
+    use sha2::{Digest, Sha256};
+    if let Some(text) = text {
+        eprintln!(
+            "proof5856 stage={stage} present=1 bytes={} lines={} sha256={}",
+            text.len(),
+            text.lines().count(),
+            hex::encode(Sha256::digest(text.as_bytes()))
+        );
+    } else {
+        eprintln!("proof5856 stage={stage} present=0 bytes=0 lines=0 sha256=absent");
+    }
+}
+
 impl CaptionRewrite {
+    pub(super) fn checkpoint_selected(&self, page: u32) {
+        if page == 9 {
+            caption_checkpoint("selected_rows", Some(&self.prose));
+        }
+    }
+
+    pub(super) fn checkpoint_prefix(&self, stage: &str, text: Option<&str>) {
+        caption_checkpoint(
+            stage,
+            text.and_then(|text| self.grid_range(text).and_then(|range| text.get(..range.start))),
+        );
+    }
+
     pub(super) fn bind_page(mut self, raster: (u32, u32), page_box: PageBoxPt) -> Option<Self> {
         let (page_width, page_height) = (page_box.width(), page_box.height());
         if self.frame != raster
@@ -260,6 +290,11 @@ impl CaptionRewrite {
         }
         let flattened = crate::rendering::common::render_table_plain(&table.cells);
         let plain = flattened.strip_suffix('\n')?.to_owned();
+        if page == 9 {
+            caption_checkpoint("splice_prefix", text.get(..range.start));
+            caption_checkpoint("splice_text", Some(&self.prose));
+            caption_checkpoint("splice_paragraph", Some(&plain));
+        }
         // A table's box is in user space; a text box of an OCR read starts at the MediaBox corner. ~keep
         let (x, y) = self.page_origin;
         Some(vec![
