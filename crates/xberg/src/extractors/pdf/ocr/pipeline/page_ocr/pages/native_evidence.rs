@@ -4,6 +4,7 @@ use super::super::{document, hidden_layer, native_word_coverage};
 use super::PageOcrHints;
 use crate::core::config::{ExtractionConfig, OcrQualityThresholds};
 use crate::types::ExtractedDocument;
+use ahash::AHashSet;
 use std::collections::HashSet;
 use xberg_native_pdf::PdfDocument;
 
@@ -96,4 +97,39 @@ pub(super) fn collect(read: PageRead<'_>, evidence: Evidence<'_>) {
         *evidence.hidden_layer_alignment =
             native_word_coverage::layer_words_on_read_words(pdf, read.document_page_idx, read.result);
     }
+}
+
+pub(super) struct BandRedrawPage<'a> {
+    pub(super) detached_document: Option<&'a PdfDocument>,
+    pub(super) rendered_document: Option<&'a PdfDocument>,
+    pub(super) document_page_idx: usize,
+    pub(super) document_page_number: u32,
+}
+
+/// A band-page proof needs word boxes in the whole-raster frame. Undoing a turn clears the boxes,
+/// and the redraw helper rejects raw margins because they crop that frame.
+pub(super) fn band_redrawn_rows(
+    page: BandRedrawPage<'_>,
+    result: &ExtractedDocument,
+    hints: Option<&PageOcrHints>,
+    config: &ExtractionConfig,
+) -> Option<AHashSet<String>> {
+    let document = result.ocr_internal_document.as_ref()?;
+    let pdf = page.detached_document.or(page.rendered_document)?;
+    let band_kept = hints.map_or(&[][..], |hints| hints.band_kept.as_slice());
+    let rows = native_word_coverage::redrawn_rows_of_read(
+        (pdf, page.document_page_idx),
+        (band_kept, page.document_page_number),
+        config.pdf_options.as_ref(),
+        &document.ocr_word_lines,
+        hidden_layer::preview_byte_limit(config),
+        &|| {
+            config
+                .runtime
+                .cancel_token
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled())
+        },
+    );
+    (!rows.is_empty()).then_some(rows)
 }
