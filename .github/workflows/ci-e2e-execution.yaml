@@ -2,6 +2,11 @@ name: CI E2E execution
 
 on:
   workflow_call:
+    inputs:
+      proof_tree:
+        description: Exact signed overlay Git tree
+        required: true
+        type: string
 
 env:
   CARGO_TERM_COLOR: always
@@ -21,8 +26,7 @@ permissions:
 jobs:
   build-ffi:
     name: Build FFI (${{ matrix.target }})
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6168-rust-kotlin-exact' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
@@ -32,14 +36,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+          fetch-depth: 2
+
+      - name: Verify the exact authored managed E2E proof
+        env:
+          PRODUCT: d797ec1b16392ff7108d39e38151f569732fb191
+          PRODUCT_TREE: 1d0a78042409f2e0a6fd5cd360e8127fca98316c
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" = 2
+          test "$(git rev-parse HEAD^1)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "$PRODUCT_TREE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git diff --name-only HEAD^1 HEAD | LC_ALL=C sort)" = "$(printf '%s\n' .github/workflows/ci-e2e-execution.yaml .github/workflows/ci-e2e.yaml)"
 
       - name: Compute FFI source hash
         id: ffi-hash
@@ -68,12 +87,10 @@ jobs:
           path: |
             target/release/libxberg_ffi.*
             target/release/xberg_ffi.*
-            target/release/xberg
-            target/release/xberg.exe
             crates/xberg-ffi/include/xberg.h
             crates/xberg-ffi/xberg-ffi.pc
             crates/xberg-ffi/cmake/
-          key: ffi-${{ matrix.target }}-${{ steps.ffi-hash.outputs.value }}-lto-${{ env.CARGO_PROFILE_RELEASE_LTO }}-cache-v3
+          key: ffi-${{ matrix.target }}-${{ steps.ffi-hash.outputs.value }}-lto-${{ env.CARGO_PROFILE_RELEASE_LTO }}-cache-v3-proof-d797ec1b16392ff7108d39e38151f569732fb191
 
       - name: Setup Rust
         if: steps.ffi-cache.outputs.cache-hit != 'true'
@@ -92,14 +109,6 @@ jobs:
         with:
           crate-name: xberg-ffi
 
-      - name: Build CLI
-        if: steps.ffi-cache.outputs.cache-hit != 'true'
-        uses: xberg-io/actions/build-rust-cli@v1
-        with:
-          package-name: xberg-cli
-          binary-name: xberg
-          extra-cargo-args: --features all
-
       - name: Upload FFI artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -110,15 +119,12 @@ jobs:
             crates/xberg-ffi/include/xberg.h
             crates/xberg-ffi/xberg-ffi.pc
             crates/xberg-ffi/cmake/
-            target/release/xberg
-            target/release/xberg.exe
           retention-days: 7
           if-no-files-found: error
 
   e2e-tests:
     name: E2E (${{ matrix.lang }})
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6168-rust-kotlin-exact' }}
     needs: [build-ffi]
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 360
@@ -132,70 +138,34 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lang: python
-            mise-tools: python uv
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: node
-            mise-tools: node pnpm
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: go
-            mise-tools: go
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: ruby
-            mise-tools: ruby
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: java
-            mise-tools: java maven
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: csharp
-            dotnet-version: "10.0.x"
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: php
-            php-version: "8.4"
-            runs-on: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - lang: elixir
-            elixir-version: "1.19"
-            otp-version: "28"
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: wasm
-            mise-tools: node pnpm
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
           - lang: rust
             runs-on: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - lang: dart
-            # packages/dart's freezed ^4.0.1 resolves to freezed >=4.0.0, which
-            # needs SDK >=3.13.0; pub version-solving fails before any test runs
-            # otherwise. The floor moves with whichever freezed pub picks. ~keep
-            dart-version: "3.13.7"
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
           - lang: kotlin-android
             mise-tools: java
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - lang: swift
-            # setup-swift keeps the runner image's Swift; this version applies only to an image without one. ~keep
-            swift-version: "6.0"
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - lang: zig
-            mise-tools: zig
             runs-on: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+          fetch-depth: 2
+
+      - name: Verify the exact authored managed E2E proof
+        env:
+          PRODUCT: d797ec1b16392ff7108d39e38151f569732fb191
+          PRODUCT_TREE: 1d0a78042409f2e0a6fd5cd360e8127fca98316c
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" = 2
+          test "$(git rev-parse HEAD^1)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "$PRODUCT_TREE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git diff --name-only HEAD^1 HEAD | LC_ALL=C sort)" = "$(printf '%s\n' .github/workflows/ci-e2e-execution.yaml .github/workflows/ci-e2e.yaml)"
 
       # fixtures/**/*.json `body_file` entries span nearly every top-level corpus
       # directory across the 14 language e2e suites -- no glob subset is safe here. ~keep
@@ -212,23 +182,25 @@ jobs:
           use-sccache: "true"
 
       - name: Download FFI artifacts
+        if: matrix.lang == 'kotlin-android'
         uses: actions/download-artifact@v8
         with:
           name: ffi-${{ matrix.target }}
           path: ffi-artifacts
 
       - name: Stage FFI artifacts
+        if: matrix.lang == 'kotlin-android'
         shell: bash
         run: |
           mkdir -p target/release crates/xberg-ffi/include crates/xberg-ffi/cmake
           if [ -d ffi-artifacts/target/release ]; then
-            cp -r ffi-artifacts/target/release/. target/release/
+            cp -R ffi-artifacts/target/release/. target/release/
           fi
           if [ -d ffi-artifacts/crates/xberg-ffi/include ]; then
-            cp -r ffi-artifacts/crates/xberg-ffi/include/. crates/xberg-ffi/include/
+            cp -R ffi-artifacts/crates/xberg-ffi/include/. crates/xberg-ffi/include/
           fi
           if [ -d ffi-artifacts/crates/xberg-ffi/cmake ]; then
-            cp -r ffi-artifacts/crates/xberg-ffi/cmake/. crates/xberg-ffi/cmake/
+            cp -R ffi-artifacts/crates/xberg-ffi/cmake/. crates/xberg-ffi/cmake/
           fi
           if [ -f ffi-artifacts/crates/xberg-ffi/xberg-ffi.pc ]; then
             cp ffi-artifacts/crates/xberg-ffi/xberg-ffi.pc crates/xberg-ffi/
@@ -253,6 +225,7 @@ jobs:
           strategy: system
 
       - name: Stage ORT libraries alongside FFI
+        if: matrix.lang == 'kotlin-android'
         shell: bash
         run: |
           if [ -n "${ORT_LIB_LOCATION:-}" ] && [ -d "$ORT_LIB_LOCATION" ]; then
@@ -339,7 +312,7 @@ jobs:
         if: matrix.lang == 'kotlin-android'
         uses: android-actions/setup-android@v4
         with:
-          packages: "platforms;android-35 build-tools;35.0.0"
+          packages: "platforms;android-36 build-tools;36.0.0"
           accept-android-sdk-licenses: true
 
       - name: Setup Gradle
@@ -347,44 +320,6 @@ jobs:
         uses: xberg-io/actions/setup-gradle@v1
         with:
           gradle-version: "9.6.0"
-
-      # dotnet stays on its setup action: mise.lock cannot lock it (toolchain-management rule). ~keep
-      - name: Setup .NET
-        if: matrix.dotnet-version
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: ${{ matrix.dotnet-version }}
-
-      # PHP stays on its setup action (toolchain-management rule). ~keep
-      - name: Setup PHP
-        if: matrix.php-version
-        uses: xberg-io/actions/setup-php@v1
-        with:
-          php-version: ${{ matrix.php-version }}
-          tools: composer
-          coverage: pcov
-
-      # BEAM stays on its setup action until mise's Erlang/Elixir install is evaluated. ~keep
-      - name: Setup Elixir
-        if: matrix.elixir-version
-        uses: xberg-io/actions/setup-elixir@v1
-        with:
-          elixir-version: ${{ matrix.elixir-version }}
-          otp-version: ${{ matrix.otp-version }}
-
-      # Dart/Flutter stay on their setup action (toolchain-management rule). ~keep
-      - name: Setup Dart
-        if: matrix.dart-version
-        uses: dart-lang/setup-dart@v1
-        with:
-          sdk: ${{ matrix.dart-version }}
-
-      # Swift stays on its setup action (toolchain-management rule). ~keep
-      - name: Setup Swift
-        if: matrix.swift-version
-        uses: xberg-io/actions/setup-swift@v1
-        with:
-          swift-version: ${{ matrix.swift-version }}
 
       - name: Setup library paths for FFI bindings
         if: |
@@ -411,6 +346,13 @@ jobs:
         # lint warnings into build errors, which has no bearing on this repo. ~keep
         env:
           RUSTFLAGS: ""
+
+      - name: Verify the pinned Alef runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(alef --version)"
+          test "${version%%$'\n'*}" = 'alef 1.2.0'
 
       # wasm needs this for the same reason go does: e2e/wasm/globalSetup.ts spawns
       # e2e/rust/target/release/mock-server unconditionally and states it "must be

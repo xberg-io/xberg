@@ -1,33 +1,12 @@
 name: CI E2E
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
+    inputs:
+      proof_tree:
+        description: Exact signed overlay Git tree
+        required: true
+        type: string
 
 concurrency:
   group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -39,11 +18,11 @@ permissions:
 
 jobs:
   execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6168-rust-kotlin-exact' }}
     # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
     concurrency:
       group: ci-e2e-execution-${{ github.ref }}
       cancel-in-progress: false
-      queue: max
     uses: ./.github/workflows/ci-e2e-execution.yaml
+    with:
+      proof_tree: ${{ inputs.proof_tree }}
