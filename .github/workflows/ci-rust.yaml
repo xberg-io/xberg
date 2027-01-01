@@ -1,59 +1,212 @@
-name: CI Rust
-
+name: Attribute Paddle detector reads to pipeline attempts
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Signed proof overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6090-attribution'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      HF_HUB_OFFLINE: "1"
+      XBERG_PROOF_FEATURES: ocr,paddle-ocr,ort-dynamic
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify the exact proof inputs
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=$(git rev-parse HEAD^)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse "$product^")" = dada6ecb06b29263f1f1fa5f668c47df4948f942
+          test "$(git rev-parse "$product^{tree}")" = 104669c7b00da1b9e75a3cc0c80904b52b8fbdf0
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          git switch --detach "$product"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf 'CARGO_TARGET_DIR=%s/xberg-6090-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: paddle-memory-6090
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Stage the public report and pinned English model
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/xberg-6090-inputs/tessdata"
+          cd "$RUNNER_TEMP/xberg-6090-inputs"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://pubs.usgs.gov/circ/1953/0241/report.pdf --output report.pdf
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output tessdata/eng.traineddata
+          sha256sum --check <<'PINNED'
+          d374cdf6d8624d0a668c5fae809d7cb73f26c7111792ce0b49bca4dc5e5588a8  report.pdf
+          7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  tessdata/eng.traineddata
+          PINNED
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          verify-linux-archive: "true"
+          dest-dir: ort-libs
+          use-cache: "false"
+
+      - uses: ./.github/actions/setup-paddle-ocr-models
+        env:
+          HF_HUB_OFFLINE: "0"
+        with:
+          models: cls,doc-ori
+
+      - name: Stage and verify the stock PP-OCRv6 small model
+        env:
+          HF_HUB_OFFLINE: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision=bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8
+          snapshot="$HF_HUB_CACHE/models--xberg-io--paddleocr-onnx-models/snapshots/$revision"
+          while read -r checksum artifact; do
+            path=$(hf download xberg-io/paddleocr-onnx-models "$artifact" \
+              --revision "$revision" --cache-dir "$HF_HUB_CACHE" --quiet)
+            test "$(realpath "$path")" = "$(realpath "$snapshot/$artifact")"
+            printf '%s  %s\n' "$checksum" "$path" | sha256sum --check --status
+            echo "Verified $artifact in snapshot $revision"
+          done <<'PINNED'
+          b1a4f07289eda88d29239890b94ea2f9e29f5635a33ff6e165bb1b27dcea25fc  v6/det/small/model.onnx
+          0cc734c53747ea66968d286f6e6597fc1c91df121964ab4be5085c156fcac892  v6/rec/small/model.onnx
+          b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  v6/rec/small/dict.txt
+          PINNED
+
+      - name: Build the release CLI and verify the feature graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--locked -p xberg-cli --no-default-features --features "$XBERG_PROOF_FEATURES")
+          cargo tree "${args[@]}" -e features -i xberg-paddle-ocr > "$RUNNER_TEMP/paddle-features.txt"
+          cargo tree "${args[@]}" -e features -i ort > "$RUNNER_TEMP/ort-features.txt"
+          cargo tree "${args[@]}" -e features -i xberg-tesseract > "$RUNNER_TEMP/tesseract-features.txt"
+          grep -qF 'xberg-paddle-ocr feature "ort"' "$RUNNER_TEMP/paddle-features.txt"
+          grep -qF 'ort feature "load-dynamic"' "$RUNNER_TEMP/ort-features.txt"
+          test -s "$RUNNER_TEMP/tesseract-features.txt"
+          test -s "$ORT_DYLIB_PATH"
+          cargo build --release "${args[@]}" --bin xberg
+          printf 'product=%s profile=release features=%s ort=1.32.0 provider=cpu logical_cpus=%s\n' \
+            "$(git rev-parse HEAD^)" "$XBERG_PROOF_FEATURES" "$(nproc)"
+          awk '/^MemTotal:/ {print "host_mem_kib=" $2}' /proc/meminfo
+          sha256sum "$CARGO_TARGET_DIR/release/xberg" "$ORT_DYLIB_PATH"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: test_documents
+          cache: "false"
+          include: images/evalmatch_danfe_brazil_nfe_photo.jpg
+      - name: Run stock Tesseract-first and direct Paddle routes with and without trace
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          photo=test_documents/images/evalmatch_danfe_brazil_nfe_photo.jpg
+          test "$(git rev-parse HEAD:test_documents)" = "$(git -C test_documents rev-parse HEAD)"
+          echo "3aa1f3b12bf59ad2fb8f78e1a4b518a830af46e1b904d72e3d461fe8f45c4544  $photo" | sha256sum --check
+          python3 - "$photo" <<'PYCODE'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+
+          scratch = Path(os.environ["RUNNER_TEMP"])
+          cli = Path(os.environ["CARGO_TARGET_DIR"]) / "release" / "xberg"
+          fixture = scratch / "xberg-6090-inputs" / "report.pdf"
+          verifier = Path("scripts/ci/probe-6090-attribution.py").resolve()
+          ort = Path(os.environ["ORT_DYLIB_PATH"]).resolve()
+          paddle = {
+              "backend": "paddle-ocr", "language": ["eng"],
+              "paddle_ocr_settings": {
+                  "language": "en", "model_version": "pp-ocrv6", "model_tier": "small",
+                  "inference_backend": "ort", "use_angle_cls": False, "det_limit_side_len": 4096,
+              },
+          }
+          cases = [
+              ("automatic_report", fixture, {"ocr": {"backend": "tesseract", "language": ["eng"]}}, []),
+              ("direct_photo", Path(sys.argv[1]).resolve(),
+               {"ocr": {"backend": "paddle-ocr", "language": ["eng"], "pipeline": {"stages": [paddle]}}},
+               ["--ocr-mode", "force"]),
+          ]
+          for case, source, config, flags in cases:
+              output_digests = []
+              with tempfile.TemporaryDirectory(dir=scratch) as root:
+                  for lane in ("stock", "trace"):
+                      work = Path(root) / lane
+                      work.mkdir()
+                      env = {
+                          "PATH": "/usr/bin:/bin", "HOME": str(work), "XDG_CACHE_HOME": str(work / "cache"),
+                          "XBERG_CACHE_DIR": str(work / "xberg-cache"), "LC_ALL": "C", "NO_COLOR": "1",
+                          "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+                          "TESSDATA_PREFIX": str(fixture.parent / "tessdata"),
+                          "XBERG_OCR_MODEL_CACHE_DIR": os.environ["HF_HUB_CACHE"], "XBERG_ORT_EP": "cpu",
+                          "ORT_DYLIB_PATH": str(ort), "LD_LIBRARY_PATH": str(ort.parent),
+                          "RUST_LOG": "warn,xberg::proof6090=info",
+                      }
+                      if lane == "trace":
+                          env["XBERG_PROOF_6090_ATTEMPT_TRACE"] = "1"
+                      command = [str(cli), "extract", str(source), "--no-config-discovery", "--no-cache",
+                                 "--content-format", "plain", "--format", "text", "--config-json",
+                                 json.dumps(config), *flags]
+                      with (work / "stderr").open("wb") as errors, (work / "plain").open("wb") as output:
+                          status = subprocess.run(command, env=env, cwd=work, stdout=output, stderr=errors,
+                                                  check=False, timeout=900)
+                      with (work / "plain").open("rb") as rendered:
+                          digest = hashlib.file_digest(rendered, "sha256").hexdigest()
+                      size = (work / "plain").stat().st_size
+                      print(json.dumps({"case": case, "lane": lane, "exit": status.returncode, "bytes": size,
+                                        "sha256": digest}), flush=True)
+                      if status.returncode or size == 0:
+                          raise SystemExit("qualified public OCR output missing")
+                      output_digests.append(digest)
+                      if lane == "trace":
+                          verifier_flags = ["--allow-direct-only"] if case == "direct_photo" else []
+                          result = subprocess.run(["python3", str(verifier), *verifier_flags, str(work / "stderr")],
+                                                  capture_output=True, text=True, check=False)
+                          receipt = json.loads(result.stdout)
+                          print(json.dumps({"case": case, "receipt": receipt}, sort_keys=True), flush=True)
+                          if result.returncode or (case == "automatic_report" and
+                                  receipt.get("pipeline_detector_starts", 0) < 1):
+                              raise SystemExit(f"unqualified {case} detector attribution")
+                  if output_digests[0] != output_digests[1]:
+                      raise SystemExit("trace changed stock output")
+                  print(f"case={case} same_stock_text=1 lanes=2")
+          PYCODE
