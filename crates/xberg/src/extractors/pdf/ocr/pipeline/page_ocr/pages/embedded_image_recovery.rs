@@ -55,12 +55,12 @@ pub(super) struct ReadState<'a> {
 
 #[derive(Default)]
 pub(super) struct Fallback {
-    pub(super) needed: bool,
-    pub(super) unread_at_limit: bool,
-    pub(super) recovery: Option<Recovery>,
+    needed: bool,
+    unread_at_limit: bool,
+    recovery: Option<Recovery>,
 }
 
-pub(super) struct Recovery {
+struct Recovery {
     outcome: XObjectRecoveryOutcome,
     document_index: usize,
     draw_failed: bool,
@@ -144,19 +144,82 @@ pub(super) async fn read(
     Ok(fallback)
 }
 
-pub(super) struct RecoveredPage {
-    pub(super) recovered_payload: bool,
+pub(super) struct PublicationPage {
+    pub(super) index: usize,
+    pub(super) number: u32,
+    pub(super) capture_rasters: bool,
+}
+
+pub(super) struct PublicationState<'a> {
+    pub(super) unrecovered_at_limit: &'a mut Vec<usize>,
+    pub(super) text_outside_tables: &'a mut [Option<String>],
+    pub(super) recovered_payload: &'a mut [bool],
+    pub(super) public_pages: &'a mut ahash::AHashMap<u32, InternalDocument>,
+    pub(super) warnings: &'a mut Vec<ProcessingWarning>,
+    pub(super) llm_usage: &'a mut Vec<LlmUsage>,
+    pub(super) tables: &'a mut Vec<Table>,
+    pub(super) formulas: &'a mut Vec<Formula>,
+    pub(super) preprocessing: &'a mut ahash::AHashMap<u32, ImagePreprocessingMetadata>,
+    pub(super) rasters: &'a mut Vec<ExtractedImage>,
+}
+
+pub(super) struct PublishedFallback {
+    pub(super) needed: bool,
     pub(super) ran_empty: bool,
-    pub(super) llm_usage: Vec<LlmUsage>,
-    pub(super) tables: Vec<Table>,
-    pub(super) formulas: Vec<Formula>,
-    pub(super) image_preprocessing: Option<ImagePreprocessingMetadata>,
-    pub(super) images: Vec<ExtractedImage>,
-    pub(super) warning: ProcessingWarning,
+}
+
+impl Fallback {
+    pub(super) fn publish(
+        self,
+        primary: &mut ExtractedDocument,
+        page: PublicationPage,
+        state: PublicationState<'_>,
+    ) -> PublishedFallback {
+        if self.unread_at_limit {
+            state.unrecovered_at_limit.push(page.index);
+        }
+        let mut published = PublishedFallback {
+            needed: self.needed,
+            ran_empty: false,
+        };
+        if let Some(recovery) = self.recovery {
+            let mut recovered = recovery.apply(
+                page.number,
+                primary,
+                &mut state.text_outside_tables[page.index],
+                state.public_pages,
+                state.warnings,
+            );
+            published.ran_empty = recovered.ran_empty;
+            state.recovered_payload[page.index] = recovered.recovered_payload;
+            state.llm_usage.append(&mut recovered.llm_usage);
+            state.tables.append(&mut recovered.tables);
+            state.formulas.append(&mut recovered.formulas);
+            if let Some(metadata) = recovered.image_preprocessing {
+                state.preprocessing.insert(page.number, metadata);
+            }
+            if page.capture_rasters {
+                state.rasters.extend(recovered.images);
+            }
+            state.warnings.push(recovered.warning);
+        }
+        published
+    }
+}
+
+struct RecoveredPage {
+    recovered_payload: bool,
+    ran_empty: bool,
+    llm_usage: Vec<LlmUsage>,
+    tables: Vec<Table>,
+    formulas: Vec<Formula>,
+    image_preprocessing: Option<ImagePreprocessingMetadata>,
+    images: Vec<ExtractedImage>,
+    warning: ProcessingWarning,
 }
 
 impl Recovery {
-    pub(super) fn apply(
+    fn apply(
         self,
         document_page_number: u32,
         primary: &mut ExtractedDocument,
@@ -292,6 +355,50 @@ impl EmbeddedImageReadReplacement {
 mod embedded_image_read_tests {
     use super::*;
     use crate::extractors::pdf::ocr::document::{page_read_dimensions, processed_ocr_layout_dimensions};
+
+    #[test]
+    fn unread_fallback_keeps_the_existing_page_slots() {
+        let mut read = ExtractedDocument {
+            content: "primary text".into(),
+            ..Default::default()
+        };
+        let mut unread = vec![2];
+        let mut text_outside_tables = [Some("previous text".into())];
+        let mut recovered_payload = [true];
+        let mut warnings = Vec::new();
+        let fallback = Fallback {
+            needed: true,
+            unread_at_limit: true,
+            recovery: None,
+        };
+        let published = fallback.publish(
+            &mut read,
+            PublicationPage {
+                index: 0,
+                number: 7,
+                capture_rasters: true,
+            },
+            PublicationState {
+                unrecovered_at_limit: &mut unread,
+                text_outside_tables: &mut text_outside_tables,
+                recovered_payload: &mut recovered_payload,
+                public_pages: &mut ahash::AHashMap::new(),
+                warnings: &mut warnings,
+                llm_usage: &mut Vec::new(),
+                tables: &mut Vec::new(),
+                formulas: &mut Vec::new(),
+                preprocessing: &mut ahash::AHashMap::new(),
+                rasters: &mut Vec::new(),
+            },
+        );
+        assert!(published.needed);
+        assert!(!published.ran_empty);
+        assert_eq!(unread, [2, 0]);
+        assert_eq!(read.content, "primary text");
+        assert_eq!(text_outside_tables[0].as_deref(), Some("previous text"));
+        assert_eq!(recovered_payload, [true]);
+        assert!(warnings.is_empty());
+    }
 
     #[test]
     fn replacement_swaps_page_structure_and_drops_primary_read_evidence() {

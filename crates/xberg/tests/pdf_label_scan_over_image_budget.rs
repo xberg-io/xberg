@@ -125,18 +125,49 @@ fn assert_read_was_not_shrunk(document: &ExtractedDocument, scan_page: usize) {
 }
 
 #[test]
-fn retry_read_of_a_refused_scan_keeps_its_text_and_warns_when_noise_is_not_discarded() {
+fn primary_render_retry_keeps_text_and_warns_when_noise_is_not_discarded() {
     let document = extract(LABEL_SCAN, &config(false, false));
     assert_read_was_not_shrunk(&document, 0);
-    assert_kept_with_warning(&document, 0);
+    assert!(document.content.contains("GENERAL NOTES"), "{:?}", document.content);
+    assert!(document.pages[0].content.contains("GENERAL NOTES"));
+    let noise = warnings_containing(&document, "suspected OCR recognition noise");
+    assert_eq!(noise.len(), 1, "{:?}", document.processing_warnings);
+    assert!(noise[0].contains("its text was retained"), "{}", noise[0]);
+    let raster_budget = warnings_containing(&document, "raster budget reduced rendering from 300 to");
+    assert_eq!(raster_budget.len(), 1, "{:?}", document.processing_warnings);
+    assert!(
+        warnings_containing(&document, RECOVERY_CLAIM).is_empty(),
+        "{:?}",
+        document.processing_warnings
+    );
 }
 
-/// An explicit pipeline takes its own retry on the refused page of a document with a native page.
+/// An explicit pipeline keeps the primary render retry on the scan page and preserves the native page.
 #[test]
-fn explicit_pipeline_keeps_the_retry_read_and_warns_too() {
+fn explicit_pipeline_primary_retry_keeps_scan_text_without_xobject_recovery() {
     let document = extract(MIXED_LABEL_SCAN, &config(false, true));
+    assert_eq!(document.pages.len(), 2);
+    let expected_native = "The native page remains unchanged. ".repeat(10);
+    assert_eq!(
+        document.pages[0].content.split_whitespace().collect::<Vec<_>>(),
+        expected_native.split_whitespace().collect::<Vec<_>>(),
+        "page 1 keeps its exact native text",
+    );
+    assert!(
+        document.pages[1].content.contains("GENERAL NOTES"),
+        "{}",
+        document.pages[1].content
+    );
+    assert!(document.content.contains("GENERAL NOTES"), "{}", document.content);
     assert_read_was_not_shrunk(&document, 1);
-    assert_kept_with_warning(&document, 1);
+    let dpi_reduction = warnings_containing(&document, "OCR render DPI was reduced from 300 to 173");
+    assert_eq!(dpi_reduction.len(), 1, "{:?}", document.processing_warnings);
+    assert!(dpi_reduction[0].starts_with("Page 2 "), "{}", dpi_reduction[0]);
+    assert!(
+        warnings_containing(&document, RECOVERY_CLAIM).is_empty(),
+        "{:?}",
+        document.processing_warnings
+    );
 }
 
 /// A one-page scan under an explicit pipeline reads like the default route: the same text and the

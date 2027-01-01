@@ -59,7 +59,7 @@ fn run_unserialised(bytes: &[u8], config: &ExtractionConfig) -> xberg::Result<Ex
 }
 
 #[test]
-fn automatic_direct_rgb_budget_retry_retains_text_with_default_recognition_policy() {
+fn automatic_direct_rgb_budget_retry_retains_text_without_xobject_recovery() {
     let document = run(SCAN, &config()).expect("an eligible single RGB JPEG has a bounded direct retry");
     assert!(document.content.contains("GENERAL NOTES"), "{}", document.content);
     let pages = &document.pages;
@@ -72,13 +72,14 @@ fn automatic_direct_rgb_budget_retry_retains_text_with_default_recognition_polic
     assert!(!preprocessing.dimension_clamped, "{preprocessing:?}");
     assert!(preprocessing.scale_factor >= 1.0, "{preprocessing:?}");
     assert!(preprocessing.final_dpi >= preprocessing.target_dpi, "{preprocessing:?}");
-    let recovered: Vec<_> = document
-        .processing_warnings
-        .iter()
-        .filter(|warning| warning.message.contains(RECOVERED))
-        .collect();
-    assert_eq!(recovered.len(), 1, "{:?}", document.processing_warnings);
-    assert!(recovered[0].message.contains("its text was recovered"));
+    assert!(
+        !document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains(RECOVERED)),
+        "a successful primary render retry is not XObject recovery: {:?}",
+        document.processing_warnings
+    );
     assert!(
         !document
             .processing_warnings
@@ -329,7 +330,7 @@ fn direct_rgb_budget_retry_retains_the_producing_tesseract_segmentation_mode() {
 }
 
 #[test]
-fn mixed_pipeline_retry_records_segmentation_mode_for_the_recovered_page() {
+fn mixed_pipeline_retry_records_segmentation_mode_without_xobject_recovery() {
     const MIXED: &[u8] =
         include_bytes!("../../../fixtures/repros/label-scan-over-image-budget/label-scan-mixed-progressive.pdf");
     let mut value = serde_json::to_value(config()).unwrap();
@@ -340,13 +341,20 @@ fn mixed_pipeline_retry_records_segmentation_mode_for_the_recovered_page() {
     let document = run(MIXED, &config).expect("the mixed PDF should retain native and recovered text");
     let pages = &document.pages;
     assert_eq!(pages.len(), 2);
-    assert!(pages[0].content.contains("native page remains unchanged"));
-    assert!(pages[1].content.contains("GENERAL"), "{}", pages[1].content);
+    let expected_native = "The native page remains unchanged. ".repeat(10);
+    assert_eq!(
+        pages[0].content.split_whitespace().collect::<Vec<_>>(),
+        expected_native.split_whitespace().collect::<Vec<_>>(),
+        "page 1 retains its ordered native text",
+    );
+    assert!(pages[1].content.contains("GENERAL NOTES"), "{}", pages[1].content);
     assert!(
-        document
+        !document
             .processing_warnings
             .iter()
-            .any(|warning| warning.message.contains(RECOVERED))
+            .any(|warning| warning.message.contains(RECOVERED)),
+        "primary success must not be reported as XObject recovery: {:?}",
+        document.processing_warnings
     );
     assert_eq!(
         document.metadata.additional.get("ocr_page_segmentation_modes"),
