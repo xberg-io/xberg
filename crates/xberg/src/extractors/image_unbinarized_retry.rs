@@ -1970,7 +1970,8 @@ fn merge_new_line(
             }
         }
     }
-    if has_added {
+    // A read that only gains words already prints the repeated ones in its own line. ~keep
+    if has_added && mode == MergeMode::Replace {
         words.extend(suppressed_duplicates);
     }
     NewLineMerge {

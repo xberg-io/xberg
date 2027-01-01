@@ -3721,3 +3721,39 @@ fn two_lines_added_in_one_gap_keep_their_order_in_every_view() {
         }
     }
 }
+
+/// Too few words are shared for the two lines to match, so the second line counts as new, but the word it
+/// shares is printed already.
+#[test]
+fn a_line_added_to_a_photo_does_not_repeat_a_word_of_the_first_read() {
+    let mut primary = document(&[(
+        "alpha bravo charlie",
+        [100, 10, 900, 40],
+        &[
+            ("alpha", [100, 10, 200, 40]),
+            ("bravo", [500, 10, 600, 40]),
+            ("charlie", [800, 10, 900, 40]),
+        ],
+    )]);
+    primary = with_recognition_confidence(primary, 0.4);
+    let candidate = with_recognition_confidence(
+        document(&[(
+            "alpha NEW EXTRA",
+            [100, 10, 400, 40],
+            &[
+                ("alpha", [100, 10, 200, 40]),
+                ("NEW", [210, 10, 290, 40]),
+                ("EXTRA", [300, 10, 400, 40]),
+            ],
+        )]),
+        0.9,
+    );
+    assert!(super::merge(&mut primary, &candidate, None, false, MergeMode::AddOnly));
+    let expected = ["EXTRA", "NEW", "alpha", "bravo", "charlie"];
+    let mut words = words_of(&primary);
+    words.sort_unstable();
+    assert_eq!(words, expected);
+    let mut text: Vec<_> = primary.content.split_whitespace().collect();
+    text.sort_unstable();
+    assert_eq!(text, expected);
+}
