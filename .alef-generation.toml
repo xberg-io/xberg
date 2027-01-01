@@ -21,7 +21,7 @@
 # Do not hand-edit; it is rewritten by `alef generate`/`alef all` on every successful run.
 
 [crates]
-xberg = "c578ad682396a9483c67153cd7a41045b9edd3a458a84661fcb0a4be8dd48623"
+xberg = "5dc85a59e8fbbf50ab0a8e65f6a0da9878ced10bd560074d645341d9eb4f5151"
 
 [pages]
 ".agents/skills/api/SKILL.md" = "c64721a880de3865f30c1bcea9aa4a79bd51447dba2eb2bed24dd4a9b2f79b9f:1abac9eb8687e63f33d5425786a9b1bfc60d1b52638f14354012fe56d5e68012"

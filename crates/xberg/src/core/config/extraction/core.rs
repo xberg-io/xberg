@@ -740,6 +740,7 @@ impl ExtractionConfig {
         let mut child = self.clone();
         child.max_archive_depth = self.max_archive_depth.saturating_sub(1);
         child.runtime.ocr_call_budget = None;
+        child.runtime.archive_member_image_ocr_override = None;
         if child.runtime.archive_budget.is_none() {
             let limits = self.security_limits.clone().unwrap_or_default();
             child.runtime.archive_budget = Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(&limits)));
@@ -1488,6 +1489,7 @@ impl ExtractionConfig {
         }
 
         if let Some(ref images) = self.images {
+            super::types::normalize_archive_image_ocr_rules(&images.archive_member_image_ocr)?;
             for dpi in [images.target_dpi, images.min_dpi, images.max_dpi]
                 .into_iter()
                 .flatten()
@@ -1662,9 +1664,30 @@ impl ExtractionConfig {
     /// see [`Self::effective_disable_ocr`]'s callers elsewhere (`needs_image_processing`,
     /// `extractors/image.rs`, `engine/extract_impl.rs`) for the same precedent.
     pub fn runs_ocr_on_embedded_images(&self) -> bool {
-        !self.effective_disable_ocr()
-            && self.ocr_embedded_images.unwrap_or(self.ocr.is_some())
-            && self.images.as_ref().map(|i| i.run_ocr_on_images).unwrap_or(true)
+        let run_ocr_on_images = self.runtime.archive_member_image_ocr_override.unwrap_or_else(|| {
+            self.images
+                .as_ref()
+                .map(|images| images.run_ocr_on_images)
+                .unwrap_or(true)
+        });
+        self.embedded_image_ocr_enabled(run_ocr_on_images)
+    }
+
+    /// Whether the request configuration enables embedded-image OCR, before an archive member
+    /// selects its own read behavior. Page-level OCR admission uses this so a member rule cannot
+    /// change whether the surrounding PDF page is considered for OCR.
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    pub(crate) fn runs_ocr_on_configured_embedded_images(&self) -> bool {
+        self.embedded_image_ocr_enabled(
+            self.images
+                .as_ref()
+                .map(|images| images.run_ocr_on_images)
+                .unwrap_or(true),
+        )
+    }
+
+    fn embedded_image_ocr_enabled(&self, run_ocr_on_images: bool) -> bool {
+        !self.effective_disable_ocr() && self.ocr_embedded_images.unwrap_or(self.ocr.is_some()) && run_ocr_on_images
     }
 
     /// Returns `true` when a standalone image extraction (the whole input document IS
@@ -3412,5 +3435,54 @@ mod child_for_container_tests {
         let budget = child.runtime.archive_budget.expect("a container installs a budget");
         let inherited = grandchild.runtime.archive_budget.expect("a nested container keeps it");
         assert!(std::sync::Arc::ptr_eq(&budget, &inherited));
+    }
+}
+
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+mod archive_image_ocr_override_tests {
+    use super::*;
+
+    #[test]
+    fn archive_image_ocr_override_preserves_raw_image_options() {
+        let mut config = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            images: Some(ImageExtractionConfig::default()),
+            ..Default::default()
+        };
+        let raw_block = crate::image::dpi::images_block_is_set(config.images.as_ref());
+        assert!(config.runs_ocr_on_embedded_images());
+        assert!(config.runs_ocr_on_configured_embedded_images());
+        config.runtime.archive_member_image_ocr_override = Some(false);
+        assert!(!config.runs_ocr_on_embedded_images());
+        assert!(config.runs_ocr_on_configured_embedded_images());
+        assert!(config.images.as_ref().unwrap().run_ocr_on_images);
+        assert_eq!(
+            crate::image::dpi::images_block_is_set(config.images.as_ref()),
+            raw_block
+        );
+        config.images.as_mut().unwrap().run_ocr_on_images = false;
+        let raw_block = crate::image::dpi::images_block_is_set(config.images.as_ref());
+        config.runtime.archive_member_image_ocr_override = Some(true);
+        assert!(config.runs_ocr_on_embedded_images());
+        assert!(!config.runs_ocr_on_configured_embedded_images());
+        assert!(!config.images.as_ref().unwrap().run_ocr_on_images);
+        assert_eq!(
+            crate::image::dpi::images_block_is_set(config.images.as_ref()),
+            raw_block
+        );
+        assert!(!config.child_for_container().runs_ocr_on_embedded_images());
+        config.ocr_embedded_images = Some(false);
+        assert!(!config.runs_ocr_on_embedded_images());
+
+        let globally_disabled = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            ocr_mode: crate::OcrMode::Disabled,
+            runtime: crate::core::config::ExtractionRuntime {
+                archive_member_image_ocr_override: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!globally_disabled.runs_ocr_on_embedded_images());
     }
 }
