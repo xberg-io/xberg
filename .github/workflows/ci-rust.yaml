@@ -1,59 +1,276 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      expected_commit:
+        description: Exact signed proof overlay commit
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-6177-current-main-goldens-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
+  proof-6177:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/6177-current-main-goldens' &&
+          github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
+    name: 6177 composed native-equivalent OCR goldens proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+
+      - name: Verify the exact four-golden product and the proof overlay
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          root=crates/xberg/tests/fixtures/pdf
+          proof=crates/xberg/tests/pdf_5996_native_equivalent_ocr.rs
+          base=aa6f337b012e42c06b7a7f9cc2a0fbe194b4385b
+          candidate=5cb27456612e06a4c65fd44038c1d1d7a41cfb4e
+          product=$(git rev-parse HEAD^)
+          test "$EXPECTED_COMMIT" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git show -s --format=%P "$product")" = "$base $candidate"
+          test "$(git rev-parse "$product^{tree}")" = 005356c8e27934ee437813ade07ee79d9114ce66
+          test "$(git rev-parse "$base^{tree}")" = 9fb7a6eddbda6aac68e2779431f84974d0eee662
+          test "$(git rev-parse "$candidate^{tree}")" = 41897264f48954c2ebb6441f0aee4a8421a345be
+          printf 'base=%s candidate=%s composed_product=%s proof=%s\n' "$base" "$candidate" "$product" "$GITHUB_SHA"
+          test "$(git rev-parse HEAD:test_documents)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git rev-parse "HEAD:$proof")" = ce6bfa516e9245ad1749754f4e6900d5727ce882
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml "$proof") <(git diff --name-only "$product" HEAD)
+          goldens=(
+            "$root/regression_pages_ocr/gsa-sf1449-p2.md"
+            "$root/regression_pages_ocr/gutenberg-38769-p281.md"
+            "$root/regression_pages_ocr/irs-p946--2024-p4.md"
+            "$root/regression_pages_ocr/usgs-ofr20221090-p26.md"
+          )
+          diff -u <(printf '%s\n' "${goldens[@]}") <(git diff --name-only "$base" "$product")
+          while read -r page old expected; do
+            test "$old" != "$expected"
+            native="$root/regression_pages/$page.md"
+            ocr="$root/regression_pages_ocr/$page.md"
+            actual_old=$(git show "$base:$ocr" | sha256sum | cut -d' ' -f1)
+            test "$actual_old" = "$old"
+            printf '%s  %s\n' "$expected" "$native" | sha256sum --check
+            cmp --silent "$native" "$ocr"
+            cmp --silent "$ocr" <(git show "$candidate:$ocr")
+            printf 'snapshot=%s old_sha256=%s accepted_sha256=%s raw_equal=1\n' "$page" "$old" "$expected"
+          done <<'PINS'
+          gsa-sf1449-p2 5891cb962bc8aef322eaa6961401387c5270b012aeba445491dbd35d6bc78ecb 3c57f5a859cc573f9e4f7bc1a324d1d43dcd1a90afed37099173e9caa6abd821
+          gutenberg-38769-p281 75c68ee7e930c15098738bbfd8da7f35f0480125f862e8d6035b88cb4e833f7b 5ab882e31cf803b106c0db387819b1b9e447381b764ae987ae86380acaa1a849
+          irs-p946--2024-p4 2942cf3249a64cb2561f753e95cf74aab93fa82fffee54759d77f5b5ae7c2573 a44fc02ac71d6978dc04b91074ad5160675eb54ed2c093e87cfb9b84d93c4195
+          usgs-ofr20221090-p26 f367df2e68b27359dc71c2dbfe040dc86f01cda0ebdbc94ff5f69f1e65e9287f e39e32fc784a88a5d43e2196b7d6b448702da7a8671b5e520f18e6a2e7beb8af
+          PINS
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: |
+            pdf/regression_pages/usgs-ofr20221090-p26.pdf
+            pdf/regression_pages/gsa-sf1449-p2.pdf
+            pdf/regression_pages/gutenberg-38769-p281.pdf
+            pdf/regression_pages/irs-p946--2024-p4.pdf
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime for the layout route
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - name: Stage and verify the pinned layout models
+        uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the staged layout models
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "${XBERG_CACHE_DIR:?}/layout"
+
+      - name: Install pinned English OCR data
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/xberg-5996-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Verify the four public PDF pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          corpus=282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git -C test_documents rev-parse HEAD)" = "$corpus"
+          mismatches=0
+          while read -r page expected; do
+            relative="pdf/regression_pages/$page.pdf"
+            input="test_documents/$relative"
+            declared=0
+            present=0
+            valid=0
+            size=0
+            if jq -er --arg path "$relative" --arg digest "$expected" \
+                '.objects[$path] | .sha256 == $digest and .size > 0' \
+                test_documents/corpus.lock.json >/dev/null; then
+              declared=1
+            fi
+            if test -f "$input"; then
+              present=1
+              size=$(wc -c < "$input" | tr -d '[:space:]')
+              actual=$(sha256sum "$input" | cut -d' ' -f1)
+              if [[ "$actual" == "$expected" ]] && jq -e --arg path "$relative" --arg size "$size" \
+                  '.objects[$path].size == ($size | tonumber)' test_documents/corpus.lock.json >/dev/null; then
+                valid=1
+              fi
+            fi
+            printf 'fixture=%s corpus_manifest=%s present=%s bytes=%s expected_sha256=%s pin_ok=%s\n' \
+              "$page" "$declared" "$present" "$size" "$expected" "$valid"
+            if [[ "$declared" != 1 || "$present" != 1 || "$valid" != 1 ]]; then
+              mismatches=$((mismatches + 1))
+            fi
+          done <<'PINS'
+          gsa-sf1449-p2 d0215541132aa27ca81242dd2872ddeeff6a4627944f709c7dd21cca2f3b6d39
+          gutenberg-38769-p281 f1eec65c83ef463e4f28424a4e82b38e0e83be577dbc58337995cabba1c4e393
+          irs-p946--2024-p4 fab06dc4b3478e30e6978c00da0e69afd83b8a41a1b65d401ea3a44437e945e3
+          usgs-ofr20221090-p26 c3d70969dab0e73621ffdd9e7b770d64e250840a5bd49fbd00c6d70da0b0947e
+          PINS
+          test "$mismatches" = 0
+
+      - name: Verify four paired public reads in each configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6177-paired.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          target=pdf_5996_native_equivalent_ocr
+          rc=0
+          export RUST_MIN_STACK=16777216
+          cargo test --locked -p xberg --features pdf,ocr,layout-detection,bundle-tessdata-eng \
+            --test "$target" --no-run --message-format=json > "$dir/build" 2> "$dir/build-stderr" || rc=$?
+          if [[ "$rc" != 0 ]]; then
+            printf 'cargo_build_exit=%s\n' "$rc"
+            jq -r 'select(.reason=="compiler-message") | .message.code.code // empty' "$dir/build" |
+              grep -E '^E[0-9]{4}$' | sort -u || true
+            exit "$rc"
+          fi
+          binary=$(jq -ser --arg target "$target" '
+            [.[] | select(.reason=="compiler-artifact" and .target.name==$target and .executable!=null
+                and .profile.test and (.target.src_path | endswith("/crates/xberg/tests/"+$target+".rs")))
+              | .executable] | select(length==1) | .[0]' "$dir/build")
+          test -x "$binary"
+          printf 'test_binary_sha256=%s\n' "$(sha256sum "$binary" | cut -d' ' -f1)"
+
+          qualified=0
+          while read -r selector page; do
+            rc=0
+            if ! "$binary" --list --exact "$selector" --color never > "$dir/list" 2> "$dir/list-stderr"; then
+              printf 'page=%s selector=%s list_failed=1\n' "$page" "$selector"
+              continue
+            fi
+            "$binary" --exact "$selector" --test-threads=1 --show-output --color never \
+              > "$dir/stdout" 2> "$dir/stderr" || rc=$?
+            if python3 - "$dir" "$selector" "$page" "$rc" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          path, selector, page, exit_code = sys.argv[1:]
+          listing, stdout, stderr = (
+              (Path(path) / filename).read_text(errors="replace") for filename in ("list", "stdout", "stderr")
+          )
+          complete = stdout + "\n" + stderr
+          listed = re.findall(r"^(.+): test$", listing, re.M)
+          collected = re.findall(r"^running ([0-9]+) tests?$", stdout, re.M)
+          summaries = re.findall(r"^test result: (.+)$", stdout, re.M)
+          receipts = re.findall(
+              r"^proof5996_parity page=" + re.escape(page)
+              + r" configuration=(disabled|ocr_layout) method=(native|ocr|mixed|unrecorded)"
+              + r" words=([0-9]+) raw_match=([01]) nfc_match=([01])$",
+              complete, re.M,
+          )
+          for route, method, words, raw, nfc in receipts[:2]:
+              print(f"proof5996_parity page={page} configuration={route} method={method} "
+                    f"words={words} raw_match={raw} nfc_match={nfc}")
+          panic_headers = re.findall(
+              r"^thread '" + re.escape(selector) + r"'(?: \([0-9]+\))? panicked at ([^\n]+)$",
+              complete, re.M,
+          )
+          source_lines = []
+          for header in panic_headers[:4]:
+              source = re.fullmatch(r"(?:[^\n]*/)?(?:crates/xberg/)?tests/"
+                                    r"pdf_5996_native_equivalent_ocr\.rs:([0-9]+):[0-9]+:", header)
+              if source:
+                  source_lines.append(source[1])
+          categories = [
+              category for category, sentinel in (
+                  ("native_snapshot", "tracked native snapshot"),
+                  ("ocr_snapshot", "tracked OCR snapshot"),
+                  ("snapshot_pin", "independent native snapshot pin:"),
+                  ("snapshot_bytes", "OCR candidate snapshot bytes differ:"),
+                  ("public_pdf", "pinned PDF"),
+                  ("source_pin", "source pin:"),
+                  ("extract_disabled", f"extraction failed: {page} disabled"),
+                  ("extract_ocr_layout", f"extraction failed: {page} ocr_layout"),
+                  ("method", "actual method:"),
+                  ("raw_parity", "raw snapshot parity:"),
+              ) if sentinel in complete
+          ]
+          routes = sorted(route for route, method, words, raw, _ in receipts
+                          if method == "native" and int(words) > 0 and raw == "1")
+          valid = (
+              exit_code == "0" and listed == [selector] and collected == ["1"]
+              and len(summaries) == 1 and summaries[0].startswith("ok. 1 passed; 0 failed; 0 ignored;")
+              and len(receipts) == 2 and routes == ["disabled", "ocr_layout"]
+          )
+          print(f"page={page} selector={selector} exit={exit_code} listed={len(listed)} "
+                f"collected={','.join(collected) or 'none'} receipts={len(receipts)} "
+                f"panic_headers={len(panic_headers)} proof_lines={','.join(source_lines) or 'none'} "
+                f"panic_categories={','.join(categories) or 'none'} qualified={int(valid)}")
+          sys.exit(0 if valid else 1)
+          PYCODE
+            then
+              qualified=$((qualified + 1))
+            fi
+          done <<'SELECTORS'
+          parity_gsa_sf1449_p2 gsa-sf1449-p2
+          parity_gutenberg_38769_p281 gutenberg-38769-p281
+          parity_irs_p946_2024_p4 irs-p946--2024-p4
+          parity_usgs_ofr20221090_p26 usgs-ofr20221090-p26
+          SELECTORS
+          printf 'qualified_selectors=%s qualified_receipts=%s required_receipts=8\n' "$qualified" "$((qualified * 2))"
+          test "$qualified" = 4
