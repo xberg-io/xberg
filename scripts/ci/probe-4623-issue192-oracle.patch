@@ -1,0 +1,107 @@
+diff --git a/crates/xberg-native-pdf/src/document/text_assembly.rs b/crates/xberg-native-pdf/src/document/text_assembly.rs
+index a2ef9b67da..6eb7b60910 100644
+--- a/crates/xberg-native-pdf/src/document/text_assembly.rs
++++ b/crates/xberg-native-pdf/src/document/text_assembly.rs
+@@ -2186,6 +2186,48 @@ mod numeric_span_seam_tests {
+     }
+ }
+
++#[cfg(test)]
++mod measured_ink_continuation_tests {
++    use super::*;
++
++    fn measured_span(text: &str, x: f32, advance_width: f32, ink: (f32, f32)) -> TextSpan {
++        let mut span = TextSpan {
++            text: text.to_owned(),
++            bbox: Rect::new(x, 500.0, advance_width, 9.0),
++            font_name: "Measured-Proportional".into(),
++            font_size: 9.0,
++            char_widths: vec![4.968; text.chars().count()],
++            ..Default::default()
++        };
++        span.set_ink_x_range(Some(ink));
++        span
++    }
++
++    #[test]
++    fn strong_measured_overlap_keeps_a_same_case_word_continuation_whole() {
++        let left = measured_span("trans", 100.0, 24.84, (100.0, 124.49));
++        let right = measured_span("port", 121.6, 20.0, (121.6, 141.6));
++
++        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "transport");
++    }
++
++    #[test]
++    fn large_advance_overlap_still_separates_without_measured_ink_overlap() {
++        let left = measured_span("trans", 100.0, 24.84, (100.0, 120.0));
++        let right = measured_span("port", 121.6, 20.0, (121.6, 141.6));
++
++        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "trans port");
++    }
++
++    #[test]
++    fn strong_measured_overlap_keeps_a_lowercase_to_uppercase_boundary() {
++        let left = measured_span("trans", 100.0, 24.84, (100.0, 124.49));
++        let right = measured_span("Port", 121.6, 20.0, (121.6, 141.6));
++
++        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "trans Port");
++    }
++}
++
+ #[cfg(test)]
+ mod frame_tests {
+     use super::ReadingFrame;
+diff --git a/crates/xberg-native-pdf/tests/extraction/issue_192_pdfplumber_join.rs b/crates/xberg-native-pdf/tests/extraction/issue_192_pdfplumber_join.rs
+new file mode 100644
+index 0000000000..67ac4940c9
+--- /dev/null
++++ b/crates/xberg-native-pdf/tests/extraction/issue_192_pdfplumber_join.rs
+@@ -0,0 +1,36 @@
++use sha2::{Digest, Sha256};
++use xberg_native_pdf::PdfDocument;
++
++const FIXTURE_SHA256: &str = "705af4b4e52a68d4d574216618a7d037001d9fbd1b7fa5a75aba25c903e230d9";
++const EXPECTED_WORDS: [&str; 2] = ["Aaaabmaab", "Aaaabmaaba"];
++
++fn fixture_bytes() -> Vec<u8> {
++    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
++        .join("../../../test_documents/vendored/pdfplumber/pdf/issue-192-example.pdf");
++    let bytes = std::fs::read(&path)
++        .unwrap_or_else(|error| panic!("read issue-192 public fixture {}: {error}", path.display()));
++    let actual_sha256 = Sha256::digest(&bytes)
++        .iter()
++        .map(|byte| format!("{byte:02x}"))
++        .collect::<String>();
++    assert_eq!(actual_sha256, FIXTURE_SHA256, "issue-192 fixture identity");
++    bytes
++}
++
++#[test]
++fn issue_192_public_pdf_keeps_overlapping_same_font_word_fragments_joined() {
++    let document = PdfDocument::from_bytes(fixture_bytes()).expect("parse issue-192 fixture");
++    let page_count = document.page_count().expect("count issue-192 pages");
++    let text = (0..page_count)
++        .map(|page| document.extract_text(page).expect("extract issue-192 page"))
++        .collect::<Vec<_>>()
++        .join("\n");
++    let words = text
++        .split(|character: char| !character.is_alphanumeric())
++        .filter(|word| !word.is_empty())
++        .collect::<Vec<_>>();
++
++    for expected in EXPECTED_WORDS {
++        assert!(words.contains(&expected), "public issue-192 word was split");
++    }
++}
+diff --git a/crates/xberg-native-pdf/tests/extraction/main.rs b/crates/xberg-native-pdf/tests/extraction/main.rs
+index e7e5243f04..aec15a1214 100644
+--- a/crates/xberg-native-pdf/tests/extraction/main.rs
++++ b/crates/xberg-native-pdf/tests/extraction/main.rs
+@@ -23,6 +23,7 @@ mod gh1632_whitespace_inferred_glyph;
+ mod gh1774_objstm_after_reconstruction;
+ mod gh2664_gsub_ligature_letters;
+ mod gh3019_cmap_subtable_offset_reject;
++mod issue_192_pdfplumber_join;
+ mod issue_1948_abutting_space_word_boundary;
+ mod issue_4004_tc_word_gap;
+ mod issue_5028_word_start_accent;
