@@ -14,7 +14,7 @@ mod helpers;
 
 use helpers::{extract_bytes_document_blocking, get_test_file_path};
 use sha2::{Digest, Sha256};
-use xberg::{ExtractionConfig, OcrConfig};
+use xberg::{ExtractionConfig, OcrConfig, OcrElementConfig};
 
 /// Photos without a resolution, the digest of each, and words printed on them that only a second read
 /// holds, save the `45,455` of the last, which only its first read holds. The first is TextOCR
@@ -67,6 +67,34 @@ fn printed_words_of_a_photo_survive_noise_in_the_second_read() {
         }
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+#[test]
+fn a_confidence_filter_on_the_elements_does_not_change_the_text_of_a_photo() {
+    const MIN_CONFIDENCE: f64 = 0.8;
+    let (path, sha256, _) = PHOTOS[2];
+    let read = |element_config| {
+        let config = ExtractionConfig {
+            use_cache: false,
+            ocr: Some(OcrConfig {
+                element_config,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        extract_bytes_document_blocking(&photo(path, sha256), "image/jpeg", &config)
+            .unwrap_or_else(|error| panic!("{path}: {error}"))
+    };
+    let filtered = read(Some(OcrElementConfig {
+        include_elements: true,
+        min_confidence: MIN_CONFIDENCE,
+        ..Default::default()
+    }));
+    assert_eq!(filtered.content, read(None).content);
+    assert!(!filtered.ocr_elements.is_empty());
+    for element in &filtered.ocr_elements {
+        assert!(element.confidence.recognition >= MIN_CONFIDENCE, "{element:?}");
+    }
 }
 
 /// Public-domain pages of the National Diet Library, the language the caller names, and phrases that only

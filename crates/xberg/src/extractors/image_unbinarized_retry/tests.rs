@@ -1081,6 +1081,7 @@ fn a_table_change_updates_only_its_cell_and_markdown_occurrence() {
         replaced_words: Vec::new(),
         table_cell: Some(table_cell_location(1, 0, 0)),
         words: lines[0].words.clone(),
+        mode: MergeMode::Replace,
     };
     apply::apply_changes(&mut primary, &lines, &[change], &[]);
     assert_eq!(
@@ -1143,6 +1144,7 @@ fn a_line_change_without_table_provenance_leaves_table_cells_alone() {
         replaced_words: Vec::new(),
         table_cell: None,
         words: lines[0].words.clone(),
+        mode: MergeMode::Replace,
     };
     apply::apply_changes(&mut primary, &lines, &[change], &[]);
     assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
@@ -1174,6 +1176,7 @@ fn a_table_change_ignores_a_location_with_another_table_identity() {
         replaced_words: Vec::new(),
         table_cell: Some(table_cell_location(0, 0, 0)),
         words: lines[0].words.clone(),
+        mode: MergeMode::Replace,
     };
     apply::apply_changes(&mut primary, &lines, &[change], &[]);
     assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
@@ -2491,6 +2494,7 @@ fn of_two_rows_alike_only_the_changed_one_takes_new_word_boxes() {
         replaced_words: Vec::new(),
         table_cell: None,
         words,
+        mode: MergeMode::Replace,
     };
     apply::apply_changes(&mut primary, &lines, &[change], &[]);
     let sizes: Vec<usize> = word_lines_of(&primary).iter().map(Vec::len).collect();
@@ -2819,6 +2823,7 @@ fn a_changed_line_outside_a_table_is_added_even_when_it_is_matched_to_a_cell() {
         replaced_words: Vec::new(),
         table_cell: Some(location),
         words: lines[0].words.clone(),
+        mode: MergeMode::Replace,
     };
     apply::apply_changes(&mut primary, &lines, &[change], &[]);
     assert_eq!(
@@ -3606,4 +3611,25 @@ fn an_added_word_leaves_the_reading_order_of_the_first_read_as_it_is() {
         "2 new 1",
         "scanned pages are ordered as before"
     );
+}
+
+/// The second reading is narrower than the word it re-reads, so its middle lies before that word's.
+#[test]
+fn added_words_stand_at_the_same_place_in_the_text_and_in_the_elements() {
+    let total = [100, 10, 300, 40];
+    let (change, due) = (("CHANGE", [400, 10, 600, 40]), ("DUE", [700, 10, 800, 40]));
+    let mut primary = document(&[("rOTAL CHANGE DUE", [100, 10, 800, 40], &[("rOTAL", total), change, due])]);
+    for element in &mut primary.ocr_elements {
+        if element.text == "rOTAL" {
+            element.confidence.recognition = 0.4;
+        }
+    }
+    let candidate = document(&[(
+        "TOTAL CHANGE DUE",
+        [100, 10, 800, 40],
+        &[("TOTAL", [100, 10, 250, 40]), change, due],
+    )]);
+    assert!(super::merge(&mut primary, &candidate, None, false, MergeMode::AddOnly));
+    assert_eq!(primary.content.trim_end(), "rOTAL TOTAL CHANGE DUE");
+    assert_eq!(words_of(&primary), ["rOTAL", "TOTAL", "CHANGE", "DUE"]);
 }

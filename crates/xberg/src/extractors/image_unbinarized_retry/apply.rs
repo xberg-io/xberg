@@ -1,6 +1,6 @@
 use super::{
-    AddedWord, BoxBounds, LineChange, NewLine, ReplacedWord, TableCellLocation, TextLine, line_center_inside,
-    table_bounds,
+    AddedWord, BoxBounds, LineChange, MergeMode, NewLine, ReplacedWord, TableCellLocation, TextLine,
+    line_center_inside, table_bounds,
 };
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::types::extraction::BoundingBox;
@@ -228,6 +228,38 @@ fn update_word_lines(
     );
 }
 
+/// Queue each added word behind the first-read word it follows in the changed line, so that the elements
+/// keep the order of the line's text.
+fn queue_added_in_reading_order(
+    change: &LineChange,
+    primary_lines: &[TextLine],
+    before: &mut HashMap<usize, Vec<OcrElement>>,
+    after: &mut HashMap<usize, Vec<OcrElement>>,
+) {
+    let first_read = change.words.iter().find_map(|word| word.element_index);
+    let line = primary_lines[change.line_index].line_element_index.unwrap_or(0);
+    let mut previous = None;
+    for word in &change.words {
+        if word.element_index.is_some() {
+            previous = word.element_index;
+            continue;
+        }
+        let added = change.added_words.iter();
+        let Some(added) = added
+            .filter(|added| added.text == word.text)
+            .find(|added| added.bounds == word.bounds)
+        else {
+            continue;
+        };
+        let queue = match (previous, first_read) {
+            (Some(index), _) => after.entry(index),
+            (None, Some(index)) => before.entry(index),
+            (None, None) => after.entry(line),
+        };
+        queue.or_default().push(added.to_ocr_element());
+    }
+}
+
 fn apply_element_changes(
     primary: &mut ExtractedDocument,
     primary_lines: &[TextLine],
@@ -249,6 +281,10 @@ fn apply_element_changes(
     let mut before: HashMap<usize, Vec<OcrElement>> = HashMap::new();
     let mut after: HashMap<usize, Vec<OcrElement>> = HashMap::new();
     for change in changes {
+        if change.mode == MergeMode::AddOnly {
+            queue_added_in_reading_order(change, primary_lines, &mut before, &mut after);
+            continue;
+        }
         let original_words: Vec<(usize, f64)> = primary_lines[change.line_index]
             .words
             .iter()

@@ -926,6 +926,7 @@ struct LineChange {
     table_cell: Option<TableCellLocation>,
     /// Every word of the changed line, in the order of `new_text`.
     words: Vec<Word>,
+    mode: MergeMode,
 }
 
 #[derive(Clone, Debug)]
@@ -1458,6 +1459,7 @@ fn build_line_change(
         replaced_words: replaced.into_values().collect(),
         table_cell,
         words,
+        mode,
     })
 }
 
@@ -1736,6 +1738,7 @@ fn merge_replacements(
                 replaced_words,
                 table_cell: table_cells[line_index].clone(),
                 words,
+                mode: MergeMode::Replace,
             });
         }
     }

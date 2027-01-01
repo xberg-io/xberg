@@ -101,6 +101,14 @@ pub(super) fn is_eligible(plugins: &crate::plugins::set::PluginSet, original: &O
         && !mime_type.eq_ignore_ascii_case("image/tiff")
 }
 
+/// Have the engine return the words the caller's own confidence filter would drop, since they tell whether
+/// the read is unsure. The filter still applies to the elements the caller gets.
+pub(super) fn capture_unsure_words(effective: &mut OcrConfig) {
+    if let Some(elements) = effective.element_config.as_mut() {
+        elements.min_confidence = 0.0;
+    }
+}
+
 /// Whether words can be added to the lines of this photo. A line that gains a word is put together from
 /// left to right, which vertical text is not read in and which would turn a Hebrew or Arabic line around.
 fn takes_added_words(original: &OcrConfig, primary: &ExtractedDocument) -> bool {

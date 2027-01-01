@@ -4468,6 +4468,10 @@ impl ImageExtractor {
         if include_tesseract_elements {
             enable_image_ocr_elements(&mut ocr_config_with_format, true);
         }
+        #[cfg(ocr_native)]
+        if normalized_tesseract.is_some() {
+            image_normalized_retry::capture_unsure_words(&mut ocr_config_with_format);
+        }
 
         // OCR backends only see `OcrConfig`, which has no route back to
         // `ExtractionConfig::images`, so DPI/dimension normalization from
