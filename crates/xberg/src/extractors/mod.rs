@@ -164,6 +164,9 @@ pub mod dbf;
 pub mod shapefile;
 
 #[cfg(feature = "office")]
+mod djvu;
+
+#[cfg(feature = "office")]
 pub mod dxf;
 
 #[cfg(feature = "office")]
@@ -559,6 +562,7 @@ fn register_office_extractors(registry: &mut crate::plugins::registry::DocumentE
     registry.register_internal_if_absent(Arc::new(DbfExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(ShpExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(ShapefileBundleExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(djvu::DjvuExtractor))?;
     registry.register_internal_if_absent(Arc::new(DxfExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(IfcExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(IgesExtractor::new()))?;
@@ -667,6 +671,7 @@ mod tests {
             assert_present("dbf-extractor");
             assert_present("shp-extractor");
             assert_present("shapefile-bundle-extractor");
+            assert_present("djvu-extractor");
             assert_present("dxf-extractor");
             assert_present("ifc-extractor");
             assert_present("iges-extractor");

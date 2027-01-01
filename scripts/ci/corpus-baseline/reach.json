@@ -51,6 +51,7 @@
     "crates/xberg/src/extractors/csv": "own",
     "crates/xberg/src/extractors/dbf": "own",
     "crates/xberg/src/extractors/djot_format": "own",
+    "crates/xberg/src/extractors/djvu": "own",
     "crates/xberg/src/extractors/doc": "own",
     "crates/xberg/src/extractors/docbook": "own",
     "crates/xberg/src/extractors/doctags": "own",
