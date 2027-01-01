@@ -1,49 +1,308 @@
-name: CI E2E
+name: Proof - #6162 Python E2E renderer isolation
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_sha:
+        description: Exact signed proof workflow commit SHA
+        required: true
+        type: string
+      proof_tree:
+        description: Exact committed proof workflow tree SHA
+        required: true
+        type: string
+      product_sha:
+        description: Exact signed #6162 product commit SHA
+        required: true
+        type: string
+      product_tree:
+        description: Exact #6162 product tree SHA
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-6162-python-e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EXPECTED_PRODUCT_SHA: f5132aa461d893125aa0b1340ee8e9566f41f265
+  EXPECTED_PRODUCT_TREE: f936af57e8e97c341d8651b17f75752387d30549
+  UV_PYTHON_PREFERENCE: only-system
+  CARGO_PROFILE_RELEASE_LTO: fat
+  CARGO_INCREMENTAL: 0
+  ORT_VERSION: "1.32.0"
+  TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+  guard:
+    name: Verify proof dispatch and product pins
+    runs-on: ubuntu-latest
+    outputs:
+      product_sha: ${{ steps.verify.outputs.product_sha }}
+      product_tree: ${{ steps.verify.outputs.product_tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          submodules: recursive
+
+      - name: Verify exact dispatch and proof checkout
+        id: verify
+        shell: bash
+        env:
+          DISPATCH_PROOF_SHA: ${{ inputs.proof_sha }}
+          DISPATCH_PROOF_TREE: ${{ inputs.proof_tree }}
+          DISPATCH_PRODUCT_SHA: ${{ inputs.product_sha }}
+          DISPATCH_PRODUCT_TREE: ${{ inputs.product_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "xberg-io/xberg" ]]
+          [[ "$GITHUB_REF" == "refs/heads/proof/5806-python-x86-e2e-pinned-alef" ]]
+          [[ "$DISPATCH_PROOF_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(git show --no-patch --format=%P HEAD)" == "$EXPECTED_PRODUCT_SHA" ]]
+          [[ "$(git diff --name-only HEAD^ HEAD)" == .github/workflows/ci-e2e.yaml ]]
+          [[ "$DISPATCH_PROOF_TREE" == "$(git rev-parse 'HEAD^{tree}')" ]]
+          [[ "$DISPATCH_PRODUCT_SHA" == "$EXPECTED_PRODUCT_SHA" ]]
+          [[ "$DISPATCH_PRODUCT_TREE" == "$EXPECTED_PRODUCT_TREE" ]]
+          printf 'product_sha=%s\n' "$EXPECTED_PRODUCT_SHA" >> "$GITHUB_OUTPUT"
+          printf 'product_tree=%s\n' "$EXPECTED_PRODUCT_TREE" >> "$GITHUB_OUTPUT"
+
+  python-e2e-x86:
+    name: Python E2E receipt (partial if known emitter failures remain)
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.guard.outputs.product_sha }}
+          submodules: recursive
+
+      - name: Verify exact #6162 source and runner inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "xberg-io/xberg" ]]
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_PRODUCT_SHA" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$EXPECTED_PRODUCT_TREE" ]]
+          [[ "$(git rev-parse HEAD:scripts/e2e/run-python.sh)" == 97a8854a7847cf09141f401e71965bc46799e9db ]]
+          [[ "$(git rev-parse HEAD:e2e/python/tests/test_renderer_management.py)" == 465fb7e96dba2aff9e0f08ac308fe5f75c12eb99 ]]
+          [[ "$(git rev-parse HEAD:e2e/python/tests/test_contract.py)" == 00b099ecb0aae5917a30736c8f9a124e056575e2 ]]
+          [[ "$(uname -m)" == x86_64 ]]
+
+      - name: Fetch the normal E2E fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Setup Rust for the native Python package and mock server
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6162-python-e2e
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Setup Tesseract cache
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: proof-6162-python-e2e
+
+      - name: Install the pinned mise Python and uv tools
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "true"
+          install-args: python uv
+
+      - uses: xberg-io/actions/install-alef@v1
+        with:
+          version: "1.2.0"
+        env:
+          RUSTFLAGS: ""
+
+      - name: Resolve the pinned Python version
+        id: mise-python
+        shell: bash
+        run: echo "version=$(python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache uv downloads
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: proof-6162-uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-${{ hashFiles('uv.lock') }}
+          restore-keys: proof-6162-uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-
+
+      - name: Install root Python E2E tooling
+        shell: bash
+        run: uv sync --all-extras --all-packages --group dev --no-install-project --no-install-workspace
+
+      - name: Add root Python tools to PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d .venv/bin
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Run the declared Python E2E task with private scalar receipts
+        shell: bash
+        env:
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+        run: |
+          set -euo pipefail
+          tool_version="$(alef --version)"
+          test "${tool_version%%$'\n'*}" = 'alef 1.2.0'
+          umask 077
+          receipt_dir="$RUNNER_TEMP/6162-python-receipts"
+          plugin_dir="$RUNNER_TEMP/6162-pytest-receipt-plugin"
+          private_log="$RUNNER_TEMP/6162-python-e2e.log"
+          mkdir -p "$receipt_dir" "$plugin_dir"
+          cat > "$plugin_dir/xberg_6162_receipt_plugin.py" <<'PYPLUGIN'
+          import json
+          import os
+          from pathlib import Path
+
+          CLEAR = "tests/test_renderer_management.py::test_renderers_clear"
+          RENDERER_LIST = "tests/test_renderer_management.py::test_renderers_list"
+          EMBED_TESTS = (
+              "tests/test_contract.py::test_embed_multi_vector",
+              "tests/test_contract.py::test_embed_texts",
+          )
+
+          class ReceiptPlugin:
+              def __init__(self):
+                  self.items = []
+                  self.results = {}
+                  self.collection_errors = 0
+
+              def pytest_collection_finish(self, session):
+                  self.items = [item.nodeid for item in session.items]
+
+              def pytest_collectreport(self, report):
+                  if report.failed:
+                      self.collection_errors += 1
+
+              def pytest_runtest_logreport(self, report):
+                  if report.failed:
+                      self.results[report.nodeid] = "failed"
+                  elif report.skipped:
+                      self.results.setdefault(report.nodeid, "skipped")
+                  elif report.when == "call" and report.passed:
+                      self.results[report.nodeid] = "passed"
+
+              def pytest_sessionfinish(self, session, exitstatus):
+                  if self.items == [CLEAR]:
+                      mode = "clear"
+                  elif CLEAR not in self.items:
+                      mode = "suite"
+                  else:
+                      mode = "unexpected"
+                  receipt = {
+                      "mode": mode,
+                      "collected": len(self.items),
+                      "collection_errors": self.collection_errors,
+                      "renderer_list_collected": self.items.count(RENDERER_LIST),
+                      "renderer_clear_collected": self.items.count(CLEAR),
+                      "embed_failures_collected": {name: self.items.count(name) for name in EMBED_TESTS},
+                      "results": self.results,
+                      "exitstatus": int(exitstatus),
+                  }
+                  path = Path(os.environ["XBERG_PYTEST_RECEIPTS"]) / f"{mode}.json"
+                  with path.open("x", encoding="utf-8") as output:
+                      json.dump(receipt, output, sort_keys=True)
+
+          def pytest_configure(config):
+              config.pluginmanager.register(ReceiptPlugin(), "6162-scalar-receipts")
+          PYPLUGIN
+          export PYTHONPATH="$plugin_dir${PYTHONPATH:+:$PYTHONPATH}"
+          export PYTEST_PLUGINS=xberg_6162_receipt_plugin
+          export XBERG_PYTEST_RECEIPTS="$receipt_dir"
+          unset PYTEST_ADDOPTS
+          run_status=0
+          mise run python:e2e > "$private_log" 2>&1 || run_status=$?
+          python3 - "$receipt_dir" "$run_status" "$private_log" <<'PYVALIDATE'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          runner_status = int(sys.argv[2])
+          suite_path = root / "suite.json"
+          clear_path = root / "clear.json"
+          if sorted(path.name for path in root.glob("*.json")) != ["clear.json", "suite.json"]:
+              private = Path(sys.argv[3]).read_text(encoding="utf-8", errors="replace")
+              expected = {"clear.json", "suite.json", "unexpected.json"}
+              found = {path.name for path in root.glob("*.json")}
+              category = "no_qualified_process_pair"
+              if "command not found" in private or "executable file not found" in private:
+                  category = "command_unavailable"
+              elif "ModuleNotFoundError" in private or "ImportError" in private:
+                  category = "module_import"
+              elif "Failed to build" in private or "error: could not compile" in private:
+                  category = "build_or_install"
+              print(f"python_launcher_status={runner_status} process_receipts={len(found)} "
+                    f"known_receipt_modes={','.join(sorted(found & expected))} category={category}")
+              raise SystemExit("receipt process set mismatch")
+          suite = json.loads(suite_path.read_text(encoding="utf-8"))
+          clear = json.loads(clear_path.read_text(encoding="utf-8"))
+          known = {
+              "tests/test_contract.py::test_embed_multi_vector",
+              "tests/test_contract.py::test_embed_texts",
+          }
+          list_test = "tests/test_renderer_management.py::test_renderers_list"
+          clear_test = "tests/test_renderer_management.py::test_renderers_clear"
+          suite_results = suite.get("results", {})
+          clear_results = clear.get("results", {})
+          failed = {name for name, result in suite_results.items() if result == "failed"}
+          passed = sum(result == "passed" for result in suite_results.values())
+          skipped = sum(result == "skipped" for result in suite_results.values())
+          if suite.get("mode") != "suite" or suite.get("collected") != 156:
+              raise SystemExit("ordinary Python suite collection mismatch")
+          if suite.get("collection_errors") != 0 or len(suite_results) != 156:
+              raise SystemExit("ordinary Python suite did not complete all collected tests")
+          if suite.get("renderer_list_collected") != 1 or suite.get("renderer_clear_collected") != 0:
+              raise SystemExit("renderer list/clear collection separation mismatch")
+          if suite.get("embed_failures_collected") != {name: 1 for name in known}:
+              raise SystemExit("known emitter cases were not each collected once")
+          if passed != 154 or skipped != 0 or failed != known or suite.get("exitstatus") != 1:
+              raise SystemExit("ordinary suite has unexpected counts or failures")
+          if suite_results.get(list_test) != "passed" or clear_test in suite_results:
+              raise SystemExit("renderer list/clear suite separation mismatch")
+          if clear.get("mode") != "clear" or clear.get("collected") != 1:
+              raise SystemExit("isolated renderer clear collection mismatch")
+          if clear.get("renderer_list_collected") != 0 or clear.get("renderer_clear_collected") != 1:
+              raise SystemExit("renderer clear was not isolated to its own process")
+          if clear.get("collection_errors") != 0 or clear_results != {clear_test: "passed"}:
+              raise SystemExit("isolated renderer clear did not pass exactly once")
+          if clear.get("exitstatus") != 0 or runner_status != 1:
+              raise SystemExit("Python launcher status did not match the known partial suite")
+          print(
+              f"6162-python-e2e status=partial product_sha={os.environ['EXPECTED_PRODUCT_SHA']} "
+              f"product_tree={os.environ['EXPECTED_PRODUCT_TREE']} proof_sha={os.environ['GITHUB_SHA']} "
+              "suite_collected=156 suite_passed=154 "
+              "suite_failed=2 known_failures=2 unexpected_failures=0 suite_skipped=0 "
+              "renderer_list=passed isolated_renderer_clear=passed clear_collected=1 "
+              "separate_process_receipts=2"
+          )
+          summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          summary.write_text(
+              "### #6162 Python E2E receipt\n\n"
+              "**Partial suite evidence:** 154 of 156 ordinary-suite cases passed. "
+              "The only failures were the two pinned `EmbedRole` emitter cases "
+              "(`test_embed_multi_vector` and `test_embed_texts`). No new failures or skips appeared.\n\n"
+              "The renderer list check passed in the ordinary suite. The renderer clear check "
+              "passed exactly once in the launcher’s separate pytest process. This run does not "
+              "qualify the full Python suite as green.\n",
+              encoding="utf-8",
+          )
+          PYVALIDATE
