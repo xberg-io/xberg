@@ -31,7 +31,6 @@ email/unicode.msg	B	4	3	no text was lost: an icon of the attached screenshot was
 email/unicode.msg	MR	1	0	no text was lost: a line cut off at the edge of the attached screenshot was misread as MR nar
 email/unicode.msg	OleFilelO_PL	6	5	no text was lost: the attached screenshot holds OleFileIO_PL, and one misread copy is gone
 email/unicode.msg	a7	2	1	no text was lost: the pale text of the attached screenshot was misread as a7
-email/unicode.msg	itemsizese	1	0	no text was lost: the attached screenshot holds itemsize ==, which was misread as itemsize-se
 email/unicode.msg	ne	2	1	no text was lost: the pale text of the attached screenshot was misread as ne
 email/unicode.msg	wey	1	0	no text was lost: a line cut off at the edge of the attached screenshot was misread as wey
 email/unicode.msg	yet	1	0	no text was lost: the attached screenshot holds 'isOleFile'], whose end was misread as yet
