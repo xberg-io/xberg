@@ -74,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           submodules: true
 
@@ -83,8 +83,8 @@ jobs:
         run: |
           set -euo pipefail
           product=1f0d9fe8f47721e19b43947c9350a81141dceb62
-          test "$(git show -s --format=%P HEAD)" = db5e6e4add52e706eb681f6ab73ae6514b199f62
-          test "$(git rev-parse HEAD~2)" = "$product"
+          test "$(git show -s --format=%P HEAD)" = cad5747290fb7dce8613b6fd0b098934fc41d920
+          test "$(git rev-parse HEAD~3)" = "$product"
           test "$(git rev-parse "$product^{tree}")" = 738cd3cc5baf8c8e2486bd1b6d690099f49fd033
           expected_paths=$(cat <<'PATHS'
           .github/workflows/ci-rust.yaml
@@ -141,6 +141,50 @@ jobs:
               > "$dir/$label" 2>&1 || status=$?
             printf '%s\n' "$status" > "$dir/$label.status"
           }
+          build_status=0
+          cargo test --locked -p xberg --no-default-features \
+            --features pdf,ocr,tokio-runtime,layout-detection,bundle-tessdata-eng \
+            --test pdf_all_pages_native_preservation_2768 --no-run --message-format=json \
+            > "$dir/build.jsonl" 2> "$dir/build.stderr" || build_status=$?
+          if (( build_status != 0 )); then
+            python3 - "$dir" <<'DIAGNOSTICS'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+          directory = Path(sys.argv[1])
+          diagnostic_count = 0
+          for line in (directory / "build.jsonl").read_text(errors="replace").splitlines():
+              try:
+                  event = json.loads(line)
+              except ValueError:
+                  continue
+              if not isinstance(event, dict) or event.get("reason") != "compiler-message":
+                  continue
+              message = event["message"]
+              if message["level"] not in ("error", "failure-note"):
+                  continue
+              diagnostic_count += 1
+              code = (message.get("code") or {}).get("code", "")
+              if not re.fullmatch(r"[a-zA-Z0-9_-]+", code):
+                  code = "none"
+              for span in message.get("spans", []):
+                  path = span["file_name"]
+                  if span.get("is_primary") and re.fullmatch(r"(?:crates/xberg/)[A-Za-z0-9_/.-]+\.rs", path):
+                      print(f"build_diagnostic code={code} path={path} line={span['line_start']}")
+          stderr = (directory / "build.stderr").read_text(errors="replace")
+          classes = (
+              ("no_space", r"No space left|not enough space"),
+              ("build_script", r"failed to run custom build command"),
+              ("link", r"linking with|linker .* not found|undefined reference"),
+              ("dependency_transfer", r"failed to (?:download|get|fetch)|spurious network error"),
+              ("killed", r"signal: 9|SIGKILL|killed"),
+          )
+          print(f"build_error_count={diagnostic_count} setup_failure_classes=" +
+                (",".join(name for name, pattern in classes if re.search(pattern, stderr, re.I)) or "unclassified"))
+          DIAGNOSTICS
+            exit "$build_status"
+          fi
           run_case ordinary mixed_tables::layout_route_reports_the_backend_and_layout_tables_in_page_points
           run_case rotated mixed_tables::layout_route_reports_the_detected_table_in_page_points_after_undoing_pdf_rotation
           python3 - "$dir" <<'PYCODE'
@@ -178,6 +222,17 @@ jobs:
               receipts = receipt_pattern.findall(log)
               stages = stage_pattern.findall(log)
               collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+              if not collected:
+                  categories = {
+                      "no_space": r"No space left|not enough space",
+                      "build_script": r"failed to run custom build command",
+                      "link": r"linking with|linker .* not found|undefined reference",
+                      "dependency_transfer": r"failed to (?:download|get|fetch)|spurious network error",
+                      "rust_diagnostic": r"^error(?:\[[A-Z]\d+\])?:",
+                      "killed": r"signal: 9|SIGKILL|killed",
+                  }
+                  flags = [name for name, pattern in categories.items() if re.search(pattern, log, re.I | re.M)]
+                  print(f"case={case} setup_failure_classes={','.join(flags) or 'unclassified'}")
               codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
               published = [row for row in stages if row.startswith("proof6136 published ")]
               if case == "ordinary":
