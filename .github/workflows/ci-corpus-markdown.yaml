@@ -299,8 +299,15 @@ jobs:
         if: github.run_attempt == '1'
         continue-on-error: true
         with:
-          pattern: markdown-corpus-shard-*-attempt-${{ github.run_attempt }}
-          path: receipts
+          name: markdown-corpus-shard-0-attempt-${{ github.run_attempt }}
+          path: receipts/markdown-corpus-shard-0-attempt-${{ github.run_attempt }}
+
+      - uses: actions/download-artifact@v8
+        if: github.run_attempt == '1'
+        continue-on-error: true
+        with:
+          name: markdown-corpus-shard-1-attempt-${{ github.run_attempt }}
+          path: receipts/markdown-corpus-shard-1-attempt-${{ github.run_attempt }}
 
       - name: Report both shard outcomes and require complete comparison
         if: always() && github.run_attempt == '1'
