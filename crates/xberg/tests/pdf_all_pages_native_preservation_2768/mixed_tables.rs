@@ -158,6 +158,75 @@ async fn automatic_all_pages_keeps_native_tables_and_replaces_the_stamped_scan()
 }
 
 #[tokio::test]
+async fn forced_ocr_publishes_native_and_scanned_tables_from_disjoint_pages() {
+    use sha2::{Digest, Sha256};
+
+    let native_page = std::fs::read(super::helpers::get_test_file_path(
+        "pdf/regression_pages/irs-p946--2024-p75.pdf",
+    ))
+    .expect("required public IRS page");
+    assert_eq!(
+        hex::encode(Sha256::digest(&native_page)),
+        "22855e7ea00b250e891f5be02e981671be751cbf1882e255bdecdd471465fae4"
+    );
+    let pdf = with_scanned_table(&native_page, false);
+    let models = tempfile::tempdir().unwrap();
+    let config = super::plain_config(models.path());
+    let native = read(
+        &pdf,
+        &ExtractionConfig {
+            ocr_mode: xberg::OcrMode::Disabled,
+            ..config.clone()
+        },
+    )
+    .await;
+    assert_eq!(native.extraction_method, Some(xberg::types::ExtractionMethod::Native));
+    let [native_table] = native.tables.as_slice() else {
+        panic!("expected exactly one native table");
+    };
+    assert_eq!(native_table.page_number, 1);
+
+    let forced = read(
+        &pdf,
+        &ExtractionConfig {
+            ocr_mode: xberg::OcrMode::Force,
+            ..config
+        },
+    )
+    .await;
+    assert_eq!(forced.extraction_method, Some(xberg::types::ExtractionMethod::Ocr));
+    let [first, second] = forced.pages.as_slice() else {
+        panic!("expected both requested pages");
+    };
+    assert_eq!((first.page_number, second.page_number), (1, 2));
+    let ([first_table], [second_table]) = (first.tables.as_slice(), second.tables.as_slice()) else {
+        panic!("expected exactly one retained grid per page");
+    };
+    assert!(
+        first_table.as_ref() == native_table.as_ref(),
+        "forced OCR must retain the first page's native grid"
+    );
+    assert_eq!(second_table.page_number, 2);
+    assert!(
+        !second_table.cells.is_empty(),
+        "the second page must have a recognized grid"
+    );
+
+    assert_eq!(
+        forced.tables.len(),
+        2,
+        "both pages' tables must reach the document inventory"
+    );
+    assert!(
+        forced.tables[0].as_ref() == first_table.as_ref() && forced.tables[1].as_ref() == second_table.as_ref(),
+        "the document inventory must match its page-owned grids in page order"
+    );
+    if let (Some(first), Some(second)) = (&forced.tables[0].table_id, &forced.tables[1].table_id) {
+        assert_ne!(first, second, "independent physical tables must have distinct IDs");
+    }
+}
+
+#[tokio::test]
 async fn forced_page_ocr_attaches_only_the_replaced_pages_tables() {
     check_mixed_tables(&super::excerpt(&[super::SOURCE_PAGE]), false, true).await;
 }
