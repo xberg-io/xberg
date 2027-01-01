@@ -972,6 +972,48 @@ fn collapse_blank_lines(text: &str) -> String {
     result
 }
 
+/// Tags that end a run of text: a cut or a removed tag next to one cannot fuse two words.
+pub(super) fn is_block_tag(tag: &str) -> bool {
+    let name = tag
+        .trim_start_matches(['<', '/'])
+        .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "p" | "div"
+            | "br"
+            | "li"
+            | "ul"
+            | "ol"
+            | "td"
+            | "th"
+            | "tr"
+            | "table"
+            | "caption"
+            | "section"
+            | "body"
+            | "blockquote"
+            | "pre"
+            | "hr"
+            | "figure"
+            | "figcaption"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+    )
+}
+
+/// Whether two words that meet with no space between them need one: none after an opening
+/// character, none before closing punctuation, none where whitespace is already there.
+pub(super) fn words_fuse(prev: char, next: char) -> bool {
+    !prev.is_whitespace() && !"([{«“‘¿¡".contains(prev) && !next.is_whitespace() && !",.;:!?)]}»”’…%".contains(next)
+}
+
 /// Fallback for chapters that are not well-formed XML: strip tags, skip
 /// `<script>`/`<style>` bodies, and decode character references.
 pub(super) fn strip_html_tags(html: &str) -> String {
@@ -979,6 +1021,9 @@ pub(super) fn strip_html_tags(html: &str) -> String {
     let mut in_tag = false;
     let mut in_script_style = false;
     let mut tag_name = String::new();
+    // Removing `</td><td>` must not glue `left` to `right`, but the gap follows the same
+    // punctuation rule as an equation cut (`words_fuse`), so `, after` gets no space before it.
+    let mut block_break = false;
 
     for ch in html.chars() {
         if ch == '<' {
@@ -1000,6 +1045,7 @@ pub(super) fn strip_html_tags(html: &str) -> String {
             if name == "script" || name == "style" {
                 in_script_style = !is_closing;
             }
+            block_break |= is_block_tag(&tag_name);
             continue;
         }
 
@@ -1010,6 +1056,13 @@ pub(super) fn strip_html_tags(html: &str) -> String {
 
         if in_script_style {
             continue;
+        }
+
+        if std::mem::take(&mut block_break)
+            && let Some(last) = text.chars().next_back()
+            && words_fuse(last, ch)
+        {
+            text.push(' ');
         }
 
         if ch == '\n' || ch == '\r' || ch == '\t' || ch == ' ' {

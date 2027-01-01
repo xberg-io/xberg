@@ -508,3 +508,51 @@ async fn should_keep_the_punctuation_spacing_where_an_equation_is_cut_from_the_t
         assert_eq!(content.matches("Zq").count(), 4, "{output_format:?}: {content}");
     }
 }
+
+// `<td>left<math/></td><td>right</td>` in an unclosed table (review of #6094): the unclosed table
+// makes the tail malformed XML, so the tag stripper reads it and dropped `</td><td>` with no gap.
+// `left` and `right` must stay two words, the equation is written once, and a cell that opens
+// with punctuation gets no space before it.
+#[tokio::test]
+async fn should_keep_a_word_boundary_between_the_cells_of_an_unclosed_table_read_by_the_tag_stripper() {
+    let body = format!(
+        "<body><table><caption>Rates</caption><tr><td>left{MATH_ZQ}</td><td>right</td>\
+         <td>Mid{MATH_ZQ}</td><td>, after</td></tr><p>More text</p></body>"
+    );
+
+    for output_format in [OutputFormat::Html, OutputFormat::Djot] {
+        let content = rendered(&body, output_format.clone()).await;
+
+        assert!(!content.contains("leftright"), "{output_format:?}: {content}");
+        assert!(!content.contains("Mid ,"), "{output_format:?}: {content}");
+        assert!(content.contains("Mid, after"), "{output_format:?}: {content}");
+        for word in ["left", "right", "More text"] {
+            assert_eq!(content.matches(word).count(), 1, "{output_format:?} {word}: {content}");
+        }
+        assert_eq!(content.matches("Zq").count(), 2, "{output_format:?}: {content}");
+    }
+}
+
+// A chapter of thousands of separate equations in the tail of an unclosed table: the cuts are
+// made in one pass over the ordered spans, and every equation and word survives once.
+#[tokio::test]
+async fn should_cut_thousands_of_separate_equations_from_the_tail_of_an_unclosed_table() {
+    let cells: String = (0..3000).map(|i| format!("<td>w{i}x{MATH_ZQ}y{i}z</td>")).collect();
+    let body = format!("<body><table><caption>Rates</caption><tr>{cells}</tr><p>More text</p></body>");
+
+    let content = rendered(&body, OutputFormat::Html).await;
+
+    assert_eq!(content.matches("Zq").count(), 3000);
+    assert!(content.contains("w2999x"), "{content}");
+    assert!(content.contains("y2999z"), "{content}");
+    assert_eq!(content.matches("More text").count(), 1);
+}
+
+// Spans recorded out of order, touching or overlapping merge into ordered disjoint ranges, and
+// those before the resume point are dropped.
+#[test]
+fn should_coalesce_touching_spans_in_source_order() {
+    let merged = coalesce_spans_from(vec![40..50, 5..9, 10..20, 20..25, 22..30, 0..3], 5);
+
+    assert_eq!(merged, vec![5..9, 10..30, 40..50]);
+}

@@ -632,11 +632,11 @@ impl EpubExtractor {
                     // a node (a Markdown cell's) is still read from it.
                     let mut kept = String::with_capacity(tail.len());
                     let mut from = resume;
-                    for span in formula_spans.iter().filter(|span| span.start >= resume) {
+                    for span in coalesce_spans_from(formula_spans, resume) {
                         kept.push_str(&sanitized[from..span.start]);
                         // A gap only where the cut would fuse two words (`Before<math/>after`); the
                         // original spacing stays where punctuation or a block edge meets the cut.
-                        if cut_fuses_words(&kept, sanitized, span.end, &formula_spans) {
+                        if cut_fuses_words(&kept, sanitized, span.end) {
                             kept.push(' ');
                         }
                         from = span.end;
@@ -667,55 +667,18 @@ impl EpubExtractor {
     }
 }
 
-/// Tags that end a run of text: a cut next to one cannot fuse two words.
-#[cfg(feature = "office")]
-fn is_block_tag(tag: &str) -> bool {
-    let name = tag
-        .trim_start_matches(['<', '/'])
-        .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        "p" | "div"
-            | "br"
-            | "li"
-            | "ul"
-            | "ol"
-            | "td"
-            | "th"
-            | "tr"
-            | "table"
-            | "caption"
-            | "section"
-            | "body"
-            | "blockquote"
-            | "pre"
-            | "hr"
-            | "figure"
-            | "figcaption"
-            | "h1"
-            | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
-    )
-}
-
 /// Whether removing an equation between `before` (text kept so far) and the source from `at`
-/// would glue a word to the next one. Inline tags are looked through; an adjacent equation is
-/// cut too, so it is skipped.
+/// would glue a word to the next one. Inline tags are looked through. `spans` are coalesced, so
+/// no equation starts where another ends and the text after `at` is never itself a cut.
 #[cfg(feature = "office")]
-fn cut_fuses_words(before: &str, src: &str, mut at: usize, spans: &[std::ops::Range<usize>]) -> bool {
+fn cut_fuses_words(before: &str, src: &str, mut at: usize) -> bool {
     let mut head = before;
     let prev = loop {
         let Some(c) = head.chars().next_back() else { break None };
         if c == '>'
             && let Some(open) = head.rfind('<')
         {
-            if is_block_tag(&head[open..]) {
+            if content::is_block_tag(&head[open..]) {
                 break None;
             }
             head = &head[..open];
@@ -724,15 +687,11 @@ fn cut_fuses_words(before: &str, src: &str, mut at: usize, spans: &[std::ops::Ra
         break Some(c);
     };
     let next = loop {
-        if let Some(span) = spans.iter().find(|span| span.start == at) {
-            at = span.end;
-            continue;
-        }
         let tail = &src[at..];
         let Some(c) = tail.chars().next() else { break None };
         if c == '<' {
             let Some(close) = tail.find('>') else { break None };
-            if is_block_tag(&tail[..=close]) {
+            if content::is_block_tag(&tail[..=close]) {
                 break None;
             }
             at += close + 1;
@@ -741,11 +700,28 @@ fn cut_fuses_words(before: &str, src: &str, mut at: usize, spans: &[std::ops::Ra
         break Some(c);
     };
     match (prev, next) {
-        (Some(p), Some(n)) => {
-            !p.is_whitespace() && !"([{«“‘¿¡".contains(p) && !n.is_whitespace() && !",.;:!?)]}»”’…%".contains(n)
-        }
+        (Some(p), Some(n)) => content::words_fuse(p, n),
         _ => false,
     }
+}
+
+/// The ranges of `spans` that start at or after `from`, in source order, with touching ranges
+/// merged. One pass over the result then visits each cut once: a cut never has to look up its
+/// neighbour, so a chapter of many separate equations costs linear time, not quadratic.
+#[cfg(feature = "office")]
+fn coalesce_spans_from(spans: Vec<std::ops::Range<usize>>, from: usize) -> Vec<std::ops::Range<usize>> {
+    let mut ordered: Vec<_> = spans.into_iter().filter(|span| span.start >= from).collect();
+    // The walker records them in document order already; sorting keeps the merge below correct
+    // if that ever changes, and costs a single linear scan on sorted input.
+    ordered.sort_by_key(|span| span.start);
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ordered.len());
+    for span in ordered {
+        match merged.last_mut() {
+            Some(last) if span.start <= last.end => last.end = last.end.max(span.end),
+            _ => merged.push(span),
+        }
+    }
+    merged
 }
 
 /// Write the plain text of a chapter, or of the tail of one, as paragraphs and formulas.
