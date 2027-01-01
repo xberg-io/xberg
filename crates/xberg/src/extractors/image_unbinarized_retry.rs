@@ -936,15 +936,9 @@ struct NewLine {
     words: Vec<AddedWord>,
     after_line: Option<usize>,
     before_line: Option<usize>,
-    /// Which of the two lines every view of the page places this one by when it has both, in a read that
-    /// only gains words. `None` leaves the choice to each view.
-    nearer: Option<Neighbor>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Neighbor {
-    Previous,
-    Next,
+    /// The two lines are neighbors, and every view of the page puts this one behind the first. Set in a read
+    /// that only gains words; otherwise each view picks one of the two.
+    in_gap: bool,
 }
 
 struct NewLineMerge {
@@ -1684,7 +1678,7 @@ pub(super) fn merge(
     annotate_new_line_anchors(&mut new_lines, &matches);
     if mode == MergeMode::AddOnly {
         for new_line in &mut new_lines {
-            new_line.nearer = nearer_neighbor(new_line, &primary_lines);
+            put_in_gap(new_line, &primary_lines);
         }
     }
     if keep_first {
@@ -1921,7 +1915,7 @@ fn new_line_from_words(candidate_index: usize, mut words: Vec<AddedWord>) -> Opt
         words,
         after_line: None,
         before_line: None,
-        nearer: None,
+        in_gap: false,
     })
 }
 
@@ -2036,14 +2030,19 @@ fn annotate_new_line_anchors(new_lines: &mut [NewLine], matches: &[Option<usize>
     }
 }
 
-fn nearer_neighbor(new_line: &NewLine, primary_lines: &[TextLine]) -> Option<Neighbor> {
+/// Put the new line in one gap between neighboring lines: behind the line it follows or before the line it
+/// precedes, whichever is nearer. New lines that share a gap then share both anchors, so they keep their order.
+fn put_in_gap(new_line: &mut NewLine, primary_lines: &[TextLine]) {
     let distance = |index: usize| apply::gap_within_or_outside(&new_line.bounds, &primary_lines[index].bounds);
-    let (previous, next) = new_line.after_line.zip(new_line.before_line)?;
-    Some(if distance(next) < distance(previous) {
-        Neighbor::Next
-    } else {
-        Neighbor::Previous
-    })
+    let gap = match (new_line.after_line, new_line.before_line) {
+        (Some(after), Some(before)) if distance(before) < distance(after) => before,
+        (Some(after), _) => after + 1,
+        (None, Some(before)) => before,
+        (None, None) => return,
+    };
+    new_line.after_line = gap.checked_sub(1);
+    new_line.before_line = (gap < primary_lines.len()).then_some(gap);
+    new_line.in_gap = true;
 }
 
 #[path = "image_unbinarized_retry/apply.rs"]

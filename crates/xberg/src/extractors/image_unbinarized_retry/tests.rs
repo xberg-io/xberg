@@ -2849,7 +2849,7 @@ fn a_line_only_the_second_read_has_stays_out_of_the_rows_of_a_table() {
         words: Vec::new(),
         after_line,
         before_line: None,
-        nearer: None,
+        in_gap: false,
     };
     let new_lines = [
         new_line("above", Some(0)),
@@ -3677,6 +3677,47 @@ fn an_added_line_stands_at_the_same_place_in_the_text_and_in_the_elements() {
         if shared == 0b111 || (top, shared) == (350, 0b101) {
             let above = rows.iter().filter(|(_, bounds)| bounds[1] < top).count();
             assert_eq!(text[above], "NEW", "{case}: {text:?}");
+        }
+    }
+}
+
+/// Two new lines between the same two lines, each nearer to another one of them, keep the order of the
+/// second read in every view.
+#[test]
+fn two_lines_added_in_one_gap_keep_their_order_in_every_view() {
+    let rows = [
+        ("alpha", [0, 100, 100, 130]),
+        ("first", [1000, 150, 1100, 180]),
+        ("second", [0, 250, 100, 280]),
+        ("charlie", [1000, 300, 1100, 330]),
+    ];
+    let page = |rows: &[(&str, [u32; 4])]| {
+        let lines: Vec<OwnedLineSpec> = rows
+            .iter()
+            .map(|(text, bounds)| ((*text).to_owned(), *bounds, vec![((*text).to_owned(), *bounds)]))
+            .collect();
+        document_owned(&lines)
+    };
+    for (separator, with_internal) in [("\n", true), ("\n", false), ("\n\n", false)] {
+        let mut primary = page(&[rows[0], rows[3]]);
+        if !with_internal {
+            primary.ocr_internal_document = None;
+            primary.content = ["alpha", "charlie"].join(separator);
+        }
+        assert!(super::merge(
+            &mut primary,
+            &page(&rows),
+            None,
+            false,
+            MergeMode::AddOnly
+        ));
+        let expected = ["alpha", "first", "second", "charlie"];
+        let text: Vec<_> = primary.content.split_whitespace().collect();
+        assert_eq!(text, expected, "{separator:?}, internal document {with_internal}");
+        for level in [OcrElementLevel::Line, OcrElementLevel::Word] {
+            let elements = primary.ocr_elements.iter().filter(|element| element.level == level);
+            let texts: Vec<_> = elements.map(|element| element.text.as_str()).collect();
+            assert_eq!(texts, expected, "{separator:?}, internal document {with_internal}");
         }
     }
 }

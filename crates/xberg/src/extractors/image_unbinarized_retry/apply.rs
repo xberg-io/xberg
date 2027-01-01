@@ -1,5 +1,5 @@
 use super::{
-    AddedWord, BoxBounds, LineChange, MergeMode, Neighbor, NewLine, ReplacedWord, TableCellLocation, TextLine,
+    AddedWord, BoxBounds, LineChange, MergeMode, NewLine, ReplacedWord, TableCellLocation, TextLine,
     line_center_inside, table_bounds,
 };
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
@@ -341,8 +341,8 @@ fn apply_element_changes(
     primary.ocr_elements = rebuilt;
 }
 
-/// Queue the elements of each new line where its text goes: beside the nearer of the lines around it, else
-/// beside the one it has, else at the end of the page.
+/// Queue the elements of each new line where its text goes: behind the line it follows, else before the next
+/// one, else at the end of the page.
 fn queue_new_lines_in_reading_order(
     primary_lines: &[TextLine],
     new_lines: &[NewLine],
@@ -352,8 +352,7 @@ fn queue_new_lines_in_reading_order(
 ) {
     // A new line precedes the words added at the start of the line it is put before. ~keep
     let mut leading: HashMap<usize, Vec<OcrElement>> = HashMap::new();
-    let mut queue = |nearer, previous: Option<usize>, next: Option<usize>, elements: Vec<OcrElement>| {
-        let previous = previous.filter(|_| nearer != Some(Neighbor::Next) || next.is_none());
+    let mut queue = |previous: Option<usize>, next: Option<usize>, elements: Vec<OcrElement>| {
         let queue = match (previous, next) {
             (Some(index), _) => after.entry(index),
             (None, Some(index)) => leading.entry(index),
@@ -365,13 +364,11 @@ fn queue_new_lines_in_reading_order(
         let previous = new_line.after_line.map(|index| &primary_lines[index]);
         let next = new_line.before_line.map(|index| &primary_lines[index]);
         queue(
-            new_line.nearer,
             previous.and_then(|line| line.line_element_index),
             next.and_then(|line| line.line_element_index),
             vec![line_ocr_element(new_line)],
         );
         queue(
-            new_line.nearer,
             previous.and_then(|line| line.words.iter().filter_map(|word| word.element_index).max()),
             next.and_then(|line| line.words.iter().filter_map(|word| word.element_index).min()),
             new_line.words.iter().map(AddedWord::to_ocr_element).collect(),
@@ -640,7 +637,7 @@ fn with_missing_lines<'a>(
             words: change.added_words.clone(),
             after_line: (0..change.line_index).rev().find(|line| holds(*line)),
             before_line: (change.line_index + 1..primary_lines.len()).find(|line| holds(*line)),
-            nearer: None,
+            in_gap: false,
         });
     }
     if let Cow::Owned(all) = &mut lines {
@@ -766,10 +763,8 @@ fn choose_anchor(
 ) -> Option<InsertionAnchor> {
     match (after, before) {
         (Some(after), Some(before)) => {
-            let next_is_nearer = new_line.nearer.map_or_else(
-                || anchor_distance(doc, before, &new_line.bounds) < anchor_distance(doc, after, &new_line.bounds),
-                |nearer| nearer == Neighbor::Next,
-            );
+            let next_is_nearer = !new_line.in_gap
+                && anchor_distance(doc, before, &new_line.bounds) < anchor_distance(doc, after, &new_line.bounds);
             if next_is_nearer {
                 Some(InsertionAnchor::Before(before))
             } else {
@@ -1083,11 +1078,7 @@ fn update_content_text(
                 lines.iter().position(|line| line.trim_end() == expected)
             })
         });
-        let position = match new_line.nearer {
-            Some(Neighbor::Next) => before.or(after),
-            _ => after.or(before),
-        };
-        let position = position.unwrap_or(lines.len());
+        let position = after.or(before).unwrap_or(lines.len());
         let position = table_blocks
             .iter()
             .find(|block| block.start < position && position < block.end)
