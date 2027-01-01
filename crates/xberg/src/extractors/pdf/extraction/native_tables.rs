@@ -8,6 +8,18 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::pdf::native::{NativeDocument, hierarchy::ArtifactRetention};
 
+fn probe_table_origin(kind: &str, table: &crate::types::Table) {
+    if std::env::var_os("XBERG_PROOF_5997_NATIVE_TABLES").is_none() {
+        return;
+    }
+    use sha2::{Digest, Sha256};
+
+    if let Ok(grid) = serde_json::to_vec(&table.cells) {
+        let hash = hex::encode(Sha256::digest(grid));
+        eprintln!("proof5997 native_table origin={kind} sha={hash}");
+    }
+}
+
 pub(super) fn extract_native_tables(
     doc: &mut NativeDocument,
     config: &ExtractionConfig,
@@ -68,6 +80,7 @@ pub(super) fn extract_native_tables(
                 .tables
                 .into_iter()
                 .map(|entry| {
+                    probe_table_origin("ruled", &entry.table);
                     (
                         entry.table,
                         NativeTableMetadata {
@@ -86,6 +99,7 @@ pub(super) fn extract_native_tables(
             // tables, keeps `ruled` false, and is complete, so no heuristic fragment is
             // stitched onto it. ~keep
             for entry in ruled.tagged {
+                probe_table_origin("tagged", &entry.table);
                 combined.push(entry.table);
                 native_grids.push(NativeTableMetadata {
                     ruled: false,
@@ -112,6 +126,9 @@ pub(super) fn extract_native_tables(
                     }
                     for (metadata, scripts) in heuristic_metadata.iter_mut().zip(extraction.scripts) {
                         metadata.scripts = scripts;
+                    }
+                    for table in &extraction.tables {
+                        probe_table_origin("heuristic", table);
                     }
                     combined.extend(extraction.tables);
                     native_grids.extend(heuristic_metadata);
@@ -172,6 +189,9 @@ pub(super) fn extract_native_tables(
                 .count();
             if repaired_tables > 0 {
                 tracing::debug!(target: super::NATIVE_TABLE_TRACE_TARGET, repaired_tables, "repaired collapsed PDF table columns");
+            }
+            for table in &combined {
+                probe_table_origin("retained", table);
             }
             Ok((combined, native_grids, hierarchy_segments, warnings))
         },
