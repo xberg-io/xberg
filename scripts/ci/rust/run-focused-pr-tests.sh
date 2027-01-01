@@ -319,12 +319,12 @@ run_budget_retry_cases() {
     run_exact "$module::$test_name" --lib
   done
   for test_name in \
-    automatic_direct_rgb_budget_retry_retains_text_with_default_recognition_policy \
+    automatic_direct_rgb_budget_retry_retains_text_without_xobject_recovery \
     explicitly_forced_minimal_direct_ocr_keeps_its_budget_refusal \
     layout_request_keeps_the_original_rgb_render_budget_refusal \
     minimal_direct_retry_does_not_omit_visible_paint_beside_the_rgb_scan \
     direct_rgb_budget_retry_retains_the_producing_tesseract_segmentation_mode \
-    mixed_pipeline_retry_records_segmentation_mode_for_the_recovered_page; do
+    mixed_pipeline_retry_records_segmentation_mode_without_xobject_recovery; do
     run_exact "$test_name" --test pdf_direct_rgb_budget_recovery
   done
 }
