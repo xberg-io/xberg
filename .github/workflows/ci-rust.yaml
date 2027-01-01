@@ -1,59 +1,107 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-6200-soft-hyphen-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  hyphens:
+    name: Composed native soft hyphens and exact OCR controls
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6200-soft-hyphen-composed-v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      BASE: 77f2e089e2a4cb9b400c8362f98b574024783372
+      PR_HEAD: 157a103e07b8564d835f617b68764c7cb1cf70e0
+      PRODUCT_TREE: 61b0c7cdad2b23a7d338477d488b19dfedba063b
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      PROOF_TREE: ${{ inputs.proof_tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Confirm the composed tree and proof overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=$(git rev-parse HEAD^)
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse "$product^{tree}")" = "$PRODUCT_TREE"
+          test "$(git show -s --format=%P "$product")" = "$BASE $PR_HEAD"
+          test "$(git merge-tree --write-tree "$BASE" "$PR_HEAD")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse "$product:test_documents")" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          git switch --detach "$product"
+          printf 'PRODUCT=%s\n' "$product" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6200-native-soft-hyphens
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          verify-linux-archive: "true"
+          dest-dir: ort-libs
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf_scanned/docling_scanned.pdf
+
+      - name: Compare original regression and final controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=test_documents/pdf_scanned/docling_scanned.pdf
+          test "$(stat -c %s "$fixture")" = 5225528
+          printf '%s  %s\n' 874bada67b7bf700d42df25265823799955ae37ba3ec0e283747d1f2cd5d94f7 "$fixture" | sha256sum --check
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/6200-target"
+          flags=(--locked -p xberg --features "pdf,ocr,bundle-tessdata-eng")
+          testfile=crates/xberg/tests/pdf_soft_hyphen_compound_6193.rs
+          red="$RUNNER_TEMP/6200-baseline"
+          git worktree add --detach "$red" "$BASE"
+          test ! -e "$red/$testfile"
+          git show "$PRODUCT:$testfile" > "$red/$testfile"
+          cmp "$red/$testfile" "$testfile"
+          status=0
+          (cd "$red" && cargo test "${flags[@]}" --test pdf_soft_hyphen_compound_6193 -- plain_text_keeps_compound_hyphens_at_soft_and_hard_wraps --exact)             > "$RUNNER_TEMP/6200-red.log" 2>&1 || status=$?
+          test "$status" = 101
+          grep -Fx 'running 1 test' "$RUNNER_TEMP/6200-red.log"
+          grep -Fx 'test plain_text_keeps_compound_hyphens_at_soft_and_hard_wraps ... FAILED' "$RUNNER_TEMP/6200-red.log"
+          grep -qE 'longterm|selfinsured' "$RUNNER_TEMP/6200-red.log"
+
+          cargo test "${flags[@]}" --test pdf_soft_hyphen_compound_6193 --test pdf_scanned_hyphenation_3170 -- --test-threads=1             2>&1 | tee "$RUNNER_TEMP/6200-green.log"
+          for test in plain_text_keeps_compound_hyphens_at_soft_and_hard_wraps markdown_keeps_compound_hyphens_at_soft_and_hard_wraps                       scanned_prose_rejoins_witnessed_line_end_hyphens scanned_lexical_wrap_keeps_hyphen_despite_closed_spelling; do
+            test "$(grep -Fxc "test $test ... ok" "$RUNNER_TEMP/6200-green.log")" = 1
+          done
+
+          for test in a_compound_wrapped_at_a_soft_hyphen_in_a_cell_keeps_an_ascii_hyphen                       compound_wrapped_at_a_soft_hyphen_keeps_an_ascii_hyphen                       should_preserve_lexical_hyphen_false_for_genuine_soft_hyphenation                       all_caps_halves_keep_the_hyphen_but_lose_the_break wrap_classifier_welds_keeps_or_declines_by_one_policy; do
+            cargo test "${flags[@]}" --lib -- "$test" 2>&1 | tee "$RUNNER_TEMP/6200-$test.log"
+            test "$(grep -Ec "^test .*::${test} \.\.\. ok$" "$RUNNER_TEMP/6200-$test.log")" = 1
+            grep -Fx 'running 1 test' "$RUNNER_TEMP/6200-$test.log"
+          done
