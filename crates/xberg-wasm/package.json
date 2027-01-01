@@ -13,6 +13,13 @@
   "version": "2.0.0-rc.1",
   "private": false,
   "description": "High-performance document intelligence library",
+  "keywords": [
+    "xberg",
+    "document-extraction",
+    "ocr",
+    "pdf",
+    "wasm"
+  ],
   "license": "MIT",
   "homepage": "https://xberg.io",
   "bugs": {

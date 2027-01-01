@@ -16,6 +16,7 @@ fn test_transcription_extractor_metadata() {
             "audio/ogg",
             "audio/webm",
             "video/mp4",
+            "video/quicktime",
             "video/x-matroska",
             "video/mpeg",
         ]
@@ -49,6 +50,21 @@ fn detects_and_decodes_matroska_silence() {
     //   -map_metadata -1 -fflags +bitexact -f matroska silence-100ms.mkv
     let bytes = include_bytes!("../../../tests/fixtures/audio/silence-100ms.mkv");
     assert_eq!(crate::detect_mime_type_from_bytes(bytes).unwrap(), "video/x-matroska");
+
+    let pcm = crate::transcription::decode::decode_audio_to_pcm(bytes, None).unwrap();
+    assert_eq!(pcm.sample_rate_hz, 16_000);
+    assert_eq!(pcm.channels, 1);
+    assert_eq!(pcm.duration_ms, 100);
+    assert_eq!(pcm.samples.len(), 1_600);
+    assert!(pcm.samples.iter().all(|&sample| sample == 0.0));
+}
+
+#[test]
+fn detects_and_decodes_quicktime_silence() {
+    // ffmpeg -f lavfi -i anullsrc=r=16000:cl=mono -t 0.1 -c:a pcm_s16le \
+    //   -map_metadata -1 -fflags +bitexact -f mov silence-100ms.mov
+    let bytes = include_bytes!("../../../tests/fixtures/audio/silence-100ms.mov");
+    assert_eq!(crate::detect_mime_type_from_bytes(bytes).unwrap(), "video/quicktime");
 
     let pcm = crate::transcription::decode::decode_audio_to_pcm(bytes, None).unwrap();
     assert_eq!(pcm.sample_rate_hz, 16_000);
