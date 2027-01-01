@@ -1,5 +1,8 @@
+//! Words printed on a photo or a faded scan that only a second OCR read finds (#5204).
+//!
 //! A photo whose second, enlarged OCR read holds the printed words beside marks misread from the
-//! background must not fall back to the first read, which holds next to none of them (#5204).
+//! background must not fall back to the first read, which holds next to none of them. An unevenly lit
+//! photo takes the words of a read with its background normalized, and a Japanese scan takes the clearer read.
 #![cfg(all(
     feature = "ocr",
     feature = "bundle-tessdata-eng",
@@ -13,9 +16,10 @@ use helpers::{extract_bytes_document_blocking, get_test_file_path};
 use sha2::{Digest, Sha256};
 use xberg::{ExtractionConfig, OcrConfig};
 
-/// Photos without a resolution, the digest of each, and words printed on them that only the second read
-/// holds. The first is TextOCR `76f940b2603a49e7`, the receipt is from CORD; both are CC-BY-4.0.
-const PHOTOS: [(&str, &str, &[&str]); 2] = [
+/// Photos without a resolution, the digest of each, and words printed on them that only a second read
+/// holds, save the `45,455` of the last, which only its first read holds. The first is TextOCR
+/// `76f940b2603a49e7`, the receipts are from CORD; all are CC-BY-4.0.
+const PHOTOS: [(&str, &str, &[&str]); 3] = [
     (
         "images/textocr_scene_02.jpg",
         "27c84ed9d5405d6b90890d5a9f8dce93e875d94661a87cac0f811865905df954",
@@ -26,9 +30,14 @@ const PHOTOS: [(&str, &str, &[&str]); 2] = [
         "57566da33adb2f2eb9d10f73627681a743e9acc1b026415df2b2068b07b3a965",
         &["TOTAL", "CASH"],
     ),
+    (
+        "images/cord_receipt_09.jpg",
+        "00e563de71c34ea43bf673253692848e04a7c3ffc1605b4f35b5eaf2482c2706",
+        &["45,455", "BLACK", "SAKURA", "COOKIE", "Rounding", "Payment"],
+    ),
 ];
 
-/// A missing photo fails the test instead of skipping it: without both there is no check at all.
+/// A missing photo fails the test instead of skipping it: without them there is no check at all.
 fn photo(path: &str, sha256: &str) -> Vec<u8> {
     let bytes = std::fs::read(get_test_file_path(path)).unwrap_or_else(|error| {
         panic!("{path}: {error}; run `python3 scripts/fetch_corpus.py --include '{path}'` in test_documents")
@@ -58,4 +67,44 @@ fn printed_words_of_a_photo_survive_noise_in_the_second_read() {
         }
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// A public-domain page of the National Diet Library, and phrases the issue reports as lost from it.
+const JAPANESE_PAGE: (&str, &str, [&str; 3]) = (
+    "images/ndl_meiji_vertical_04.jpg",
+    "195f9a8f6630227cd98cea1a79cc0b60c3ef74b4c54d8f066b9245adb446f328",
+    [
+        "\u{3053}\u{308C}\u{3068}\u{540C}\u{6642}\u{306B}\u{3001}",
+        "\u{8457}\u{4F5C}\u{5BB6}\u{306F}\u{3001}",
+        "\u{8B1B}\u{8AC7}\u{672C}",
+    ],
+);
+
+#[test]
+fn a_japanese_scan_takes_the_clearer_of_two_reads() {
+    let installed = [
+        std::env::var_os("TESSDATA_PREFIX").map(Into::into),
+        Some("/opt/homebrew/share/tessdata".into()),
+        Some("/usr/local/share/tessdata".into()),
+        Some("/usr/share/tesseract-ocr/5/tessdata".into()),
+        Some("/usr/share/tessdata".into()),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|dir: std::path::PathBuf| dir.join("jpn_vert.traineddata").is_file());
+    if !installed {
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "jpn_vert.traineddata");
+        return;
+    }
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let (path, sha256, phrases) = JAPANESE_PAGE;
+    let content = extract_bytes_document_blocking(&photo(path, sha256), "image/jpeg", &config)
+        .unwrap_or_else(|error| panic!("{path}: {error}"))
+        .content;
+    for phrase in phrases {
+        assert!(content.contains(phrase), "{phrase} missing from {content}");
+    }
 }

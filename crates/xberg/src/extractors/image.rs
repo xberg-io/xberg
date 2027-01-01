@@ -3224,6 +3224,9 @@ pub(crate) use image_paddle_fallback::{
 ))]
 pub(crate) use ocr_page::OcrPage;
 #[cfg(ocr_native)]
+#[path = "image_normalized_retry.rs"]
+mod image_normalized_retry;
+#[cfg(ocr_native)]
 #[path = "image_photo_title.rs"]
 mod image_photo_title;
 #[cfg(ocr_native)]
@@ -4543,6 +4546,16 @@ impl ImageExtractor {
         #[cfg(ocr_native)]
         let ocr_result = image_color_threshold::retry(
             standalone_tesseract.as_deref(),
+            ocr_page.clone(),
+            mime_type,
+            (ocr_config, &ocr_config_with_format),
+            config.runtime.cancel_token.as_ref(),
+            ocr_result,
+        )
+        .await?;
+        #[cfg(ocr_native)]
+        let ocr_result = Box::pin(image_normalized_retry::retry(
+            standalone_tesseract.as_deref(),
             #[cfg(all(paddle_ocr, feature = "pdf"))]
             ocr_page.clone(),
             #[cfg(not(all(paddle_ocr, feature = "pdf")))]
@@ -4551,7 +4564,7 @@ impl ImageExtractor {
             (ocr_config, &ocr_config_with_format),
             config.runtime.cancel_token.as_ref(),
             ocr_result,
-        )
+        ))
         .await?;
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         let (ocr_result, paddle_read) = image_paddle_fallback::retry(

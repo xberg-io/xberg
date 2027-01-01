@@ -100,7 +100,7 @@ fn has_word_elements(elements: &[OcrElement]) -> bool {
 
 /// The second read's configuration: the caller's read settings with only the preprocessing
 /// replaced by no binarization and a contrast stretch. The caller's configuration is not mutated.
-fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
+pub(super) fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
     let mut config = effective.clone();
     config.tesseract_config.get_or_insert_default();
     config.preprocessing = Some(ImagePreprocessingConfig {
@@ -1556,7 +1556,7 @@ fn was_turned(primary: &ExtractedDocument) -> bool {
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
 /// word was added; when it returns false `primary` is unchanged. With `keep_first` a changed `primary`
 /// holds a copy of itself as it was.
-fn merge(
+pub(super) fn merge(
     primary: &mut ExtractedDocument,
     candidate: &ExtractedDocument,
     candidate_size: Option<(u32, u32)>,
