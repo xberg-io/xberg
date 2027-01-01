@@ -148,7 +148,7 @@ skip = [
   { crate = "redox_syscall@0.5.18", reason = "via parking_lot_core" },
   { crate = "serde_spanned@0.6.9", reason = "via toml, toml_edit" },
   { crate = "shlex@1.3.0", reason = "via bindgen 0.72 (rb-sys, Ruby binding)" },
-  { crate = "smallvec@1.16.7", reason = "via comrak, harfrust, html-to-markdown-rs, hyper and ICU crates" },
+  { crate = "smallvec@1.16.8", reason = "via comrak, harfrust, html-to-markdown-rs, hyper and ICU crates" },
   { crate = "socket2@0.5.10", reason = "via fast-socks5 in Crawlberg browser support" },
   { crate = "spin@0.9.9", reason = "via multer" },
   { crate = "strum@0.27.2", reason = "via biblatex" },

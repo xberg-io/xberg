@@ -30,6 +30,8 @@ pub struct ExtractionRuntime {
     /// outermost archive extractor and inherited through the config each child is extracted
     /// with, so `security_limits` bound the whole recursion rather than each container.
     pub(crate) archive_budget: Option<Arc<ArchiveBudget>>,
+    /// The current archive member's embedded-image OCR override.
+    pub(crate) archive_member_image_ocr_override: Option<bool>,
     /// Page allowance of automatic VLM escalation for one document, installed by the PDF and
     /// image extractors from `ocr.vlm_escalation_max_pages` and inherited through the config
     /// each OCR pass, retry and layout-region read of the document runs with.

@@ -11,6 +11,14 @@
   ],
   "name": "@xberg-io/xberg-linux-arm64-gnu",
   "version": "2.0.0-rc.1",
+  "description": "High-performance document intelligence library (linux-arm64-gnu native binary)",
+  "keywords": [
+    "document",
+    "extraction",
+    "ocr",
+    "pdf",
+    "text"
+  ],
   "license": "MIT",
   "homepage": "https://xberg.io",
   "bugs": {
@@ -22,7 +30,10 @@
   },
   "main": "xberg-node.linux-arm64-gnu.node",
   "files": [
-    "xberg-node.linux-arm64-gnu.node"
+    "xberg-node.linux-arm64-gnu.node",
+    "ATTRIBUTIONS.md",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "os": [
     "linux"

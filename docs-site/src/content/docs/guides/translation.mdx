@@ -12,7 +12,7 @@ import { Content as Snip_python_translation_preserve_markup } from "../../../sni
 Translate extracted documents into any language for normalized downstream processing. Extracted text, formatted markup, and chunks all translate together, keeping your search and retrieval indices in a single language.
 
 :::note[Feature gate]
-Requires the `translation` Cargo feature. Included in `full`. Requires `liter-llm` for the underlying provider.
+Document translation is available on native targets with the `translation` Cargo feature, which is included in `full`. It uses `liter-llm` for the underlying provider. Leave `translation` disabled when targeting `wasm32`.
 :::
 
 ## When to Use

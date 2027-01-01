@@ -25,6 +25,7 @@ include = [
   "/LICENSE*",
   "/README*",
   "/ATTRIBUTIONS.md",
+  "/THIRD_PARTY_LICENSES.md",
   "!/src/annotation_types/tests.rs",
   "!/src/document/ink_dict_extractor_tests.rs",
   "!/src/document/open_signals_tests.rs",

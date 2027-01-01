@@ -1921,3 +1921,59 @@ fn should_hold_a_vlm_ocr_stage_to_the_operators_images_per_page_and_quality_gate
         );
     }
 }
+
+#[test]
+fn archive_image_ocr_rules_cannot_widen_operator_selection() {
+    use serde_json::json;
+
+    let operator = json!({
+        "images": {
+            "run_ocr_on_images": true,
+            "archive_member_image_ocr": {"application/pdf": false, "application/docx": true}
+        }
+    });
+    let wider = json!({
+        "images": {
+            "run_ocr_on_images": true,
+            "archive_member_image_ocr": {"application/pdf": true}
+        }
+    });
+    assert!(!super::ocr_no_wider_than(&operator, &wider));
+    let cleared = json!({"images": {"run_ocr_on_images": true}});
+    assert!(!super::ocr_no_wider_than(&operator, &cleared));
+    let narrowed = json!({
+        "images": {
+            "run_ocr_on_images": false,
+            "archive_member_image_ocr": {"APPLICATION/DOCX": true}
+        }
+    });
+    assert!(super::ocr_no_wider_than(&operator, &narrowed));
+    let disabled = json!({"ocr_mode": {"mode": "disabled"}});
+    assert!(!super::ocr_no_wider_than(&disabled, &narrowed));
+    let embedded_off = json!({"ocr_embedded_images": false});
+    assert!(!super::ocr_no_wider_than(&embedded_off, &narrowed));
+    let still_off =
+        json!({"ocr_embedded_images": false, "images": {"archive_member_image_ocr": {"application/pdf": true}}});
+    assert!(super::ocr_no_wider_than(&embedded_off, &still_off));
+    let invalid = json!({"images": {"archive_member_image_ocr": {"application/*": true}}});
+    assert!(!super::ocr_no_wider_than(&operator, &invalid));
+}
+
+#[test]
+fn archive_inline_pdf_ocr_rules_cannot_widen_operator_selection() {
+    use serde_json::json;
+
+    let operator = json!({
+        "ocr_embedded_images": false,
+        "pdf_options": {"ocr_inline_images": true},
+        "images": {"archive_member_image_ocr": {"application/pdf": false}}
+    });
+    let wider = json!({
+        "ocr_embedded_images": false,
+        "pdf_options": {"ocr_inline_images": true}
+    });
+    let narrower = json!({"ocr_embedded_images": false});
+
+    assert!(!super::ocr_no_wider_than(&operator, &wider));
+    assert!(super::ocr_no_wider_than(&operator, &narrower));
+}

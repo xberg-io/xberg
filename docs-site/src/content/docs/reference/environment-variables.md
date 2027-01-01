@@ -1240,6 +1240,19 @@ export XBERG_ORT_EP=coreml
 
 Non-CPU providers require an ONNX Runtime build that includes the provider (see `ORT_DYLIB_PATH`).
 
+### XBERG_PADDLE_DETECTOR_MEMORY_PATTERN
+
+**Type**: `String`
+**Default**: unset (use the process-wide ORT session setting)
+**Valid Values**: `off`, `on`
+
+Set this to `off` to skip ONNX Runtime memory patterns for PaddleOCR's detector when the resolved provider is
+explicitly CPU. For example, run with `XBERG_ORT_EP=cpu XBERG_PADDLE_DETECTOR_MEMORY_PATTERN=off`.
+The same setting applies when Tesseract falls back to PaddleOCR. An unset, blank, or `on` value follows the
+process-wide setting, including a process-wide opt-out. The override keeps the detector size limit, recognizer,
+classifier, and CPU arena settings. Tract reads and other execution providers keep their existing behavior.
+PaddleOCR with ORT rejects unrecognised values.
+
 ### XBERG_ORT_SESSIONS_PER_MODEL
 
 **Type**: `integer`

@@ -69,8 +69,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Exactly the triples the bundle ships: include-macos-x86_64 and include-ios-x86_64 are
-        # both false below. A triple listed here but not built by the assemble step would fail that
+        # Exactly the triples the bundle ships: include-ios-x86_64 is
+        # false below. A triple listed here but not built by the assemble step would fail that
         # step, not this one. ~keep
         target:
           - aarch64-apple-darwin
@@ -118,7 +118,6 @@ jobs:
         with:
           crate-name: xberg-swift
           artifact-name: Xberg-rs
-          include-macos-x86_64: "false"
           include-ios-x86_64: "false"
           # Build-only: stages `<triple>/libxberg_swift.a` under libs-dir and assembles nothing.
           targets: ${{ matrix.target }}
@@ -158,7 +157,6 @@ jobs:
           # Must match the asset filename the alef-generated root Package.swift
           # binaryTarget resolves: `<name>.artifactbundle.zip`. ~keep
           artifact-name: Xberg-rs
-          include-macos-x86_64: "false"
           include-ios-x86_64: "false"
           prebuilt-libs-dir: dist/swift-libs
           output-dir: dist/swift-artifactbundle

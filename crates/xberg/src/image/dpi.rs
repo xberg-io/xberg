@@ -197,6 +197,7 @@ pub(crate) fn images_block_is_set(images_config: Option<&crate::core::config::Im
         max_images_per_page,
         text_layer_image_policy,
         text_layer_max_image_dimension,
+        archive_member_image_ocr: _,
         classify,
         include_page_rasters,
         run_ocr_on_images,

@@ -76,6 +76,10 @@ pub(crate) struct OcrReadReceipt {
     pub(crate) backend_rotation: OcrBackendRotation,
     #[serde(default)]
     pub(crate) retained_word_count: RetainedWordCount,
+    /// The engine binarized a flat digital picture and lost its pale text, so a second read without
+    /// binarization can add words.
+    #[serde(default)]
+    pub(crate) pale_strokes_lost: bool,
 }
 
 impl OcrReadReceipt {

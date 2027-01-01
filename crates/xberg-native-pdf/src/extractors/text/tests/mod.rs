@@ -15,6 +15,7 @@ pub(super) use extraction_and_rotation::create_test_font;
 mod font_name_sharing;
 mod ink_extent;
 mod leading_offset;
+mod letter_spacing;
 mod ligature_decode;
 mod ligature_glyph;
 mod ocr_layer_rows;

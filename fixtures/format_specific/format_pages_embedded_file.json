@@ -1,0 +1,61 @@
+{
+	"id": "format_pages_embedded_file",
+	"category": "format_specific",
+	"description": "Extract a PDF placed in an Apple Pages document as a child document",
+	"docs": {
+		"topic": "format_specific",
+		"title": "Files embedded in iWork documents",
+		"description": "A PDF placed in a Pages document is returned in the children of the result, beside the text of the document.",
+		"side_effects": "server"
+	},
+	"tags": [
+		"format_specific",
+		"iwork",
+		"pages",
+		"children"
+	],
+	"call": "extract",
+	"input": {
+		"mock_responses": [
+			{
+				"path": "/iwork/embedded.pages",
+				"status_code": 200,
+				"headers": {
+					"content-type": "application/x-iwork-pages-sffpages"
+				},
+				"body_file": "../crates/xberg/tests/fixtures/iwork/embedded.pages"
+			}
+		],
+		"extract_input": {
+			"kind": "uri",
+			"uri": "$mock_url/iwork/embedded.pages",
+			"mime_type": "application/x-iwork-pages-sffpages",
+			"filename": "embedded.pages"
+		}
+	},
+	"assertions": [
+		{
+			"type": "not_error"
+		},
+		{
+			"type": "contains",
+			"field": "results[0].content",
+			"value": "Text of the Pages document"
+		},
+		{
+			"type": "count_equals",
+			"field": "results[0].children",
+			"value": 1
+		},
+		{
+			"type": "equals",
+			"field": "results[0].children[0].path",
+			"value": "Data/Pages attachment-1.pdf"
+		},
+		{
+			"type": "contains",
+			"field": "results[0].children[0].result.content",
+			"value": "Text of the file placed in Pages"
+		}
+	]
+}

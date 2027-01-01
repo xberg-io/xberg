@@ -237,6 +237,7 @@ fn prepared(
     let final_dpi = resolution.final_dpi;
     PreparedOcrImage {
         data,
+        pale_strokes_lost: false,
         width,
         height,
         source_dpi: final_dpi,

@@ -349,6 +349,8 @@ const STEP_SNIFF_BYTES: usize = 64 * 1024;
 const STEP_MAGIC: &[u8] = b"ISO-10303-21;";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
+pub(crate) const XPS_MIME_TYPE: &str = "application/vnd.ms-xpsdocument";
+pub(crate) const OXPS_MIME_TYPE: &str = "application/oxps";
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 pub(crate) const ODT_MIME_TYPE: &str = "application/vnd.oasis.opendocument.text";
 pub(crate) const ODP_MIME_TYPE: &str = "application/vnd.oasis.opendocument.presentation";
@@ -514,6 +516,16 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["xhtml", "xht"],
         mime_type: "application/xhtml+xml",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["xps"],
+        mime_type: XPS_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["oxps"],
+        mime_type: OXPS_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -2055,7 +2067,7 @@ pub(crate) fn detect_mime_type_from_bytes_with_limits(content: &[u8], limits: &S
 /// wins over it. An extension naming a binary format does not: exports that are really text
 /// often carry one. A tag or comment at the start of another text format does not change its
 /// type, as for a file of its own.
-#[cfg(any(feature = "archives", feature = "email", feature = "office"))]
+#[cfg(any(feature = "archives", feature = "email", feature = "office", feature = "iwork"))]
 pub(crate) fn member_mime_type(
     name: &str,
     bytes: &[u8],
@@ -2092,7 +2104,7 @@ pub(crate) fn member_mime_type(
     detected.filter(|mime| mime != "application/octet-stream")
 }
 
-#[cfg(any(feature = "archives", feature = "email", feature = "office"))]
+#[cfg(any(feature = "archives", feature = "email", feature = "office", feature = "iwork"))]
 fn is_binary_format(mime: &str) -> bool {
     const PREFIXES: [&str; 8] = [
         "application/pdf",
@@ -2575,10 +2587,26 @@ fn netpbm_raw_raster_bytes(header: &image::codecs::pnm::PnmHeader, color: image:
 }
 
 #[cfg(feature = "image-encode")]
-fn netpbm_raw_raster_matches(mut raster: &[u8], mut raster_bytes: u64, unseen: u64) -> Option<()> {
+/// Parse a bounded Netpbm header without decoding pixels.
+///
+/// `PnmDecoder::new` reads input-controlled PAM lines. Keep its input within the largest MIME
+/// prefix; raster bytes remain in the caller's original slice for the separate size check.
+fn bounded_netpbm_header(input: &[u8]) -> Option<(image::ColorType, image::codecs::pnm::PnmHeader, usize)> {
     use image::ImageDecoder;
     use image::codecs::pnm::PnmDecoder;
+    use std::io::Cursor;
 
+    let bounded = input.get(..input.len().min(NAMED_MIME_SNIFF_LENGTH))?;
+    // This is header parsing only. The caller retains the original input for raster accounting.
+    let decoder = PnmDecoder::new(Cursor::new(bounded)).ok()?;
+    let color = decoder.color_type();
+    let (reader, header) = decoder.into_inner();
+    let raster_offset = usize::try_from(reader.position()).ok()?;
+    Some((color, header, raster_offset))
+}
+
+#[cfg(feature = "image-encode")]
+fn netpbm_raw_raster_matches(mut raster: &[u8], mut raster_bytes: u64, unseen: u64) -> Option<()> {
     loop {
         if raster_bytes > (raster.len() as u64).checked_add(unseen)? {
             return None;
@@ -2599,9 +2627,8 @@ fn netpbm_raw_raster_matches(mut raster: &[u8], mut raster_bytes: u64, unseen: u
         if !matches!(tail, [b'P', b'4'..=b'7', space, ..] if netpbm_space(*space)) {
             return None;
         }
-        let next = PnmDecoder::new(tail).ok()?;
-        let color = next.color_type();
-        let (next_raster, next_header) = next.into_inner();
+        let (color, next_header, raster_offset) = bounded_netpbm_header(tail)?;
+        let next_raster = tail.get(raster_offset..)?;
         raster_bytes = netpbm_raw_raster_bytes(&next_header, color)?;
         raster = next_raster;
     }
@@ -2609,16 +2636,14 @@ fn netpbm_raw_raster_matches(mut raster: &[u8], mut raster_bytes: u64, unseen: u
 
 #[cfg(feature = "image-encode")]
 fn sniff_netpbm_mime(content: &[u8], source_len: u64) -> Option<&'static str> {
-    use image::ImageDecoder;
-    use image::codecs::pnm::{PnmDecoder, PnmSubtype, SampleEncoding};
+    use image::codecs::pnm::{PnmSubtype, SampleEncoding};
 
     if !matches!(content, [b'P', b'1'..=b'7', space, ..] if netpbm_space(*space)) {
         return None;
     }
     let head = content;
-    let decoder = PnmDecoder::new(head).ok()?;
-    let color = decoder.color_type();
-    let (raster, header) = decoder.into_inner();
+    let (color, header, raster_offset) = bounded_netpbm_header(head)?;
+    let raster = head.get(raster_offset..)?;
     let width = u64::from(header.width());
     let height = u64::from(header.height());
     if width == 0 || height == 0 {
@@ -3290,7 +3315,9 @@ fn detect_zip_package<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) ->
 
     let declared = detect_zip_mimetype_entry(&mut archive);
     #[cfg(feature = "office")]
-    let declared = declared.or_else(|| detect_ooxml_content_type(&mut archive));
+    let declared = declared
+        .or_else(|| detect_ooxml_content_type(&mut archive))
+        .or_else(|| crate::extractors::xps::sniff_package(&mut archive));
     declared.or_else(|| detect_office_format_from_archive(&mut archive))
 }
 
@@ -5462,6 +5489,21 @@ mod tests {
                 want
             );
         }
+    }
+
+    #[cfg(feature = "image-encode")]
+    #[test]
+    fn netpbm_header_probe_leaves_the_raster_for_bounded_accounting() {
+        let content = b"P5\n2 1\n255\nAB";
+        let (color, header, raster_offset) = bounded_netpbm_header(content).expect("ordinary PGM header parses");
+
+        assert_eq!(header.width(), 2);
+        assert_eq!(header.height(), 1);
+        assert_eq!(color, image::ColorType::L8);
+        assert_eq!(content.get(raster_offset..), Some(b"AB".as_slice()));
+
+        let incomplete = b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 1\nMAXVAL 255\nTUPLTYPE GRAYSCALE\n";
+        assert!(bounded_netpbm_header(incomplete).is_none());
     }
 
     #[cfg(feature = "image-encode")]

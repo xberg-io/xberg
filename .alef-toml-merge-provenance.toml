@@ -155,6 +155,11 @@ values = [
 
 [[entries]]
 relative_path = "poly.toml"
+key_path = "engines.rumdl.lang.markdown.format.disable"
+values = ["MD012", "MD013", "MD024", "MD025", "MD033", "MD036", "MD041", "MD046", "MD051", "MD076"]
+
+[[entries]]
+relative_path = "poly.toml"
 key_path = "engines.rumdl.lang.markdown.lint.disable"
 values = ["MD012", "MD013", "MD024", "MD033", "MD036", "MD041", "MD046", "MD051", "MD076"]
 

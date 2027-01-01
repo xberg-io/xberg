@@ -12,6 +12,8 @@ docbook/docbook-reader.docbook	many	1	0	superscripts and subscripts now join the
 docbook/docbook-reader.docbook	them	2	1	superscripts and subscripts now join their base, as in the source: H<subscript>many of them</subscript>O prints Hmany of themO
 email/attachment.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 email/attachment.msg	116	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
+email/attachment.msg	a	15	11	no text was lost: the two attached pictures hold only #DataDriven, and these letters were misread from a photo mosaic
+email/attachment.msg	es	1	0	no text was lost: the two attached pictures hold only #DataDriven, and this word was misread from a photo mosaic
 email/fake_email.msg	00	3	1	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 email/fake_email.msg	998	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
 email/msg_with_png_attachment.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
@@ -21,8 +23,17 @@ email/simple_msg.msg	54	1	0	the date of the message ends in Z: 2016-12-03T18:08:
 email/test_email.msg	00	10	2	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 email/test_email.msg	22	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 email/test_email.msg	102	2	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
+email/test_email.msg	2	2	0	no text was lost: the attached picture is a star field without text, and its stars were misread as 2
 email/unicode.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 email/unicode.msg	24	3	2	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+email/unicode.msg	*	852	1221	the pale comments and strings of the two attached screenshots are now read; a few of their lines also keep the first, partly misread copy
+email/unicode.msg	B	4	3	no text was lost: an icon of the attached screenshot was misread as B before openfile.py
+email/unicode.msg	MR	1	0	no text was lost: a line cut off at the edge of the attached screenshot was misread as MR nar
+email/unicode.msg	OleFilelO_PL	6	5	no text was lost: the attached screenshot holds OleFileIO_PL, and one misread copy is gone
+email/unicode.msg	a7	2	1	no text was lost: the pale text of the attached screenshot was misread as a7
+email/unicode.msg	ne	2	1	no text was lost: the pale text of the attached screenshot was misread as ne
+email/unicode.msg	wey	1	0	no text was lost: a line cut off at the edge of the attached screenshot was misread as wey
+email/unicode.msg	yet	1	0	no text was lost: the attached screenshot holds 'isOleFile'], whose end was misread as yet
 epub/edge-cases/encoding/ia_whyiamsocialist441besa_lcp.epub	ached	1	0	OCR misread of the cover picture, which reads "polished", as main now reads
 ground_truth/fictionbook/emphasis.md	_emphasis_	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
 ground_truth/fictionbook/emphasis.md	_emphasized	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
@@ -906,7 +917,9 @@ pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkriese
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	Π	15	13	a formula block writes the policy symbol as \Pi
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	γ	4	2	a formula block writes the discount factor as \gamma
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	σ	47	46	a formula block writes the width as \sigma
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	0	127	76	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	A0	2	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	P	32	28	the TeX text-style sum glyph is decoded as U+2211 rather than the slot letter P
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R0	11	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R00	8	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	a	458	441	the math italic alpha glyph is read as α rather than the ASCII letter a
@@ -967,6 +980,9 @@ pdf/pdfa_033.pdf	llœ	1	0	musical notation glyphs are now joined into one token:
 pdf/pdfa_033.pdf	œ	77	59	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/pdfa_033.pdf	œœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/regression_pages/arxiv-2302.00681v1-p3.pdf	10	6	0	a figure axis tick 10^0 is printed as 100: superscripts and subscripts join their base in plain output
+pdf/regression_pages/arxiv-2305.08917v2-p2.pdf	P	2	0	positioned TeX CMEX slot 0x50 (summationtext, slot label P) decodes to a sum operator in this page's native read
+pdf/regression_pages/arxiv-2305.08917v2-p2.pdf	X	2	0	positioned TeX CMEX slot 0x58 (summationdisplay, slot label X) decodes to a sum operator in this page's native read
+pdf/regression_pages/arxiv-2305.08917v2-p2.pdf	XY	1	0	an adjacent positioned TeX CMEX 0x58/0x59 pair (slot labels X/Y) decodes to sum and product operators in this page's native read
 pdf/regression_pages/arxiv-2403.00970v1-p3.pdf	Z	7	0	TeX integral glyphs now read as integral signs instead of the slot letter Z
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}

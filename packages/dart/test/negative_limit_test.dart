@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:test/test.dart';
 import 'package:xberg/xberg.dart' as xberg;
 
@@ -15,18 +14,16 @@ void main() {
       mimeType: 'text/plain',
     );
     final config = xberg.ExtractionConfig(
-      securityLimits: xberg.SecurityLimits(
-        maxArchiveSize: PlatformInt64Util.from(-1),
-      ),
+      securityLimits: xberg.SecurityLimits(maxArchiveSize: BigInt.from(-1)),
     );
 
     await expectLater(
       xberg.XbergBridge.extract(input, config: config),
       throwsA(
-        isA<ArgumentError>().having(
+        isA<RangeError>().having(
           (error) => error.message,
           'message',
-          'SecurityLimits.max_archive_size is outside the valid usize range',
+          contains('max_archive_size'),
         ),
       ),
     );
