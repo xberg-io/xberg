@@ -61,11 +61,13 @@ user_owned = [
   "docs-site/src/snippets-generated/c/contract/embed_texts.md",
   # Alef 1.2.0 prints the C# list object without its count. ~keep
   "docs-site/src/snippets-generated/csharp/contract/api_find_unmarked_claims_cited_only.md",
-  # Keep the Elixir example curated until Alef supports tagged result presentation. ~keep
+  # Keep the Elixir examples curated until Alef supports tagged result presentation. ~keep
   "docs-site/src/snippets-generated/elixir/contract/embed_texts.md",
   "docs-site/src/snippets-generated/elixir/contract/config_embedding_plugin.md",
+  "docs-site/src/snippets-generated/elixir/format_specific/format_pages_embedded_file.md",
   "docs-site/src/snippets-generated/elixir/format_specific/format_parquet.md",
-  # Keep the WebAssembly example curated until Alef initializes the module in examples. ~keep
+  # Keep the WebAssembly examples curated until Alef initializes the module in examples. ~keep
+  "docs-site/src/snippets-generated/wasm/format_specific/format_pages_embedded_file.md",
   "docs-site/src/snippets-generated/wasm/format_specific/format_parquet.md",
   # Alef 1.2.0 passes an array to PHP's typed extraction facade. ~keep
   "docs-site/src/snippets-generated/php/contract/config_embedding_plugin.md",
