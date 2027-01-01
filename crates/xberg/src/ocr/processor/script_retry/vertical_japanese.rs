@@ -178,11 +178,12 @@ const SUPPORTED_LINE_MIN_CONF: f64 = 40.0;
 const SUPPORTED_LINES: usize = 3;
 
 /// A page without three confident lines still reads as Japanese when its characters are this
-/// overwhelmingly Han or kana, this many of them come from words the engine is confident about,
-/// and it carries kana at all: dense Meiji columns are read word by word at low confidence, while
+/// overwhelmingly Han or kana, at least 60 and one tenth of the Japanese characters come from
+/// words the engine is confident about, and it carries kana at all: dense Meiji columns are read word by word at low confidence, while
 /// shapes read as glyphs on a page of noise gather no confident characters and a Chinese page has
 /// no kana. Ten lines of the six-character minimum. ~keep
 const CONFIDENT_PAGE_JAPANESE: usize = 60;
+const JAPANESE_PER_CONFIDENT_CHARACTER: usize = 10;
 const JAPANESE_SHARE_TO_LETTERS: usize = 4;
 const LETTERS_PER_JAPANESE_SHARE: usize = 3;
 
@@ -223,7 +224,9 @@ fn accept(words: Vec<TsvWord>) -> Option<Merged> {
     let japanese_page = japanese * JAPANESE_SHARE_TO_LETTERS >= letters * LETTERS_PER_JAPANESE_SHARE;
     let certain = japanese_page
         && (supported >= SUPPORTED_LINES
-            || (confident_japanese >= CONFIDENT_PAGE_JAPANESE && kana_count >= SUPPORTED_LINE_MIN_KANA));
+            || (confident_japanese >= CONFIDENT_PAGE_JAPANESE
+                && confident_japanese >= japanese.div_ceil(JAPANESE_PER_CONFIDENT_CHARACTER)
+                && kana_count >= SUPPORTED_LINE_MIN_KANA));
     certain.then_some(Merged {
         admitted: lines.len(),
         lines,
@@ -348,6 +351,31 @@ mod tests {
         words[2].text = "おわりに出血".into();
         let merged = accept(words).unwrap();
         assert_eq!(merged.text(), "はじめに流産\n流産における出血\nおわりに出血");
+    }
+
+    #[test]
+    fn rejects_diffuse_confident_japanese_characters() {
+        let confident = "あ".repeat(300);
+        let diffuse = "あ".repeat(8579);
+        assert!(accept(vec![word(1, &confident, 60.0), word(2, &diffuse, 10.0)]).is_none());
+    }
+
+    #[test]
+    fn requires_one_in_ten_confident_japanese_characters_on_the_page_fallback() {
+        let confident = "あ".repeat(60);
+        let page = |low_count| vec![word(1, &confident, 60.0), word(2, &"あ".repeat(low_count), 10.0)];
+        assert!(accept(page(540)).is_some());
+        assert!(accept(page(541)).is_none());
+    }
+
+    #[test]
+    fn three_supported_lines_do_not_need_the_page_confidence_share() {
+        let mut words: Vec<_> = (1..=3).map(|line| word(line, "あいうえおか", 60.0)).collect();
+        words.push(word(4, &"あ".repeat(200), 10.0));
+        assert_eq!(
+            accept(words).expect("three supported lines carry the page").lines.len(),
+            4
+        );
     }
 
     #[test]
