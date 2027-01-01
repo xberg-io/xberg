@@ -680,6 +680,7 @@ mod tests {
             assert_present("docx-extractor");
             assert_present("ppt-extractor");
             assert_present("pptx-extractor");
+            assert_present("vsdx-extractor");
             assert_present("odt-extractor");
             assert_present("odp-extractor");
         }

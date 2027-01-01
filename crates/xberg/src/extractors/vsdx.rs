@@ -80,16 +80,24 @@ fn parse_xml<'a>(xml: &'a str, root: (&str, &str), budget: &mut SecurityBudget) 
     let mut reader = Reader::from_str(xml);
     loop {
         budget.step()?;
-        match reader
+        let event = reader
             .read_event()
-            .map_err(|error| XbergError::parsing(format!("Invalid VSDX XML: {error}")))?
-        {
-            Event::Start(_) => budget.enter()?,
-            Event::End(_) => budget.leave(),
-            Event::Empty(_) => {
+            .map_err(|error| XbergError::parsing(format!("Invalid VSDX XML: {error}")))?;
+        match event {
+            Event::Start(ref element) | Event::Empty(ref element) => {
                 budget.enter()?;
-                budget.leave();
+                for attribute in element.attributes() {
+                    let attribute =
+                        attribute.map_err(|error| XbergError::parsing(format!("Invalid VSDX attribute: {error}")))?;
+                    let key = std::borrow::Cow::Borrowed(attribute.key.as_ref());
+                    let value = std::borrow::Cow::Borrowed(attribute.value.as_ref());
+                    budget.check_attr(&key, &value)?;
+                }
+                if matches!(event, Event::Empty(_)) {
+                    budget.leave();
+                }
             }
+            Event::End(_) => budget.leave(),
             Event::DocType(_) => return Err(XbergError::parsing("VSDX XML cannot contain a DTD".to_string())),
             Event::Eof => break,
             _ => {}
@@ -177,10 +185,19 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
         }
         let page_xml = read_xml(&mut package, path, cancel)?;
         let contents = parse_xml(&page_xml, (VISIO_NS, "PageContents"), &mut budget)?;
-        let root = contents.root_element();
-        for element in root.descendants() {
+        let mut visibility = AHashMap::new();
+        for element in contents.root_element().descendants() {
             check_cancelled(cancel)?;
-            if !element.has_tag_name((VISIO_NS, "Text")) || !element.parent().is_some_and(visible_shape) {
+            if !element.has_tag_name((VISIO_NS, "Text")) {
+                continue;
+            }
+            let Some(shape) = element
+                .parent()
+                .filter(|parent| parent.has_tag_name((VISIO_NS, "Shape")))
+            else {
+                continue;
+            };
+            if !*visibility.entry(shape.id()).or_insert_with(|| visible_shape(shape)) {
                 continue;
             }
 
@@ -207,12 +224,11 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
 }
 
 fn visible_shape(node: Node<'_, '_>) -> bool {
-    node.has_tag_name((VISIO_NS, "Shape"))
-        && !node.children().any(|cell| {
-            cell.has_tag_name((VISIO_NS, "Cell"))
-                && cell.attribute("N") == Some("HideText")
-                && matches!(cell.attribute("V"), Some("1" | "true"))
-        })
+    !node.children().any(|cell| {
+        cell.has_tag_name((VISIO_NS, "Cell"))
+            && cell.attribute("N") == Some("HideText")
+            && matches!(cell.attribute("V"), Some("1" | "true"))
+    })
 }
 
 #[cfg(test)]
@@ -312,6 +328,24 @@ mod tests {
             let error = extract(&bytes, VSDX_MIME_TYPE, &ExtractionConfig::default()).unwrap_err();
             assert!(error.to_string().contains(message), "{error}");
         }
+    }
+
+    #[test]
+    fn checks_xml_attribute_limits_for_start_and_empty_elements() {
+        let limits = SecurityLimits {
+            max_entity_length: 8,
+            ..Default::default()
+        };
+        for xml in [
+            r#"<root xmlns="urn:v" label="ShortName"/>"#,
+            r#"<root xmlns="urn:v" label="ShortName"></root>"#,
+        ] {
+            let mut budget = SecurityBudget::from_limits(&limits);
+            let error = parse_xml(xml, ("urn:v", "root"), &mut budget).unwrap_err();
+            assert!(matches!(error, XbergError::Security { .. }));
+        }
+        let mut budget = SecurityBudget::from_limits(&limits);
+        assert!(parse_xml(r#"<root xmlns="urn:v" label="Short"/>"#, ("urn:v", "root"), &mut budget).is_ok());
     }
 
     #[test]
