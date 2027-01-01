@@ -3224,6 +3224,9 @@ pub(crate) use image_paddle_fallback::{
 ))]
 pub(crate) use ocr_page::OcrPage;
 #[cfg(ocr_native)]
+#[path = "image_normalized_retry.rs"]
+mod image_normalized_retry;
+#[cfg(ocr_native)]
 #[path = "image_photo_title.rs"]
 mod image_photo_title;
 #[cfg(ocr_native)]
@@ -4379,7 +4382,7 @@ impl ImageExtractor {
         }
 
         #[cfg(ocr_native)]
-        let (standalone_tesseract, table_tesseract, psm6_tesseract);
+        let (standalone_tesseract, table_tesseract, psm6_tesseract, normalized_tesseract);
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         let (builtin_paddle, fallback_paddle);
         let backend = {
@@ -4397,6 +4400,9 @@ impl ImageExtractor {
             #[cfg(ocr_native)]
             {
                 let table_mode = standalone_table_psm(ocr_config, &config.output_format);
+                normalized_tesseract = image_normalized_retry::is_eligible(config.plugins(), ocr_config, mime_type)
+                    .then(|| registry.builtin_tesseract_for(&backend))
+                    .flatten();
                 let sparse_retry = is_implicit_horizontal_tesseract(config.plugins(), ocr_config);
                 let explicit_sparse_rows = !has_vertical_tesseract_language(ocr_config)
                     && ocr_config.tesseract_config.as_ref().and_then(|ocr| ocr.psm) == Some(WHOLE_IMAGE_TESSERACT_PSM)
@@ -4456,10 +4462,15 @@ impl ImageExtractor {
         let include_tesseract_elements = is_implicit_horizontal_tesseract(config.plugins(), ocr_config);
         #[cfg(ocr_native)]
         let include_tesseract_elements = include_tesseract_elements
+            || normalized_tesseract.is_some()
             || (config.output_format == crate::core::config::OutputFormat::Markdown && psm6_tesseract);
         #[cfg(not(target_arch = "wasm32"))]
         if include_tesseract_elements {
             enable_image_ocr_elements(&mut ocr_config_with_format, true);
+        }
+        #[cfg(ocr_native)]
+        if normalized_tesseract.is_some() {
+            image_normalized_retry::capture_unsure_words(&mut ocr_config_with_format);
         }
 
         // OCR backends only see `OcrConfig`, which has no route back to
@@ -4543,15 +4554,24 @@ impl ImageExtractor {
         #[cfg(ocr_native)]
         let ocr_result = image_color_threshold::retry(
             standalone_tesseract.as_deref(),
-            #[cfg(all(paddle_ocr, feature = "pdf"))]
             ocr_page.clone(),
-            #[cfg(not(all(paddle_ocr, feature = "pdf")))]
-            ocr_page,
             mime_type,
             (ocr_config, &ocr_config_with_format),
             config.runtime.cancel_token.as_ref(),
             ocr_result,
         )
+        .await?;
+        #[cfg(ocr_native)]
+        let ocr_result = Box::pin(image_normalized_retry::retry(
+            normalized_tesseract.as_deref(),
+            #[cfg(all(paddle_ocr, feature = "pdf"))]
+            ocr_page.clone(),
+            #[cfg(not(all(paddle_ocr, feature = "pdf")))]
+            ocr_page,
+            (ocr_config, &ocr_config_with_format),
+            config.runtime.cancel_token.as_ref(),
+            ocr_result,
+        ))
         .await?;
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
         let (ocr_result, paddle_read) = image_paddle_fallback::retry(

@@ -67,6 +67,23 @@ pub(crate) fn reference_triangle_resize(img: &image::RgbImage, new_width: u32, n
     image::imageops::resize(img, new_width, new_height, image::imageops::FilterType::Triangle)
 }
 
+/// Resize gray pixels with the Lanczos kernel, or `None` when the geometry is refused. Beside the source and
+/// the result it holds one pixel buffer of the source's width and the result's height.
+#[cfg(ocr_native)]
+pub(crate) fn resize_gray(gray: &image::GrayImage, new_width: u32, new_height: u32) -> Option<image::GrayImage> {
+    let (width, height) = gray.dimensions();
+    let source = FirImageRef::new(width, height, gray.as_raw(), PixelType::U8).ok()?;
+    let mut resized = FirImage::new(new_width, new_height, PixelType::U8);
+    Resizer::new()
+        .resize(
+            &source,
+            &mut resized,
+            &ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3)),
+        )
+        .ok()?;
+    image::GrayImage::from_raw(new_width, new_height, resized.into_vec())
+}
+
 /// Resize RGB pixels using `fast_image_resize` without copying the source buffer.
 #[cfg(feature = "ocr-pipeline")]
 pub(crate) fn resize_rgb(
