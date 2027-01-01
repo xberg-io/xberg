@@ -8,7 +8,9 @@ when $ξ − δ < x < ξ$ and when $ξ < x < ξ + δ$; and we define a minimum i
 
 # B<sub>2</sub>
 
-Fig. 39. to be observed that the fact that $A_{3}$ corresponds to a maximum and $B_{1}$ to a minimum is in no way inconsistent with the fact that the value of the function is greater at $B_{1}$ than at $A_{3}.$
+Fig. 39.
+
+to be observed that the fact that $A_{3}$ corresponds to a maximum and $B_{1}$ to a minimum is in no way inconsistent with the fact that the value of the function is greater at $B_{1}$ than at $A_{3}.$
 
 Theorem C. A **necessary** condition for a maximum or minimum
 
