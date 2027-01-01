@@ -637,6 +637,53 @@ mod tests {
     }
 
     #[test]
+    fn selected_upright_read_matches_only_the_table_at_the_projected_word_positions() {
+        use crate::ocr_receipt::OcrReadReceipt;
+
+        let values = [word("12", 1, 1), word("12", 1, 2)];
+        let turned = [90, 180, 270];
+        let far = u16::MAX;
+        for degrees in turned {
+            let processed = if degrees == 180 { (100, 200) } else { (200, 100) };
+            let mut read = crate::types::ExtractedDocument {
+                tables: vec![Arc::new(table(1, false, true, &values))],
+                ocr_read_receipt: Some(OcrReadReceipt {
+                    processed_size: Some(processed),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert!(super::super::super::undo_upright_raster_correction(
+                &mut read,
+                degrees,
+                processed.0,
+                processed.1,
+            ));
+
+            let projected = values.clone().map(|mut word| {
+                let [left, top, right, bottom] = word.bounds;
+                word.bounds = match degrees {
+                    90 => [top, far - right, bottom, far - left],
+                    180 => [far - right, far - bottom, far - left, far - top],
+                    270 => [far - bottom, left, far - top, right],
+                    _ => unreachable!(),
+                };
+                word
+            });
+            for (layout_words, expected_count) in [(&values, 2), (&projected, 1)] {
+                let mut tables = vec![Table::clone(&read.tables[0]), table(2, true, true, layout_words)];
+                drop_tables_of_an_unturned_read(read.ocr_read_receipt, &mut tables, &mut Vec::new(), 0);
+                assert_eq!(
+                    tables.len(),
+                    expected_count,
+                    "selected read corrected by {degrees} degrees"
+                );
+                assert_eq!(tables[0].cells, read.tables[0].cells);
+            }
+        }
+    }
+
+    #[test]
     fn the_step_of_a_page_removes_a_table_only_for_a_read_that_says_it_was_not_turned() {
         use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
         let values = [word("12", 1, 1), word("34", 2, 1)];
