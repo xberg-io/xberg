@@ -1799,12 +1799,17 @@ pub(crate) fn apply_default_whole_image_tesseract_psm(
     plugins: &crate::plugins::set::PluginSet,
     config: &mut crate::core::config::OcrConfig,
 ) {
-    let psm = if has_vertical_tesseract_language(config) {
+    let psm = whole_image_tesseract_psm(config);
+    apply_default_tesseract_psm(plugins, config, psm);
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+pub(crate) fn whole_image_tesseract_psm(config: &crate::core::config::OcrConfig) -> i32 {
+    if has_vertical_tesseract_language(config) {
         VERTICAL_BLOCK_TESSERACT_PSM
     } else {
         WHOLE_IMAGE_TESSERACT_PSM
-    };
-    apply_default_tesseract_psm(plugins, config, psm);
+    }
 }
 
 /// Checks the same language list `config_to_tesseract` resolves (#1572).
