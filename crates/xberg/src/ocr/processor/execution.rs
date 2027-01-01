@@ -1000,6 +1000,19 @@ pub(super) fn perform_ocr_source(
     drop(std::mem::take(&mut image.data));
 
     let recognition = request.recognize(&api, image.source_dpi)?;
+    trace_tesseract_orientation_signal(
+        &api,
+        config,
+        read,
+        (ocr_image_width, ocr_image_height),
+        source.retained_len(),
+        image.preprocessing.as_ref(),
+        &request.security_limits,
+        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+        request.call_allowance.is_some(),
+        #[cfg(not(all(feature = "pdf", not(target_arch = "wasm32"))))]
+        false,
+    );
     let merged_read = recognition.merged_read();
     let vertical_read = crate::ocr::table::reads_vertical_script(&config.language)
         || (merged_read.is_some()
@@ -1216,6 +1229,47 @@ pub(super) fn perform_ocr_source(
         retained_hocr_read: page.retained_hocr_read,
         read_receipt: Some(receipt),
     })
+}
+
+fn trace_tesseract_orientation_signal(
+    api: &TesseractAPI,
+    config: &TesseractConfig,
+    read: &ReadRequest,
+    dimensions: (u32, u32),
+    retained_source_bytes: usize,
+    preprocessing: Option<&crate::types::ImagePreprocessingConfig>,
+    security_limits: &SecurityLimits,
+    call_allowance_attached: bool,
+) {
+    if env::var_os("XBERG_CI_TESSERACT_ORIENTATION_TRACE").is_none() {
+        return;
+    }
+    let candidate = recognition_orientation::unanimous_orientation(api, dimensions, security_limits.max_iterations);
+    let retry_bytes = u64::from(dimensions.0)
+        .checked_mul(u64::from(dimensions.1))
+        .and_then(|pixels| pixels.checked_mul(u64::from(RGB_BYTES_PER_PIXEL)));
+    let known_peak =
+        native_image_budget::known_phase_peak(dimensions.0, dimensions.1, retained_source_bytes, preprocessing)
+            .ok()
+            .flatten();
+    let retry_peak = known_peak.and_then(|peak| retry_bytes.and_then(|extra| peak.checked_add(extra)));
+    let retry_budget_fits = retry_peak.is_some_and(|peak| peak <= security_limits.max_content_size as u64);
+    eprintln!(
+        "xberg-tesseract-orientation-signal page={} model_feature={} model_requested={} turn_only={} psm={} output={} width={} height={} unanimous={} orientation={} retry_peak_bytes={} retry_budget_fits={} call_allowance_attached={}",
+        config.page_number,
+        cfg!(auto_rotate),
+        config.auto_rotate,
+        read.turned_page_only,
+        config.psm,
+        config.output_format,
+        dimensions.0,
+        dimensions.1,
+        candidate.is_some(),
+        candidate.map_or(-1, |orientation| orientation as i32),
+        retry_peak.map_or_else(|| "unknown".to_string(), |peak| peak.to_string()),
+        retry_budget_fits,
+        call_allowance_attached,
+    );
 }
 
 /// The inputs of one `perform_ocr` call: they stay fixed for every phase of the page.

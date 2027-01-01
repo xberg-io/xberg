@@ -100,6 +100,15 @@ fn uniform_frame(api: &TesseractAPI, dimensions: (u32, u32), limit: usize) -> Op
     None
 }
 
+/// A whole-page turn proved by every recognized text block, when Tesseract supplies one.
+pub(super) fn unanimous_orientation(
+    api: &TesseractAPI,
+    dimensions: (u32, u32),
+    limit: usize,
+) -> Option<TessOrientation> {
+    uniform_frame(api, dimensions, limit).map(|frame| frame.orientation)
+}
+
 type BlockEvidence = (TessOrientation, TessWritingDirection, TessTextlineOrder, f32);
 
 /// The one non-upright orientation that every block reports. `None` for no block, for one upright
