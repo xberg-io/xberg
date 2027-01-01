@@ -11,14 +11,17 @@ jobs:
     name: Exact short scanned table routing
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/6070-short-cells-reviewed-current' &&
+          github.ref == 'refs/heads/proof/6126-short-cell-route-parity' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
+      PRIOR_PROOF: c6617213cc224aab0d0c7f2d71c498a088a73862
+      PRIOR_PROOF_TREE: 2f3f0487090479b562b3c2a3cbba07373c00b671
       BASELINE: c6a8d5f5f1b33bdfb5a7730c7b090f8c91e34ed4
       BASELINE_TREE: 9b64972041c22fb6e0f45bf46b44abeca50d2496
       PRODUCT: 599cae522ac7602bf6ae3f6196f8696b95af584a
+      PR_HEAD_TREE: e95f6fdff3057f04584264d7dc3b49bd674dda9b
       PRODUCT_TREE: 8961b1110f425bbdee25482451a4318116cbe5cb
       FIXTURE_DIR: scripts/ci/rust/fixtures/6070
       CLI_FEATURES: ocr,heic,xberg/bundle-tessdata-eng
@@ -31,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Require exact candidate and main
@@ -39,8 +42,22 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$BASELINE"
+          test "$(git rev-parse HEAD^)" = "$PRIOR_PROOF"
+          test "$(git rev-parse "$PRIOR_PROOF^{tree}")" = "$PRIOR_PROOF_TREE"
+          test "$(git rev-parse "$PRIOR_PROOF^")" = "$BASELINE"
           test "$(git rev-parse "$BASELINE^{tree}")" = "$BASELINE_TREE"
+          test "$(git diff --name-only "$PRIOR_PROOF" HEAD)" = .github/workflows/ci-rust.yaml
+          git fetch --no-tags --depth=1 origin "$PRODUCT"
+          test "$(git rev-parse FETCH_HEAD)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PR_HEAD_TREE"
+          for path in \
+            crates/xberg/src/extractors/pdf/outline_ocr.rs \
+            crates/xberg/src/extractors/pdf/outline_ocr/uncovered.rs \
+            crates/xberg/src/extractors/pdf/outline_ocr/uncovered/row_matching_tests.rs \
+            crates/xberg/src/extractors/pdf/outline_ocr/uncovered_tests.rs \
+            crates/xberg/src/extractors/pdf/outline_ocr/uncovered_tests/short_cell_tests.rs; do
+            test "$(git rev-parse "HEAD:$path")" = "$(git rev-parse "$PRODUCT:$path")"
+          done
           diff -u <(cat <<'PATHS'
           .github/workflows/ci-rust.yaml
           crates/xberg/src/extractors/pdf/outline_ocr.rs
@@ -174,7 +191,8 @@ jobs:
             grep -q "^test .*::${name} \.\.\. ok$" "$unit"
           done
 
-      - name: Report routing, recognition and Force parity for twenty reads
+      - name: Collect twenty reads and report routing, parity and numeric findings
+        id: observations
         if: always() && steps.cli.outcome == 'success' && steps.tessdata.outcome == 'success'
         shell: bash
         run: |
@@ -233,7 +251,8 @@ jobs:
                   digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
                   observations[case, role, mode] = (labels, numbers, digest)
                   absent = role == "baseline" and mode == "auto" and baseline_misses
-                  route_ok = method == "native" if absent else method in ("ocr", "mixed")
+                  expected_method = "native" if absent else "ocr" if mode == "force" or not typed else "mixed"
+                  route_ok = method == expected_method
                   label_ok = labels == int(typed)
                   numeric_ok = not numbers if absent else numbers in (expected, permitted)
                   failures["route_or_label"] += int(not (route_ok and label_ok))
@@ -283,15 +302,34 @@ jobs:
                   failures["established_auto_control"] += int(not parity)
                   print(f"fixture={case} established_auto_number_label_unchanged={parity}")
 
-          ruled_auto = observations.get(("table_typed", "candidate", "auto"))
-          ruled_force = observations.get(("table_typed", "candidate", "force"))
-          ruled_parity = equal(ruled_auto, ruled_force, text=True)
-          print(f"fixture=table_typed exact_candidate_auto_force_text_number_label={ruled_parity}")
+          for case, (scale, _, baseline_misses) in cases.items():
+              if not baseline_misses:
+                  continue
+              auto = observations.get((case, "candidate", "auto"))
+              force = observations.get((case, "candidate", "force"))
+              token_parity = equal(auto, force, text=False)
+              text_parity = equal(auto, force, text=True)
+              expected = Counter((101 + index * 27) * scale for index in range(32))
+              permitted = expected.copy()
+              if scale == 1:
+                  permitted -= Counter({722: 1})
+                  permitted[122] += 1
+              minimum_matches = (expected & permitted).total()
+              source_witness = auto is not None and (auto[1] & expected).total() >= minimum_matches
+              failures["new_auto_force_parity"] += int(
+                  not (token_parity and source_witness and (case != "table_typed" or text_parity))
+              )
+              print(
+                  f"fixture={case} exact_candidate_auto_force_number_label={token_parity} "
+                  f"exact_candidate_auto_force_text={text_parity} source_value_witness={source_witness}"
+              )
+
           complete = len(observations) == 20
           route_pass = complete and failures["route_or_label"] == 0
-          parity_pass = (
-              complete and ruled_parity and failures["force_text_number_label_parity"] == 0
+          parity_pass = complete and (
+              failures["force_text_number_label_parity"] == 0
               and failures["established_auto_control"] == 0
+              and failures["new_auto_force_parity"] == 0
           )
           numeric_pass = complete and failures["strict_numeric"] == 0
           summary = (
@@ -306,6 +344,42 @@ jobs:
           with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as report:
               report.write(summary + "\n\n")
               report.write("The original two-table observation has no pinned fixture and was not measured.\n")
-          if not (complete and route_pass and parity_pass and numeric_pass):
-              sys.exit(1)
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as outputs:
+              outputs.write(f"observed={len(observations)}\n")
+              outputs.write(f"route_pass={str(route_pass).lower()}\n")
+              outputs.write(f"parity_pass={str(parity_pass).lower()}\n")
+              outputs.write(f"numeric_pass={str(numeric_pass).lower()}\n")
+              outputs.write(f"numeric_failures={failures['strict_numeric']}\n")
           PY
+
+      - name: Require exact routing and paired token parity
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          OBSERVATIONS_OUTCOME: ${{ steps.observations.outcome }}
+          OBSERVED: ${{ steps.observations.outputs.observed }}
+          ROUTE_PASS: ${{ steps.observations.outputs.route_pass }}
+          PARITY_PASS: ${{ steps.observations.outputs.parity_pass }}
+        run: |
+          set -euo pipefail
+          test "$OBSERVATIONS_OUTCOME" = success
+          test "$OBSERVED" = 20
+          test "$ROUTE_PASS" = true
+          test "$PARITY_PASS" = true
+          printf 'strict_routing=pass paired_token_parity=pass observed=%s\n' "$OBSERVED"
+
+      - name: Require the original strict numeric oracle independently
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          OBSERVATIONS_OUTCOME: ${{ steps.observations.outcome }}
+          OBSERVED: ${{ steps.observations.outputs.observed }}
+          NUMERIC_PASS: ${{ steps.observations.outputs.numeric_pass }}
+          NUMERIC_FAILURES: ${{ steps.observations.outputs.numeric_failures }}
+        run: |
+          set -euo pipefail
+          test "$OBSERVATIONS_OUTCOME" = success
+          test "$OBSERVED" = 20
+          printf 'original_strict_numeric=%s failed_reads=%s observed=%s\n' "$NUMERIC_PASS" "$NUMERIC_FAILURES" "$OBSERVED"
+          test "$NUMERIC_PASS" = true
+          test "$NUMERIC_FAILURES" = 0
