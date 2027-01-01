@@ -66,6 +66,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
+      PRIOR_PROOF: d51267a5484983e104330aea5059cd516ccc03aa
       PARENT: 82882dc31b2e7b0213fd97a9233e5b31e12d2ca9
       BASE: 1f0d9fe8f47721e19b43947c9350a81141dceb62
       PRODUCT_TREE: b3a0cfd5e45d15e9355e6f5b94a3eff85fe7d89c
@@ -79,7 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           submodules: true
 
@@ -87,7 +88,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$PARENT"
+          test "$(git rev-parse HEAD^)" = "$PRIOR_PROOF"
+          test "$(git rev-parse "$PRIOR_PROOF^")" = "$PARENT"
+          test "$(git diff --name-only "$PRIOR_PROOF" HEAD)" = .github/workflows/ci-rust.yaml
           test "$(git rev-parse "$PARENT^")" = "$BASE"
           test "$(git rev-parse "$BASE^{tree}")" = 738cd3cc5baf8c8e2486bd1b6d690099f49fd033
           test "$(git ls-tree HEAD test_documents)" = $'160000 commit '"$CORPUS"$'\ttest_documents'
@@ -176,6 +179,21 @@ jobs:
           import sys
           from pathlib import Path
 
+          failure_patterns = {
+              "warnings_denied": r"(?m)^error: (?:unused |.* is never )|^\s*= note: .*\(-D warnings\)",
+              "linker": r"(?m)error: linking with|undefined reference|linker command failed",
+              "build_script": r"(?m)error: failed to run custom build command",
+              "signal": r"signal: [0-9]+|SIGKILL|SIGSEGV|SIGABRT",
+              "disk": r"No space left on device",
+              "dependency": r"(?m)error: (?:failed to get |failed to download |unable to update |the lock file )",
+              "cargo_compile": r"(?m)^error: could not compile ",
+              "test_started": r"(?m)^running 1 test$",
+              "test_panic": r"(?m)^thread .* panicked at ",
+          }
+          content = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          print("hardy_diagnostics " + " ".join(
+              f"{kind}={int(bool(re.search(pattern, content)))}" for kind, pattern in failure_patterns.items()
+          ))
           rows = {
               "detected": r"rtdetr=[01] formulas=[0-9]+",
               "selected": r"tesseract=[01] read_layout=[01]",
