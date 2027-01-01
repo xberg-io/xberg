@@ -1,6 +1,7 @@
 //! One `TJ` offset after every letter is letter spacing; what an offset adds to it is a word gap (#6197).
 
 use super::super::*;
+use super::extraction_and_rotation::create_test_font;
 use super::primary_page_text::page_text;
 
 /// `array` at 12pt reads as `text` in both word-boundary modes.
@@ -60,4 +61,25 @@ fn should_keep_the_word_gaps_of_arrays_that_are_not_letter_spaced() {
     );
     assert_text("(a) -130 (b) -190 (c) -260 (d) -350 (e)", "a b c d e");
     assert_text("(O) -150 (F) -150 (W)", "O F W");
+}
+
+/// The half-cell rule of a monospace face (#3550) judges the whole gap, not what is left past the spacing.
+#[test]
+fn should_keep_the_word_gaps_of_a_letter_spaced_monospace_line() {
+    let array = "(W) -150 (A) -150 (T) -150 (E) -150 (R) -400 (L) -150 (E) -150 (V) -150 (E) -150 (L)";
+    for mode in [WordBoundaryMode::Tiebreaker, WordBoundaryMode::Primary] {
+        let mut font = create_test_font();
+        font.widths = Some(vec![600.0; 95]);
+        font.first_char = Some(32);
+        font.last_char = Some(126);
+        let mut extractor = TextExtractor::with_config(TextExtractionConfig {
+            word_boundary_mode: mode,
+            ..Default::default()
+        });
+        extractor.add_font("F1".to_string(), font);
+        let stream = format!("BT /F1 12 Tf 20 170 Td [{array}] TJ");
+        let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
+        assert_eq!(text, "WATER LEVEL", "{mode:?}");
+    }
 }
