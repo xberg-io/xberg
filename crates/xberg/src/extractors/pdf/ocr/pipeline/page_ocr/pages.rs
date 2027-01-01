@@ -13,6 +13,12 @@ mod backend_failure;
 #[path = "pages/embedded_image_recovery.rs"]
 mod embedded_image_recovery;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+#[path = "pages/layout_page.rs"]
+mod layout_page;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+#[path = "pages/layout_paragraphs.rs"]
+mod layout_paragraphs;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 #[path = "pages/layout_read_frame.rs"]
 mod layout_read_frame;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -739,250 +745,71 @@ impl PageOcrContext<'_> {
 
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
         if ocr_result.ocr_internal_document.is_some() || !ocr_result.ocr_elements.is_empty() {
-            let detection = layout_detections.and_then(|detections| detections.get(page_idx));
-
-            let ocr_render_width = encoded_batch[offset].2;
-            let ocr_render_height = encoded_batch[offset].3;
-            let layout_read_frame::Frame {
-                read_raster: (ocr_layout_width, ocr_layout_height),
-                paragraph_scale: layout_paragraph_scale,
-                points_per_pixel,
-                render_detection: render_scaled_detection,
-                read_detection: ocr_scaled_detection,
-            } = layout_read_frame::prepare(
-                &ocr_result,
-                detection,
-                (ocr_render_width, ocr_render_height),
-                layout_read_frame::ParagraphScale {
-                    page_points: layout_page_points,
-                    detached: detached_paragraph_scale,
-                    points_per_pixel_override,
-                },
-                &mut ocr_page_heights[page_idx],
-                |height| ocr_points_per_pixel(lazy_pdf_render_state.as_ref(), page_idx, height),
-            );
-            let recognized_tables = layout_tables::recognize(
-                &ocr_result,
-                render_scaled_detection,
-                layout_tables::RasterInput {
-                    encoded: &encoded_batch[offset],
-                    batch_slice,
-                    offset,
-                },
+            let render_raster = (encoded_batch[offset].2, encoded_batch[offset].3);
+            let assembled = layout_page::process(layout_page::Input {
+                read: &ocr_result,
+                document: ocr_result.ocr_internal_document.as_ref(),
+                detection: layout_detections,
+                encoded: &encoded_batch[offset],
+                batch_slice,
+                offset,
                 config,
-                &mut tatr_model,
-                &mut backend_page_warnings,
-            )
+                page_idx,
+                page_number: document_page_number,
+                page_points: layout_page_points,
+                native_render: lazy_pdf_render_state.as_ref(),
+                has_xobject_document: xobject_document.is_some(),
+                detached_paragraph_scale,
+                page_turn: page_turns[page_idx],
+                page_rotation_override,
+                native_rotations: lazy_pdf_render_state
+                    .as_ref()
+                    .map(|(_, _, rotations)| rotations.as_slice()),
+                external_rotations: external_image_page_rotations,
+                page_height: &mut ocr_page_heights[page_idx],
+                tatr_model: &mut tatr_model,
+                warnings: &mut backend_page_warnings,
+                collected_tables: &mut collected_tables,
+                collected_grids: &mut collected_table_grids,
+                first_page_table: page_tables_from,
+                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                column_order: &mut reads.column_orders[offset],
+                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                engine_twin_candidate,
+                #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+                engine_twin_candidate: None,
+                #[cfg(feature = "pdf")]
+                primary_tables_have_page_boxes,
+                table_page_box,
+                fallback_needed: fallback.needed,
+                points_per_pixel_override,
+                margins: page_margins,
+            })
             .await?;
-            let recognition_added_no_table = layout_tables::place(
-                &recognized_tables,
-                &ocr_result,
-                layout_tables::Placement {
-                    raster: (ocr_render_width, ocr_render_height),
-                    native_page: lazy_pdf_render_state
-                        .as_ref()
-                        .map(|(pdf, _, _)| (pdf.as_ref(), page_idx)),
-                    has_xobject_document: xobject_document.is_some(),
-                    page_points: layout_page_points,
-                    document_page_number,
-                    first_page_table: page_tables_from,
-                    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                    engine_twin_candidate: engine_twin_candidate.filter(|_| !fallback.needed),
-                    #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
-                    engine_twin_candidate: None,
-                },
-                &mut collected_tables,
-                &mut collected_table_grids,
-            );
-
-            if let Some(ref ocr_doc) = ocr_result.ocr_internal_document {
-                let page_rotation_degrees = layout_read_frame::page_rotation(
-                    page_idx,
-                    page_rotation_override,
-                    lazy_pdf_render_state
-                        .as_ref()
-                        .map(|(_, _, rotations)| rotations.as_slice()),
-                    external_image_page_rotations,
-                );
+            if let Some(paragraphs) = assembled.paragraph {
+                margin_filter_complete = paragraphs.margin_filter_complete;
+                margin_filtered_content = paragraphs.margin_filtered_content;
                 #[cfg(all(
                     feature = "ocr",
                     feature = "layout-detection",
                     feature = "tokio-runtime",
                     not(target_arch = "wasm32")
                 ))]
-                let mut column_order = reads.column_orders[offset].take();
-                #[cfg(all(
-                    feature = "ocr",
-                    feature = "layout-detection",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
-                let mut ordered_early = false;
-                #[cfg(all(
-                    feature = "ocr",
-                    feature = "layout-detection",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
-                let mut order_lines = |lines: &[crate::pdf::structure::types::PdfParagraph]| {
-                    let cancel = config.runtime.cancel_token.as_ref();
-                    if page_rotation_degrees != 0
-                        || page_margins.top != 0.0
-                        || page_margins.bottom != 0.0
-                        || !recognized_tables.unrecognized_table_text.is_empty()
-                        || config
-                            .content_filter
-                            .as_ref()
-                            .is_some_and(|filter| filter.strip_repeating_text)
-                        || cancel.is_some_and(|token| token.is_cancelled() || token.time_limit_reached())
-                    {
-                        return None;
-                    }
-                    let order = column_order.as_ref()?.before_grouping(
-                        lines,
-                        &ocr_result,
-                        (ocr_layout_width, ocr_layout_height),
-                    )?;
-                    ordered_early = true;
-                    Some(order)
-                };
-                let mut assemble = |doc: &crate::types::internal::InternalDocument| {
-                    assemble_ocr_page_paragraphs(
-                        doc,
-                        ocr_layout_height,
-                        ocr_scaled_detection.as_ref(),
-                        points_per_pixel,
-                        page_rotation_degrees,
-                        #[cfg(all(
-                            feature = "ocr",
-                            feature = "layout-detection",
-                            feature = "tokio-runtime",
-                            not(target_arch = "wasm32")
-                        ))]
-                        Some(&mut order_lines),
-                        #[cfg(all(feature = "ocr", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
-                        None,
-                    )
-                };
-                // Layout regions and column orders are placed in the page raster, so a page with
-                // either keeps it. ~keep
-                let turned_frame = (page_turns[page_idx] == 180 && ocr_scaled_detection.is_none())
-                    .then_some((ocr_layout_width, ocr_layout_height));
-                #[cfg(all(
-                    feature = "ocr",
-                    feature = "layout-detection",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
-                let turned_frame = turned_frame.filter(|_| column_order.is_none());
-                let mut paragraphs = super::half_turn::paragraphs_read_upright(ocr_doc, turned_frame, assemble);
-                #[cfg(all(
-                    feature = "ocr",
-                    feature = "layout-detection",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
-                if ordered_early {
-                    let cancel = config.runtime.cancel_token.as_ref();
-                    if cancel.is_some_and(|token| token.is_cancelled()) {
-                        return Err(crate::XbergError::Cancelled.into());
-                    }
-                    // Reordering can change list detection, which is a gate for the
-                    // document-global pass that rebuilds paragraphs without layout hints.
-                    let mut original = assemble_ocr_page_paragraphs(
-                        ocr_doc,
-                        ocr_layout_height,
-                        ocr_scaled_detection.as_ref(),
-                        points_per_pixel,
-                        page_rotation_degrees,
-                        None,
-                    );
-                    if cancel.is_some_and(|token| token.is_cancelled()) {
-                        return Err(crate::XbergError::Cancelled.into());
-                    }
-                    if cancel.is_some_and(|token| token.time_limit_reached()) {
-                        paragraphs = original;
-                        super::column_retry::note_deadline(&mut backend_page_warnings, cancel);
-                    } else {
-                        ordered_layout_pages[page_idx] =
-                            original_ocr_layout_blocks_reconstruction(&mut original, config);
-                        column_lanes_by_page[page_idx] = column_order.as_mut().and_then(|order| order.lanes.take());
-                    }
-                    column_order = None;
-                }
-                layout_tables::restore_rejected_text(
-                    &mut paragraphs,
-                    &recognized_tables,
-                    &ocr_result,
-                    &ocr_doc.ocr_word_lines,
-                    layout_tables::RejectedTextFrame {
-                        raster: (ocr_layout_width, ocr_layout_height),
-                        turned: turned_frame.is_some(),
-                        margins: page_margins,
-                    },
-                    config,
-                );
-                (margin_filter_complete, margin_filtered_content) =
-                    paragraph_filtering::filter(&mut paragraphs, config, ocr_layout_height as f32, page_margins);
-
-                #[cfg(all(
-                    feature = "ocr",
-                    feature = "layout-detection",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
-                if let Some(order) = column_order
-                    && recognized_tables.unrecognized_table_text.is_empty()
                 {
-                    let cancel = config.runtime.cancel_token.as_ref();
-                    let reordered = cancel
-                        .is_none_or(|token| !token.is_cancelled() && !token.time_limit_reached())
-                        .then(|| order.reorder(&paragraphs, &ocr_result, (ocr_layout_width, ocr_layout_height)))
-                        .flatten();
-                    if cancel.is_some_and(|token| token.is_cancelled()) {
-                        return Err(crate::XbergError::Cancelled.into());
-                    }
-                    if cancel.is_some_and(|token| token.time_limit_reached()) {
-                        let mut warnings = Vec::new();
-                        super::column_retry::note_deadline(&mut warnings, cancel);
-                        crate::core::diagnostics::dedup_extend_warnings(&mut backend_page_warnings, warnings);
-                    } else if let Some(reordered) = reordered {
-                        paragraphs = reordered;
-                    }
+                    ordered_layout_pages[page_idx] = paragraphs.ordered_layout_page;
+                    column_lanes_by_page[page_idx] = paragraphs.column_lanes;
                 }
-
-                tracing::debug!(
-                    page = document_page_number,
-                    paragraphs = paragraphs.len(),
-                    raw_content_len = ocr_result.content.len(),
-                    "OCR page layout classification complete"
-                );
-
-                let publication = layout_read_frame::paragraphs_for_publication(
-                    paragraphs,
-                    (ocr_layout_width, ocr_layout_height),
-                    layout_paragraph_scale,
-                    &mut ocr_page_heights[page_idx],
-                );
-                paragraph_rasters[page_idx] = publication.raster;
-                if primary_tables_have_page_boxes
-                    && !fallback.needed
-                    && ocr_scaled_detection.is_none()
-                    && publication.raster.is_some()
-                    && recognition_added_no_table
-                {
-                    sideways_table_page_boxes[page_idx] = table_page_box;
+                paragraph_rasters[page_idx] = paragraphs.raster;
+                #[cfg(feature = "pdf")]
+                if let Some(page_box) = assembled.sideways_table_page_box {
+                    sideways_table_page_boxes[page_idx] = Some(page_box);
                 }
-                all_page_paragraphs[page_idx] = Some(publication.paragraphs);
+                all_page_paragraphs[page_idx] = Some(paragraphs.paragraphs);
                 detached_page_scales[page_idx] = detached_paragraph_scale;
-                page_ocr_scales[page_idx] = publication.ocr_scale.or_else(|| {
-                    run_page_ocr_scale(
-                        lazy_pdf_render_state.as_ref(),
-                        page_idx,
-                        (ocr_render_width, ocr_render_height),
-                    )
-                });
-                pages_text_claimed_by_tables[page_idx] = ocr_doc.ocr_text_claimed_by_tables;
+                page_ocr_scales[page_idx] = paragraphs
+                    .ocr_scale
+                    .or_else(|| run_page_ocr_scale(lazy_pdf_render_state.as_ref(), page_idx, render_raster));
+                pages_text_claimed_by_tables[page_idx] = paragraphs.text_claimed_by_tables;
             }
         }
 

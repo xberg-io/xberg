@@ -87,6 +87,7 @@
     "crates/xberg/src/extractors/ppt": "own",
     "crates/xberg/src/extractors/pptx": "own",
     "crates/xberg/src/extractors/pst": "own",
+    "crates/xberg/src/extractors/publisher": "own",
     "crates/xberg/src/extractors/rst": "own",
     "crates/xberg/src/extractors/rtf": "own",
     "crates/xberg/src/extractors/shapefile": "own",
@@ -98,6 +99,7 @@
     "crates/xberg/src/extractors/typst": "own",
     "crates/xberg/src/extractors/vtt": "own",
     "crates/xberg/src/extractors/wordperfect": "own",
+    "crates/xberg/src/extractors/works": "own",
     "crates/xberg/src/extractors/xml": "own"
   }
 }
