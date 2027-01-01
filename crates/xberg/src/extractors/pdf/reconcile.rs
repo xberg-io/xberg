@@ -1040,7 +1040,21 @@ fn attach_unrepresented_content(
     let allow_table_injection =
         document_is_structured || config.output_format != crate::core::config::OutputFormat::Plain;
     // The read of an added page brings only its own tables into the flat text. ~keep
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
+    let disjoint_forced_tables = if routing.structure_omits_native_text {
+        attach_tables_of_unread_pages(doc, tables);
+        None
+    } else if config.ocr_mode.forces_all()
+        && selected.origin == PdfDocumentOrigin::Ocr
+        && ocr_tables.every_table
+        && !doc.tables.is_empty()
+    {
+        Some(tables)
+    } else {
+        attach_unrepresented_tables(doc, tables);
+        None
+    };
+    #[cfg(all(feature = "ocr", not(feature = "ocr-pipeline")))]
     if routing.structure_omits_native_text {
         attach_tables_of_unread_pages(doc, tables);
     } else {
@@ -1101,6 +1115,12 @@ fn attach_unrepresented_content(
     #[cfg(not(feature = "ocr-pipeline"))]
     let withheld = ahash::AHashSet::new();
     inject_unrepresented_table_elements(doc, allow_table_injection, &withheld, table_source);
+    // Forced OCR owns the rendered stream. Publish retained native grids from its other
+    // pages in the typed inventory only, without turning them into a second text source.
+    #[cfg(feature = "ocr-pipeline")]
+    if let Some(tables) = disjoint_forced_tables {
+        attach_tables_of_unread_pages(doc, tables);
+    }
 }
 
 /// Attaches images, page rasters, annotations, links, embedded files, pages, OCR elements, formulas
