@@ -115,9 +115,6 @@ go = "struct"
 java = "record"
 csharp = "record"
 
-[workspace.targets]
-mac_intel = false
-
 [workspace.generate]
 bindings = true
 errors = true
@@ -1695,14 +1692,10 @@ default_features = false
 [crates.node]
 u64_as_bigint = true
 package_name = "@xberg-io/xberg"
-# Intel macOS (darwin-x64) is dropped: Microsoft ships no x86_64-macOS ONNX
-# Runtime prebuilt, so CI provisions ORT via Homebrew, whose bottle links a
-# non-relocatable abseil closure that cannot be vendored into a portable .node.
-# Intel Mac users run the arm64 binding under Rosetta or use the WASM package. ~keep
 # Windows ARM64 (win32-arm64-msvc) is dropped for parity: no other xberg binding
 # ships Windows on ARM64 (every native build targets x86_64-pc-windows-msvc only),
 # so the target is excluded rather than leaving a declared-but-unbuilt sub-package. ~keep
-exclude_platforms = ["darwin-x64", "win32-arm64-msvc"]
+exclude_platforms = ["win32-arm64-msvc"]
 exclude_types = ["StreamReader"]
 exclude_functions = ["calculate_quality_score", "count_tokens", "embed_sparse", "embed_sparse_async"]
 

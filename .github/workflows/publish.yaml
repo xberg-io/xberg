@@ -1303,8 +1303,6 @@ jobs:
       matrix:
         include:
           - { os: macos-26, target: aarch64-apple-darwin }
-          # x86_64-apple-darwin (Intel macOS) is not shipped. Kept in
-          # sync with alef's [crates.node].exclude_platforms=["darwin-x64"]. ~keep
           - { os: windows-2022, target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v7
