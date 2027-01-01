@@ -6,13 +6,11 @@
 | 11001100 | (2) | 11100110 | (3) |
 | 11011000 | (2) | 10110010 | (2) |
 
-(processing) ν<sub>*0*</sub> *= 4;* ν<sub>*1*</sub> *= 9;* ν<sub>*2*</sub> *= 3;* ν<sub>*4*</sub> *= 0;* χ<sup>*2*</sup> *= 4.882457* (output) *P-value = 0.180609* (conclusion)
+(processing) ν<sub>*0*</sub> *= 4;* ν<sub>*1*</sub> *= 9;* ν<sub>*2*</sub> *= 3;* ν<sub>*4*</sub> *= 0;* χ<sup>*2*</sup> *= 4.882457* (output) *P-value = 0.180609* (conclusion) Since the *P-value* is ≥ 0.01, accept the sequence as random.
 
 ## 2.5 Binary Matrix Rank Test
 
 ## 2.5.1 Test Purpose
-
-Since the *P-value* is ≥ 0.01, accept the sequence as random.
 
 The focus of the test is the rank of disjoint sub-matrices of the entire sequence. The purpose of this test is to check for linear dependence among fixed length substrings of the original sequence. Note that this test also appears in the DIEHARD battery of tests [7].
 

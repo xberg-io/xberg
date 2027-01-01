@@ -18,12 +18,10 @@
 
 be expressed as
 
-ˆ ˆ ˆ (5.1) `\alpha_{F}f_{j-1}+f`${}&#95;{j}+\alpha_{F}f_{j+1}=\frac{X_{a_{n}}^{N}}{n=0}&#95;{2}(f_{j+n}+f_{j-n})$
-
-where $f_{j}$ denotes the given value at point j, and $f_{j}$ˆ denotes the value after filtering. The most natural formulation of the problem involves the transfer function associated with the equation (5.1).
+ˆ ˆ ˆ (5.1) `\alpha_{F}f_{j-1}+f`${}&#95;{j}+\alpha_{F}f_{j+1}=\frac{\sum_{a_{n}}^{N}}{n=0}&#95;{2}(f_{j+n}+f_{j-n})$ ˆ where $f_{j}$ denotes the given value at point j, and $f_{j}$ denotes the value after filtering. The most natural formulation of the problem involves the transfer function associated with the equation (5.1).
 
 $$
-P_{N}
+\sum_{N}
 $$
 
 (5.2)

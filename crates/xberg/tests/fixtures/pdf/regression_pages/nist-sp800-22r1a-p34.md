@@ -10,15 +10,13 @@ The probabilities for $M = Q = 32$ have been calculated and inserted into the te
 
 ## 2.5.8 Example
 
-(input) (input) $n = 100000, M = Q = 32 ε$ = the first 100,000 binary digits in the expansion of *e* (NOTE: 672 BITS WERE DISCARDED.) (processing) (processing) (processing) (output) (conclusion)
+(input) ε = the first 100,000 binary digits in the expansion of *e* (input) $n = 100000, M = Q = 32$ (NOTE: 672 BITS WERE DISCARDED.) (processing) $N = 97$ (processing) *F*<sub>*M*</sub> = 23, *F*<sub>*M-1*</sub> = 60, N – F<sub>M</sub> – *F*<sub>*M-1*</sub>= 14
 
-## 2.6.1 Test Purpose
-
-$N = 97$ *F*<sub>*M*</sub> = 23, *F*<sub>*M-1*</sub> = 60, N – F<sub>M</sub> – *F*<sub>*M-1*</sub>= 14
-
-$χ^{2} = 1.2619656$ *P-value* = 0.532069 Since *P-value* ≥ *0.01*, accept the sequence as random.
+(processing) $χ^{2} = 1.2619656$ (output) *P-value* = 0.532069 (conclusion) Since *P-value* ≥ *0.01*, accept the sequence as random.
 
 ## 2.6 Discrete Fourier Transform (Spectral) Test
+
+## 2.6.1 Test Purpose
 
 The focus of this test is the peak heights in the Discrete Fourier Transform of the sequence. The purpose of this test is to detect periodic features (i.e., repetitive patterns that are near each other) in the tested sequence that would indicate a deviation from the assumption of randomness. The intention is to detect whether the number of peaks exceeding the 95 % threshold is significantly different than 5 %.
 

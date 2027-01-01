@@ -5,21 +5,15 @@
 - [3] D. E. Knuth (1998), The Art of Computer Programming. Vol. 2, 3rd ed. Reading: Addison- Wesley, Inc., pp. 61-80.
 - [4] A. J. Menezes, P. C. van Oorschot, and S. A. Vanstone (1997), Handbook of Applied Cryptography. Boca Raton, FL: CRC Press, p. 181.
 
-*Y*<sub>*i*</sub>( *m*) =( ε<sub>*i*</sub>
+# 3.12 Approximate Entropy Test
 
-## 3.12 Approximate Entropy Test
+Approximate entropy characteristics [1] are based on repeating patterns in the string. If *Y*<sub>*i*</sub>( *m*) =( ε<sub>*i*</sub>,…,ε<sub>*i*</sub> <sub>+ *m*</sub> <sub>−1</sub>)<sup>, set</sup>
 
-,…,ε<sub>*i*</sub> <sub>+ *m*</sub> <sub>−1</sub>
-
-# ), set
-
-1
-
-*C*<sub>*i*</sub><sup>*m*</sup> = *n* +1− *m* and
-
-Approximate entropy characteristics [1] are based on repeating patterns in the string. If \#{*j* :1≤ $j < n$ − *m*,*Y*<sub>*j*</sub>
+1 *C*<sub>*i*</sub><sup>*m*</sup> = \#{*j* :1≤ $j < n$ − *m*,*Y*<sub>*j*</sub>
 
 ( *m* ) = *Y*<sub>*i*</sub>( *m*) }= π<sub>*l*</sub>
+
+*n* +1− *m* and
 
 *n* +1− *m*
 
@@ -29,13 +23,11 @@ Approximate entropy characteristics [1] are based on repeating patterns in the s
 
 *i* +1
 
-*C*<sub>*i*</sub><sup>*m*</sup> is the relative frequency of occurrences of the pattern *Y*<sub>*i*</sub>(*m*) in the string, and -Φ<sup>(*m*</sup><sup>)</sup>
+*C*<sub>*i*</sub><sup>*m*</sup> is the relative frequency of occurrences of the pattern *Y*<sub>*i*</sub>(*m*) in the string, and -Φ<sup>(*m*</sup><sup>)</sup> is the entropy of
 
 the empirical distribution arising on the set of all 2<sup>*m*</sup> possible patterns of length *m*,
 
 2<sup>*m*</sup>
-
-is the entropy of
 
 Φ<sup>( *m*</sup> <sup>)</sup> = ∑<sup>π</sup><sub>*l*</sub>logπ<sub>*l*</sub> ,
 

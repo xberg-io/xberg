@@ -1,8 +1,10 @@
 [VII : 147] ADDITIONAL THEOREMS IN THE CALCULUS 322
 
-the corresponding formula for cos(x + h), and similar formulae involving powers of h extending up to $h^{2n+1}.$ than m, then
+the corresponding formula for cos(x + h), and similar formulae involving powers of h extending up to $h^{2n+1}.$
 
-4. Show that if m is a positive integer, and n a positive integer not greater
+4. Show that if m is a positive integer, and n a positive integer not greater than m, then
+   
+   ( ) ( ) ( )
 
 $$
 (x+h)^{m}=x^{m}+\frac{m}{1}x^{m-1}h+\cdot\cdot\cdot+\frac{m}{n-1}x^{m-n+1}h^{n-1}+\frac{m}{n}(x+\theta_{n}h)^{m-n}h^{n}.

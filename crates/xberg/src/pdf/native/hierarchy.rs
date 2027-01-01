@@ -22,6 +22,7 @@ use super::span_geometry::{
 use crate::pdf::error::Result;
 use crate::pdf::hierarchy::SegmentData;
 
+mod full_width_lines;
 mod reading_order_memo;
 mod repeated_header_columns;
 mod rows;
@@ -444,18 +445,19 @@ fn select_page_column_order(
         return PageColumnOrder::Row;
     }
     let body: Vec<_> = usable
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|span| span.bbox.width <= content_width * COLUMN_BRIDGE_FRACTION)
         .collect();
     let gutter = detect_gutter_x(&body);
     let gutter_x = gutter.unwrap_or((content_min + content_max) * 0.5);
-    let left = side_support(
+    let mut left = side_support(
         body.iter()
             .copied()
             .filter(|span| span.bbox.right() <= gutter_x)
             .collect(),
     );
-    let right = side_support(body.iter().copied().filter(|span| span.bbox.x >= gutter_x).collect());
+    let mut right = side_support(body.iter().copied().filter(|span| span.bbox.x >= gutter_x).collect());
     if !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y)) {
         return PageColumnOrder::Row;
     }
@@ -473,6 +475,10 @@ fn select_page_column_order(
             }
             tracing::trace!(target: "xberg::pdf::column_split", "middle prose has an independent column on both sides");
             return PageColumnOrder::FlankedMiddle;
+        }
+        full_width_lines::drop_support_from_full_width_lines(&usable, &mut left, &mut right);
+        if !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y)) {
+            return PageColumnOrder::Row;
         }
     }
     PageColumnOrder::Column

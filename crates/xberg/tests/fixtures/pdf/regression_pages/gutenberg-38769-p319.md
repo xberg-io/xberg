@@ -14,11 +14,13 @@ P
 
 P<sub>0</sub>
 
+P R
+
 ′
 
-O N<sub>1</sub> N N Fig. 44.
+O N<sub>1</sub> N N Fig. 44a.
 
-P R Fig. 44a.
+Fig. 44.
 
 The reader is of course familiar with the idea of an 'area', and in particular with that of an area such as $ONPP_{0}$. This idea we shall at present take for granted. It is indeed one which needs and has received the most careful mathematical analysis: later on we shall return to it and explain precisely what is meant by ascribing an 'area' to such a region of space as $ONPP_{0}$. For the present we shall simply assume that any such region has associated with it a definite positive number ($ONPP_{0}$) which we call its area, and that these areas possess the obvious properties indicated by common sense, e.g. that
 

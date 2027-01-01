@@ -1,6 +1,6 @@
 [IX : 212] THE LOGARITHMIC AND EXPONENTIAL FUNCTIONS 474
 
-7. Sum the series $\frac{P^{\infty}}{0}P_{r}(n)\frac{x^{n}}{n!}$ , where $P_{r}(n)$ is a polynomial of degree r in n.
+7. Sum the series $\frac{\sum^{\infty}}{0}P_{r}(n)\frac{x^{n}}{n!}$ , where $P_{r}(n)$ is a polynomial of degree r in n.
 
 [We can express $P_{r}(n)$ in the form
 
@@ -11,27 +11,25 @@ $$
 and
 
 $$
-{}^{X^{\infty}}P_{r}(n)\frac{x^{n}}{n!}=A_{0}\frac{X_{x}^{\infty}{}^{n}}{n!}+A_{1}{}^{X^{\infty}}\frac{x^{n}}{(n-1)!}+\cdot\cdot\cdot+A_{r}^{X^{\infty}}
-$$
-
-0 0
-
-$$
 x^{n}
+$$
+
+$$
+{}^{\sum^{\infty}}P_{r}(n)\frac{x^{n}}{n!}=A_{0}\frac{\sum_{x}^{\infty}{}^{n}}{n!}+A_{1}{}^{\sum^{\infty}}\frac{x^{n}}{(n-1)!}+\cdot\cdot\cdot+A_{r}^{\sum^{\infty}}
 $$
 
 $$
 {}_{r}(n-r)!
 $$
 
-1
+0 0 1
 
 $$=(A_{0}+A_{1}x+A_{2}x^{2}+\cdot\cdot\cdot+A_{r}x^{r})e^{x}.&#93;$$
 
 8. Show that
 
 $$
-\frac{X_{n}^{\infty}{}^{3}}{n!}x^{n}=(x+3x^{2}+x^{3})e^{x},\frac{X_{n}^{\infty}{}^{4}}{n!}x^{n}=(x+7x^{2}+6x^{3}+x^{4})e^{x};
+\frac{\sum_{n}^{\infty}{}^{3}}{n!}x^{n}=(x+3x^{2}+x^{3})e^{x},\frac{\sum_{n}^{\infty}{}^{4}}{n!}x^{n}=(x+7x^{2}+6x^{3}+x^{4})e^{x};
 $$
 
 1 1
@@ -39,20 +37,24 @@ $$
 and that if $S_{n}=1^{3}+2^{3}+\cdot\cdot\cdot+n^{3}$ then
 
 $$
-{}^{X^{\infty}}S_{n}\frac{x^{n}}{n!}=\frac{1}{4}(4x+14x^{2}+8x^{3}+x^{4})e^{x}.
+{}^{\sum^{\infty}}S_{n}\frac{x^{n}}{n!}=\frac{1}{4}(4x+14x^{2}+8x^{3}+x^{4})e^{x}.
 $$
 
 1
 
-In particular the last series is equal to zero when $x = −2$. (Math. Trip. 1904.) P P P
+In particular the last series is equal to zero when $x = −2$. (Math. Trip. 1904.) ∑ ∑ ∑
 
 9. Prove that (n/n\!) = e, (n<sup>2</sup>/n\!) = 2e, (n<sup>3</sup>/n\!) = 5e, and that
 
-${}^{P}(n^{k}/n$\!), where k is any positive integer, is a positive integral multiple of e.
+${}^{\sum}(n^{k}/n$\!), where k is any positive integer, is a positive integral multiple of e.
 
-10. Prove that $\frac{P^{\infty}(n-1)x^{n}}{1}&#95;{(n+2)n!}=(x^{2}-3x+3)e^{x}+\frac{1}{2}x^{2}-3/x^{2}.$
+∞∑ (n − 1)x<sup>n</sup> { }
 
-[Multiply numerator and denominator by n + 1, and proceed as in Ex. 7.]
+1 2
+
+10. Prove that = (x<sup>2</sup> − 3x + 3)e<sup>x</sup> + x<sup>2</sup> − 3 /x . 2 1
+
+(n + 2)n\! [Multiply numerator and denominator by n + 1, and proceed as in Ex. 7.]
 
 11. Determine a, b, c so that $\\{(x+a)e^{x}+(bx+c)\\}/x^{3}$ tends to a limit as $$bx+c.$$ x → 0, evaluate the limit, and draw the graph of the function $e^{x}+$ $$x+a$$
 12. Draw the graphs of 1 $+x,1+x+\frac{1}{2}x^{2},1+x+\frac{1}{2}x^{2}+\frac{1}{6}x^{3}$, and compare them with that of $e^{x}.$
