@@ -1,59 +1,177 @@
-name: CI Rust
+name: Verify NACA hidden layer and OCR number ownership
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed workflow and exact projected NACA test tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  focused:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6214-e855-naca'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE: e8556b2969f914c9644db6442ad1ca16877cbfb3
+      PRODUCT_TREE: f468e48294dcc4e206d1df7d217e304d2c3880c6
+      NACA: crates/xberg/tests/pdf_all_pages_native_preservation_2768/acceptance_controls.rs
+      BASE_BLOB: 710750bee91c806d5bcdfba13bb75d87f8994b44
+      COUNT_ONLY_BLOB: 0b8c55456878981d4f34cd2604e8556983c42568
+      NACA_BLOB: deff0ab78ad20c3d1db39510c1fdcf18db4c6d4b
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_REQUIRE_TESSDATA: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require only the signed NACA projection and workflow
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          workflow=.github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git rev-parse "$BASE:$NACA")" = "$BASE_BLOB"
+          test "$(git rev-parse "HEAD:$NACA")" = "$NACA_BLOB"
+          test "$(git hash-object "$NACA")" = "$NACA_BLOB"
+          diff -u <(printf '%s\n' "$workflow" "$NACA" | sort) \
+            <(git diff --name-only "$BASE" HEAD | sort)
+          idx="$RUNNER_TEMP/6214-proof.index"
+          blob=$(git rev-parse "$BASE:$workflow")
+          GIT_INDEX_FILE="$idx" git read-tree HEAD
+          GIT_INDEX_FILE="$idx" git update-index --cacheinfo "100644,$blob,$workflow"
+          test "$(GIT_INDEX_FILE="$idx" git write-tree)" = "$PRODUCT_TREE"
+          printf 'signed_head=%s product_tree=%s naca_blob=%s\n' "$GITHUB_SHA" "$PRODUCT_TREE" "$NACA_BLOB"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: pdf/regression_pages/nasa-naca-report-1135-p25.pdf
+
+      - name: Verify the exact public NASA fixture
+        run: |
+          set -euo pipefail
+          file=test_documents/pdf/regression_pages/nasa-naca-report-1135-p25.pdf
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          test "$(wc -c < "$file")" -eq 135006
+          printf '%s  %s\n' 1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0 "$file" |
+            sha256sum --check
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - uses: ./.github/actions/setup-onnx-runtime
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Run the unchanged candidate and both historical controls
+        run: |
+          set -euo pipefail
+          umask 077
+          TESSDATA_PREFIX="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/test-tessdata")"
+          export TESSDATA_PREFIX
+          results=$(mktemp -d "$RUNNER_TEMP/6214-naca.XXXXXX")
+          selector=acceptance_controls::naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read
+          restore_candidate() {
+            git show "HEAD:$NACA" > "$NACA"
+          }
+          trap restore_candidate EXIT
+          run_case() {
+            local phase=$1 expected_blob=$2 rc=0
+            test "$(git hash-object "$NACA")" = "$expected_blob"
+            cp "$NACA" "$results/$phase.rs"
+            cargo test --locked -p xberg --features full,bundle-tessdata-eng \
+              --test pdf_all_pages_native_preservation_2768 -- \
+              --exact "$selector" --test-threads=1 > "$results/$phase.log" 2>&1 || rc=$?
+            printf '%s\n' "$rc" > "$results/$phase.exit"
+          }
+          run_case naca-new "$NACA_BLOB"
+          git show "$BASE:$NACA" > "$NACA"
+          run_case naca-old "$BASE_BLOB"
+          old='assert_eq!(native.content.split_whitespace().count(), 1123);'
+          test "$(grep -Fxc "    $old" "$NACA")" = 1
+          sed -i "s/$old/assert_eq!(native.content.split_whitespace().count(), 1209);/" "$NACA"
+          run_case naca-count "$COUNT_ONLY_BLOB"
+          restore_candidate
+          test "$(git hash-object "$NACA")" = "$NACA_BLOB"
+          git diff --quiet
+          trap - EXIT
+
+          python3 - "$results" "$selector" "$NACA" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          results, selector, test_file = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+          expected = {"naca-old": 101, "naca-count": 101, "naca-new": 0}
+          all_qualified = True
+          for phase, want in expected.items():
+              lines = (results / f"{phase}.log").read_text(errors="replace").splitlines()
+              authored = (results / f"{phase}.rs").read_text().splitlines()
+              rc = int((results / f"{phase}.exit").read_text())
+              collected = lines.count("running 1 test") == 1
+              status = "ok" if want == 0 else "FAILED"
+              named = lines.count(f"test {selector} ... {status}") == 1
+              compiler_codes = sorted({match[1] for line in lines if (match := re.fullmatch(r"error\[(E\d{4})\]: .*", line))})
+              panics = [(i, match) for i, line in enumerate(lines) if (match := re.fullmatch(
+                  rf"thread '{re.escape(selector)}'(?: \(\d+\))? panicked at {re.escape(test_file)}:(\d+):(\d+):", line
+              ))]
+              witness = "no_panic" if rc == 0 else "unclassified_failure"
+              if len(panics) == 1:
+                  i, panic = panics[0]
+                  source_line = int(panic[1])
+                  assertion = authored[source_line - 1].strip() if 1 <= source_line <= len(authored) else ""
+                  # Record the checked-in assertion and safe scalars, never the dynamic corpus payload.
+                  if assertion.startswith(("assert!(", "assert_eq!(")):
+                      print(f"phase={phase} assertion_at={test_file}:{source_line}:{panic[2]} source={assertion}")
+                  else:
+                      print(f"phase={phase} panic_at={test_file}:{source_line}:{panic[2]}")
+                  left = re.fullmatch(r"\s*left: (\d{1,5})", lines[i + 2]) if i + 2 < len(lines) else None
+                  right = re.fullmatch(r"\s*right: (\d{1,5})", lines[i + 3]) if i + 3 < len(lines) else None
+                  if left and right:
+                      print(f"phase={phase} left={left[1]} right={right[1]}")
+                  if assertion == "assert_eq!(native.content.split_whitespace().count(), 1123);" and left and right and (left[1], right[1]) == ("1209", "1123"):
+                      witness = "native_count_1209_vs_1123"
+                  if assertion == 'assert!(foreign.is_empty(), "{foreign:?}");' and i + 1 < len(lines) and lines[i + 1] == '["84"]':
+                      witness = "foreign_only_84"
+              wanted_witness = {"naca-old": "native_count_1209_vs_1123", "naca-count": "foreign_only_84", "naca-new": "no_panic"}
+              good = collected and named and rc == want and not compiler_codes and witness == wanted_witness[phase]
+              all_qualified &= good
+              print(f"phase={phase} selector={selector} exit={rc} collected={int(collected)} named={int(named)} "
+                    f"witness={witness} compiler_codes={','.join(compiler_codes) or 'none'} qualified={int(good)}")
+          if not all_qualified:
+              sys.exit("one or more exact NACA outcomes lack the required witness")
+          PY
