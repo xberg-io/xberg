@@ -79,11 +79,21 @@ fn exhaustive_rows(mut marks: Vec<Mark>) -> (Vec<Row>, usize) {
         if let Some((index, _)) = best {
             let row = &mut rows[index];
             let right = row.last.x1.max(mark.x1);
+            row.bounds = Mark {
+                x0: row.bounds.x0.min(mark.x0),
+                y0: row.bounds.y0.min(mark.y0),
+                x1: row.bounds.x1.max(mark.x1),
+                y1: row.bounds.y1.max(mark.y1),
+            };
             row.last = Mark { x1: right, ..mark };
             row.count += 1;
         } else {
             open.push(rows.len());
-            rows.push(Row { last: mark, count: 1 });
+            rows.push(Row {
+                last: mark,
+                bounds: mark,
+                count: 1,
+            });
         }
     }
     (rows, checked)

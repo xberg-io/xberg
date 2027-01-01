@@ -59,8 +59,11 @@ additional_licenses = [
 user_owned = [
   # Keep the C example curated until Alef presents JSON results. ~keep
   "docs-site/src/snippets-generated/c/contract/embed_texts.md",
+  # Alef 1.2.0 prints the C# list object without its count. ~keep
+  "docs-site/src/snippets-generated/csharp/contract/api_find_unmarked_claims_cited_only.md",
   # Keep the Elixir example curated until Alef supports tagged result presentation. ~keep
   "docs-site/src/snippets-generated/elixir/contract/embed_texts.md",
+  "docs-site/src/snippets-generated/elixir/contract/config_embedding_plugin.md",
   # Keep these OneNote examples curated: Alef calls a function that `Xberg` does not export in
   # Elixir, and leaves out the `init()` call in WebAssembly. ~keep
   "docs-site/src/snippets-generated/elixir/format_specific/format_onenote.md",
@@ -68,6 +71,10 @@ user_owned = [
   "docs-site/src/snippets-generated/elixir/format_specific/format_parquet.md",
   # Keep the WebAssembly example curated until Alef initializes the module in examples. ~keep
   "docs-site/src/snippets-generated/wasm/format_specific/format_parquet.md",
+  # Alef 1.2.0 passes an array to PHP's typed extraction facade. ~keep
+  "docs-site/src/snippets-generated/php/contract/config_embedding_plugin.md",
+  # The Swift DoctorCheck DTO exposes properties, not RustBridge accessors. ~keep
+  "docs-site/src/snippets-generated/swift/contract/api_doctor_forced_ocr_with_ocr_disabled.md",
   "e2e/csharp/Xberg.E2eTests.csproj",
   "e2e/dart/pubspec.yaml",
   "e2e/go/go.mod",

@@ -39,6 +39,11 @@
 			"type": "equals",
 			"field": "checks[0].message",
 			"value": "ocr_mode forces OCR, but OCR is disabled"
+		},
+		{
+			"type": "equals",
+			"field": "checks[0].status",
+			"value": "fail"
 		}
 	]
 }

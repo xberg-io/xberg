@@ -1,0 +1,26 @@
+{
+	"id": "api_find_unmarked_claims_cited_only",
+	"category": "contract",
+	"description": "find_unmarked_claims excludes cited lines and their footnote definitions",
+	"docs": {
+		"topic": "contract",
+		"title": "find_unmarked_claims excludes cited lines and their footnote definitions",
+		"description": "find_unmarked_claims excludes cited lines and their footnote definitions. In Rust, install Xberg with `cargo add xberg --features markdown-footnotes`.",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"api",
+		"citation"
+	],
+	"call": "find_unmarked_claims",
+	"input": {
+		"markdown": "Snow is white.[^1]\n\n[^1]: Weather notes\n"
+	},
+	"assertions": [
+		{
+			"type": "count_equals",
+			"value": 0
+		}
+	]
+}
