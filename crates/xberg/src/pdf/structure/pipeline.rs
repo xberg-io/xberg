@@ -9136,8 +9136,14 @@ pub(crate) fn classify_wrap(left: &str, right: &str, witnesses: &HyphenWitnesses
     if is_cjk_char(last_letter) {
         return WrapHyphen::NotApplicable;
     }
+    let right_word = right.split_whitespace().next().unwrap_or("");
+    let has_lexical_evidence = || should_preserve_lexical_hyphen(stem_word, right_word, witnesses);
     if is_all_caps_word(stem_letters) && is_all_caps_word(right_letters) {
-        return compound;
+        return if has_lexical_evidence() {
+            WrapHyphen::KeepHyphen
+        } else {
+            compound
+        };
     }
     if !starts_lowercase_word(right_letters) {
         return WrapHyphen::NotApplicable;
@@ -9145,8 +9151,7 @@ pub(crate) fn classify_wrap(left: &str, right: &str, witnesses: &HyphenWitnesses
     if stem_letters.chars().count() < MIN_WRAPPED_STEM_LETTERS {
         return compound;
     }
-    let right_word = right.split_whitespace().next().unwrap_or("");
-    if !last_letter.is_lowercase() || should_preserve_lexical_hyphen(stem_word, right_word, witnesses) {
+    if !last_letter.is_lowercase() || has_lexical_evidence() {
         WrapHyphen::KeepHyphen
     } else {
         WrapHyphen::Weld
