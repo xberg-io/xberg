@@ -707,7 +707,11 @@ fn strings_are_words(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
 /// characters: a raised run of the same size comes down to it and does not lift the line away from its
 /// scripts. A script moves with its base, because its height above the base makes it a power or an index.
 pub(super) fn level_uneven_pieces(spans: &mut [xberg_native_pdf::layout::TextSpan]) {
-    if !is_fragmented_span_list(spans) || strings_are_words(spans) {
+    let fragmented = is_fragmented_span_list(spans);
+    if std::env::var_os("XBERG_PROOF_6145_CURVED_GEOMETRY").is_some() {
+        curved_label_proof::trace("structured", spans, fragmented);
+    }
+    if !fragmented || strings_are_words(spans) {
         return;
     }
     let bases = script_bases(spans);
@@ -4660,6 +4664,9 @@ fn extract_page_text_column_aware(
         .then(|| render_stepped_panel_text(doc, page_index, &page_text_data.spans))
         .flatten();
     let fragmented = is_fragmented_span_list(&page_text_data.spans);
+    if std::env::var_os("XBERG_PROOF_6145_CURVED_GEOMETRY").is_some() {
+        curved_label_proof::trace("native_text", &page_text_data.spans, fragmented);
+    }
     let mut text = if let Some(repaired) = panel_text {
         captioned(repaired, &page_text_data.spans)
     } else if let Some(layout_order) = options.layout_order.filter(|_| !fragmented) {
@@ -4668,6 +4675,10 @@ fn extract_page_text_column_aware(
         let (ordered_text, ordered) = layout_order(&page_text_data.spans, columns_reordered);
         captioned(ordered_text, &ordered)
     } else if let Some(repaired) = repair_rotated_spans(&page_text_data.spans) {
+        #[allow(clippy::print_stderr)]
+        if std::env::var_os("XBERG_PROOF_6145_CURVED_GEOMETRY").is_some() {
+            eprintln!("proof6145 route=native_text selected=constant_rotation_repair");
+        }
         captioned(repaired, &page_text_data.spans)
     } else if fragmented {
         tracing::debug!(
@@ -4759,6 +4770,9 @@ fn apply_text_cleanup(text: &str) -> Cow<'_, str> {
 
     cleaned
 }
+
+#[path = "text/curved_label_proof.rs"]
+mod curved_label_proof;
 
 #[path = "text/column_change.rs"]
 pub(crate) mod column_change;
