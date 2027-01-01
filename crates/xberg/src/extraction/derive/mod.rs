@@ -154,6 +154,24 @@ fn layout_table_position_key(table: &Table) -> Option<(u32, [u64; 4])> {
 /// asked. A step that changed the element or a table keeps the lines, so they print twice and are
 /// never lost. An element without a line left goes, and the relationships follow the elements. ~keep
 pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
+    #[cfg(feature = "pdf")]
+    let proof = doc.source_format == "pdf" && std::env::var_os("XBERG_PROOF_5993_OWNERSHIP").is_some();
+    #[cfg(feature = "pdf")]
+    #[allow(clippy::print_stderr)]
+    if proof {
+        for (index, element) in doc.elements.iter().enumerate() {
+            if matches!(element.kind, ElementKind::Table { .. }) {
+                continue;
+            }
+            let anchors = crate::pdf::structure::proof_5993_anchor_bits(&element.text);
+            if anchors != 0 {
+                eprintln!(
+                    "proof5993 stage=derive_input index={index} anchors={anchors} has_note={}",
+                    element.without_table_lines.is_some(),
+                );
+            }
+        }
+    }
     if doc.elements.iter().all(|element| element.without_table_lines.is_none()) {
         return;
     }
@@ -190,8 +208,20 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
         let Some(note) = doc.elements[index].without_table_lines.take() else {
             continue;
         };
+        #[cfg(feature = "pdf")]
+        #[allow(clippy::print_stderr)]
+        let trace = |reason: &str| {
+            if proof {
+                let anchors = crate::pdf::structure::proof_5993_anchor_bits(&note.with_lines);
+                if anchors != 0 {
+                    eprintln!("proof5993 stage=derive_note index={index} anchors={anchors} reason={reason}");
+                }
+            }
+        };
         let holds = |cells: &Vec<Vec<String>>| doc.tables.iter().any(|table| table.cells == *cells);
         if doc.elements[index].text != note.with_lines || !note.tables.iter().all(holds) {
+            #[cfg(feature = "pdf")]
+            trace("changed_text_or_missing_engine_owner");
             continue;
         }
         #[cfg(feature = "pdf")]
@@ -209,8 +239,11 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
                     && matching.next().is_none()
             })
         }) {
+            trace("missing_or_ambiguous_layout_owner");
             continue;
         }
+        #[cfg(feature = "pdf")]
+        trace("note_applied");
         let element = &mut doc.elements[index];
         match note.rest {
             Some(rest) => {

@@ -11,6 +11,7 @@ type SourceWord = (usize, usize, usize);
 
 /// A retained layout table can take a line only when it prints that positioned row's word
 /// occurrences in reading order. Another line using those same words leaves both copies. ~keep
+#[allow(clippy::print_stderr)]
 pub(super) fn printed_lines(
     paragraphs: &[PdfParagraph],
     tables: &[(&Table, TableTokenCoverage)],
@@ -28,37 +29,68 @@ pub(super) fn printed_lines(
     if source_entries == 0 || !within_work_limit(lines, tables.len(), source_entries) {
         return HashMap::new();
     }
+    let trace = std::env::var_os("XBERG_PROOF_5993_OWNERSHIP").is_some();
     let mut candidates = Vec::new();
     let mut body_occurrences = HashMap::<SourceWord, usize>::new();
     for (paragraph_index, (paragraph, texts)) in paragraphs.iter().zip(texts).enumerate() {
         for (line_index, (line, text)) in paragraph.lines.iter().zip(texts).enumerate() {
-            if line.baseline_y.is_none()
-                || !line_is_horizontal(line)
-                || line.segments.iter().any(|segment| {
-                    segment.vertical_writing
-                        || ![segment.x, segment.y, segment.width, segment.height]
-                            .into_iter()
-                            .all(f32::is_finite)
-                        || segment.width <= 0.0
-                        || segment.height <= 0.0
-                })
-            {
+            let anchors = if trace {
+                super::super::proof_5993_anchor_bits(text)
+            } else {
+                0
+            };
+            let baseline = line.baseline_y.is_some();
+            let horizontal = line_is_horizontal(line);
+            let segments = line.segments.iter().all(|segment| {
+                !segment.vertical_writing
+                    && [segment.x, segment.y, segment.width, segment.height]
+                        .into_iter()
+                        .all(f32::is_finite)
+                    && segment.width > 0.0
+                    && segment.height > 0.0
+            });
+            let receipt = |reason| {
+                if anchors != 0 {
+                    eprintln!(
+                        "proof5993_target stage=eligibility anchors={anchors} paragraph={paragraph_index} line={line_index} baseline={baseline} horizontal={horizontal} segments={segments} reason={reason}"
+                    );
+                }
+            };
+            if !baseline || !horizontal || !segments {
+                receipt("geometry");
                 continue;
             }
             let Some(rect) = positioned_line_rect(line) else {
+                receipt("rect");
                 continue;
             };
             let mut owners = tables
                 .iter()
                 .enumerate()
                 .filter(|(_, (table, _))| table.bounding_box.is_some_and(|bounds| contains(bounds, rect)));
-            let (Some((table_index, (table, _))), None) = (owners.next(), owners.next()) else {
+            let owner = owners.next();
+            let another = owners.next();
+            let (Some((table_index, (table, _))), None) = (owner, another) else {
+                receipt(if owner.is_none() { "outside" } else { "ambiguous_owner" });
+                if anchors != 0 {
+                    for (table_index, (table, _)) in tables.iter().enumerate() {
+                        if let Some(rows) = table.ocr_read.layout_words() {
+                            trace_target_window((anchors, paragraph_index, line_index, table_index), rows, rect, text);
+                        }
+                    }
+                }
                 continue;
             };
             let Some(rows) = table.ocr_read.layout_words() else {
+                receipt("no_source");
                 continue;
             };
+            receipt("entered");
+            if anchors != 0 {
+                trace_target_window((anchors, paragraph_index, line_index, table_index), rows, rect, text);
+            }
             let Some(words) = matching_source_words(rows, rect, text) else {
+                receipt("no_match");
                 continue;
             };
             let matched: Vec<_> = words.iter().map(|&(row, word)| (table_index, row, word)).collect();
@@ -66,24 +98,85 @@ pub(super) fn printed_lines(
                 *body_occurrences.entry(*occurrence).or_default() += 1;
             }
             let line_index = (paragraph_index, line_index);
-            if !must_keep(line_index)
-                && words_follow_segments(rows, &words, line)
-                && !overlaps_other_table(rows, &words, tables, table_index)
-            {
-                candidates.push((line_index, table_index, matched));
+            let fixed = must_keep(line_index);
+            let follows = (!fixed || anchors != 0) && words_follow_segments(rows, &words, line);
+            let other =
+                ((!fixed && follows) || anchors != 0) && overlaps_other_table(rows, &words, tables, table_index);
+            if anchors != 0 {
+                let (paragraph, line) = line_index;
+                eprintln!(
+                    "proof5993_target stage=match anchors={anchors} paragraph={paragraph} line={line} words={} must_keep={fixed} segments={follows} other_table={other}",
+                    matched.len(),
+                );
+            }
+            if !fixed && follows && !other {
+                candidates.push((line_index, table_index, matched, anchors));
             }
         }
     }
 
     candidates
         .into_iter()
-        .filter_map(|(line, table, words)| {
-            words
-                .iter()
-                .all(|word| body_occurrences[word] == 1)
-                .then_some((line, table))
+        .filter_map(|(line, table, words, anchors)| {
+            let duplicate = words.iter().any(|word| body_occurrences[word] != 1);
+            if anchors != 0 {
+                let (paragraph, line) = line;
+                eprintln!(
+                    "proof5993_target stage=claim anchors={anchors} paragraph={paragraph} line={line} duplicate={duplicate}"
+                );
+            }
+            (!duplicate).then_some((line, table))
         })
         .collect()
+}
+
+#[allow(clippy::print_stderr)]
+fn trace_target_window(
+    (anchors, paragraph, line, table): (u8, usize, usize, usize),
+    rows: &[Vec<LayoutOcrWord>],
+    (left, bottom, right, top): (f32, f32, f32, f32),
+    text: &str,
+) {
+    let [left, bottom, right, top] = [left, bottom, right, top].map(f64::from);
+    let mut placed = Vec::new();
+    let mut placed_rows = 0;
+    let mut single = 0;
+    for (row, entries) in rows.iter().enumerate() {
+        let start = placed.len();
+        placed.extend(entries.iter().filter_map(|entry| {
+            let bounds = entry.bounds;
+            ((left..=right).contains(&f64::midpoint(bounds.x0, bounds.x1))
+                && (bottom..=top).contains(&f64::midpoint(bounds.y0, bounds.y1)))
+            .then_some((row, entry))
+        }));
+        placed_rows += usize::from(placed.len() != start);
+        single += usize::from(
+            placed[start..]
+                .iter()
+                .map(|(_, entry)| entry.text.as_ref())
+                .eq(text.split_whitespace()),
+        );
+    }
+    let row_window = placed
+        .first()
+        .zip(placed.last())
+        .map_or(0, |(first, last)| last.0 - first.0 + 1);
+    let gaps = row_window.saturating_sub(placed_rows);
+    let invalid = placed.iter().filter(|(_, entry)| !valid_box(entry.bounds)).count();
+    placed.sort_by(|(_, a), (_, b)| a.bounds.x0.total_cmp(&b.bounds.x0));
+    let overlaps = placed
+        .windows(2)
+        .filter(|pair| pair[0].1.bounds.x1 > pair[1].1.bounds.x0)
+        .count();
+    let sequence = placed
+        .iter()
+        .map(|(_, entry)| entry.text.as_ref())
+        .eq(text.split_whitespace());
+    eprintln!(
+        "proof5993_target stage=window anchors={anchors} paragraph={paragraph} line={line} table={table} body_words={} placed={} rows={placed_rows} window={row_window} gaps={gaps} single={single} invalid={invalid} x_overlaps={overlaps} sequence={sequence}",
+        text.split_whitespace().count(),
+        placed.len(),
+    );
 }
 
 fn matching_source_words(
