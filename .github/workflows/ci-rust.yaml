@@ -1,59 +1,254 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact proof workflow overlay tree SHA
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-5997-sized-tex-delimiters-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  sized-delimiters:
+    name: Pinned p458 native delimiter receipts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      EXPECTED_BASE: 50c076db4c813f17cda87bfb3cff5c94b9958562
+      EXPECTED_BASE_TREE: fbc1fff480d2665d4e6486638ee5a3777c9257fa
+      EXPECTED_TEST_TREE: 2db2744dd53bc5bfcbc4a1c0a1810b99d72bc386
+      EXPECTED_GREEN_TREE: de3fa9f87180fa769203b0c335d41520ad5f06fa
+      EXPECTED_TEST_BLOB: 0e5518bcb468ae35842e81a0f617c1087ec6fd7a
+      EXPECTED_GREEN_SOURCE_BLOB: 543e86e45aadde85e8ab35f86909652fcee4f855
+      EXPECTED_WORKFLOW_BLOB: 93797e9a3192852d2bf28644163b0f52901f8981
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      FIXTURE_SHA256: f073871cd757fe2c2e29b4da24f1d92c42bd3ded897653d39e6f10791a8f90f0
+      DISPATCH_PROOF_TREE: ${{ inputs.proof_tree }}
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      CARGO_BUILD_JOBS: "2"
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Require exact proof ancestry and reconstruct both product trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "xberg-io/xberg" ]]
+          [[ "$GITHUB_REF" == "refs/heads/proof/5997-sized-tex-delimiters" ]]
+          [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]
+          test "$DISPATCH_PROOF_TREE" = "$(git rev-parse 'HEAD^{tree}')"
+          green_sha="$(git rev-parse HEAD^)"
+          test "$(git rev-parse "${green_sha}^{tree}")" = "$EXPECTED_GREEN_TREE"
+          test "$(git rev-parse 'HEAD^^^{tree}')" = "$EXPECTED_TEST_TREE"
+          test "$(git rev-parse HEAD^^^)" = "$EXPECTED_BASE"
+          test "$(git rev-parse "${EXPECTED_BASE}^{tree}")" = "$EXPECTED_BASE_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$green_sha"
+          test "$(git show -s --format=%P "$green_sha")" = "$(git rev-parse HEAD^^)"
+          test "$(git show -s --format=%P HEAD^^)" = "$EXPECTED_BASE"
+          test "$(git rev-parse "$EXPECTED_BASE:test_documents")" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+
+          diff -u <(cat <<'PATHS'
+          crates/xberg-native-pdf/src/fonts/font_dict/tests/nonstandard_symbol_fonts.rs
+          PATHS
+          ) <(git diff --name-only "$EXPECTED_BASE" HEAD^^)
+          diff -u <(cat <<'PATHS'
+          crates/xberg-native-pdf/src/fonts/font_dict.rs
+          PATHS
+          ) <(git diff --name-only HEAD^^ HEAD^)
+          diff -u <(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          PATHS
+          ) <(git diff --name-only HEAD^ HEAD)
+
+          test "$(git rev-parse "HEAD^^:crates/xberg-native-pdf/src/fonts/font_dict/tests/nonstandard_symbol_fonts.rs")" = "$EXPECTED_TEST_BLOB"
+          test "$(git rev-parse "HEAD^:crates/xberg-native-pdf/src/fonts/font_dict/tests/nonstandard_symbol_fonts.rs")" = "$EXPECTED_TEST_BLOB"
+          test "$(git rev-parse "HEAD^:crates/xberg-native-pdf/src/fonts/font_dict.rs")" = "$EXPECTED_GREEN_SOURCE_BLOB"
+
+          test_index="$RUNNER_TEMP/5997-test.index"
+          GIT_INDEX_FILE="$test_index" git read-tree "$EXPECTED_BASE"
+          GIT_INDEX_FILE="$test_index" git update-index --cacheinfo \
+            "100644,$EXPECTED_TEST_BLOB,crates/xberg-native-pdf/src/fonts/font_dict/tests/nonstandard_symbol_fonts.rs"
+          test "$(GIT_INDEX_FILE="$test_index" git write-tree)" = "$EXPECTED_TEST_TREE"
+
+          green_index="$RUNNER_TEMP/5997-green.index"
+          GIT_INDEX_FILE="$green_index" git read-tree "$EXPECTED_BASE"
+          GIT_INDEX_FILE="$green_index" git update-index --cacheinfo \
+            "100644,$EXPECTED_TEST_BLOB,crates/xberg-native-pdf/src/fonts/font_dict/tests/nonstandard_symbol_fonts.rs"
+          GIT_INDEX_FILE="$green_index" git update-index --cacheinfo \
+            "100644,$EXPECTED_GREEN_SOURCE_BLOB,crates/xberg-native-pdf/src/fonts/font_dict.rs"
+          test "$(GIT_INDEX_FILE="$green_index" git write-tree)" = "$EXPECTED_GREEN_TREE"
+
+          overlay_index="$RUNNER_TEMP/5997-overlay.index"
+          GIT_INDEX_FILE="$overlay_index" git read-tree HEAD
+          GIT_INDEX_FILE="$overlay_index" git update-index --cacheinfo \
+            "100644,$EXPECTED_WORKFLOW_BLOB,.github/workflows/ci-rust.yaml"
+          test "$(GIT_INDEX_FILE="$overlay_index" git write-tree)" = "$EXPECTED_GREEN_TREE"
+
+          printf 'proof_tree=%s base=%s test_tree=%s green_tree=%s\n' \
+            "$DISPATCH_PROOF_TREE" "$EXPECTED_BASE" "$EXPECTED_TEST_TREE" "$EXPECTED_GREEN_TREE"
+          printf 'TEST_SHA=%s\nGREEN_SHA=%s\n' "$(git rev-parse HEAD^^)" "$green_sha" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5997-sized-tex-delimiters
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: test_documents
+          include: pdf/regression_pages/gutenberg-38769-p458.pdf
+          cache: "false"
+
+      - name: Verify the exact public fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e --arg sha "$FIXTURE_SHA256" \
+            '.objects["pdf/regression_pages/gutenberg-38769-p458.pdf"] == {"sha256": $sha, "size": 168402}' \
+            test_documents/corpus.lock.json >/dev/null
+          fixture=test_documents/pdf/regression_pages/gutenberg-38769-p458.pdf
+          printf '%s  %s\n' "$FIXTURE_SHA256" "$fixture" | sha256sum --check
+          test "$(stat -c %s "$fixture")" = 168402
+          printf 'fixture_sha256=%s fixture_bytes=168402 corpus=%s\n' "$FIXTURE_SHA256" "$CORPUS"
+
+      - name: Compare exact red and green native delimiter controls and public receipts
+        shell: bash
+        env:
+          XBERG_P458_FIXTURE: ${{ github.workspace }}/test_documents/pdf/regression_pages/gutenberg-38769-p458.pdf
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch="$RUNNER_TEMP/5997-receipts"
+          target="$RUNNER_TEMP/5997-cargo-target"
+          red="$RUNNER_TEMP/5997-red"
+          green="$RUNNER_TEMP/5997-green"
+          mkdir -p "$scratch"
+          git worktree add --detach "$red" "$TEST_SHA"
+          git worktree add --detach "$green" "$GREEN_SHA"
+          trap 'git worktree remove --force "$red" >/dev/null 2>&1 || true; git worktree remove --force "$green" >/dev/null 2>&1 || true' EXIT
+          test "$(git -C "$red" write-tree)" = "$EXPECTED_TEST_TREE"
+          test "$(git -C "$green" write-tree)" = "$EXPECTED_GREEN_TREE"
+
+          run_one() {
+            local root="$1" selector="$2" expected="$3" log="$4" status=0
+            CARGO_TARGET_DIR="$target" XBERG_P458_FIXTURE="$XBERG_P458_FIXTURE" \
+              cargo test --locked --manifest-path "$root/crates/xberg-native-pdf/Cargo.toml" --lib \
+              -- --show-output --test-threads=1 "$selector" > "$log" 2>&1 || status=$?
+            python3 - "$log" "$status" "$selector" "$expected" <<'PYTEST'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          selector, expected = sys.argv[3:]
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.MULTILINE)
+          full = re.search(r"^test ([^\n]*::" + re.escape(selector) + r") \.\.\. (FAILED|ok)$", log, re.MULTILINE)
+          codes = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", log, re.MULTILINE)))
+          summary = re.search(r"^test result: (FAILED|ok)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored;", log, re.MULTILINE)
+          good = bool(
+              collected == ["1"] and full and full.group(2) == expected and not codes and summary
+              and ((expected == "FAILED" and status == 101 and summary.group(1) == "FAILED"
+                    and summary.group(2) == "0" and summary.group(3) == "1")
+                   or (expected == "ok" and status == 0 and summary.group(1) == "ok"
+                       and summary.group(2) == "1" and summary.group(3) == "0"))
+          )
+          print(f"unit selector={selector} expected={expected} exit={status} collected={','.join(collected) or 'none'} matched={int(bool(full))} compiler_codes={','.join(codes) or 'none'}")
+          if not good:
+              raise SystemExit("focused native delimiter result did not match its exact gate")
+          PYTEST
+          }
+
+          run_public_receipt() {
+            local root="$1" label="$2" log="$3" status=0
+            CARGO_TARGET_DIR="$target" XBERG_P458_FIXTURE="$XBERG_P458_FIXTURE" \
+              cargo test --locked --manifest-path "$root/crates/xberg-native-pdf/Cargo.toml" --lib \
+              -- --ignored --show-output --test-threads=1 report_p458_native_cmex_delimiter_locations \
+              > "$log" 2>&1 || status=$?
+            python3 - "$log" "$status" "$label" <<'PYCHECK'
+          import re
+          import sys
+          from collections import Counter
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          label = sys.argv[3]
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.MULTILINE)
+          passed = re.search(r"^test [^\n]*::report_p458_native_cmex_delimiter_locations \.\.\. ok$", log, re.MULTILINE)
+          summary_match = re.search(r"^p458-native-summary (.*)$", log, re.MULTILINE)
+          glyph_lines = re.findall(r"^p458-native-glyph font=CMEX10 category=(?:left_paren|right_paren|left_bracket|right_bracket|left_brace|right_brace|unmapped) char_index=\d+ size_mpt=-?\d+ bbox_mpt=-?\d+,-?\d+,-?\d+,-?\d+$", log, re.MULTILINE)
+          categories = [re.search(r"category=([a-z_]+)", line).group(1) for line in glyph_lines]
+          summary = summary_match.group(1) if summary_match else ""
+          fields = dict(re.findall(r"([a-z0-9_]+)=([^ ]+)", summary))
+          required = {"pdf_sha256", "pages", "cmex10_chars", "cmex10_target_chars", "other_left_paren", "other_right_paren", "other_left_bracket", "other_right_bracket", "other_left_brace", "other_right_brace"}
+          good = status == 0 and collected == ["1"] and passed and required <= fields.keys()
+          good = good and fields.get("pdf_sha256") == "f073871cd757fe2c2e29b4da24f1d92c42bd3ded897653d39e6f10791a8f90f0" and fields.get("pages") == "1"
+          good = good and int(fields.get("cmex10_target_chars", "-1")) == len(glyph_lines)
+          if not good:
+              raise SystemExit(f"{label}: native p458 receipt was absent or malformed")
+          print(f"p458 label={label} status=ok {summary} categories={dict(sorted(Counter(categories).items()))}")
+          for row in glyph_lines:
+              print(f"p458 label={label} {row}")
+          Path(sys.argv[1] + ".summary").write_text(summary + "\n" + "\n".join(glyph_lines), encoding="ascii")
+          PYCHECK
+          }
+
+          run_one "$red" tex_sized_delimiters_keep_their_unicode_without_tounicode FAILED "$scratch/red-sized.log"
+          run_one "$red" explicit_tounicode_still_overrides_a_sized_delimiter_name FAILED "$scratch/red-tounicode.log"
+          run_one "$red" tex_angle_bracket_glyph_names_keep_their_unicode_without_tounicode ok "$scratch/red-angle-control.log"
+          run_public_receipt "$red" red "$scratch/red-p458.log"
+
+          run_one "$green" tex_sized_delimiters_keep_their_unicode_without_tounicode ok "$scratch/green-sized.log"
+          run_one "$green" explicit_tounicode_still_overrides_a_sized_delimiter_name ok "$scratch/green-tounicode.log"
+          run_one "$green" tex_angle_bracket_glyph_names_keep_their_unicode_without_tounicode ok "$scratch/green-angle-control.log"
+          run_public_receipt "$green" green "$scratch/green-p458.log"
+
+          python3 - "$scratch" <<'PYDIFF'
+          import re
+          import sys
+          from collections import Counter
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          summaries = {}
+          records = {}
+          for label in ("red", "green"):
+              lines = (root / f"{label}-p458.log.summary").read_text(encoding="ascii").splitlines()
+              summaries[label] = dict(re.findall(r"([a-z0-9_]+)=([^ ]+)", lines[0]))
+              records[label] = Counter(lines[1:])
+          controls = ("other_left_paren", "other_right_paren", "other_left_bracket", "other_right_bracket", "other_left_brace", "other_right_brace")
+          if any(summaries["red"].get(key) != summaries["green"].get(key) for key in controls):
+              raise SystemExit("non-CMEX delimiter control changed across the mapping candidate")
+          print(f"p458 cmex10_cardinality_changed={int(summaries["red"].get("cmex10_chars") != summaries["green"].get("cmex10_chars"))}")
+          added = records["green"] - records["red"]
+          removed = records["red"] - records["green"]
+          print(f"p458-comparison red_cmex10_target_chars={summaries['red'].get('cmex10_target_chars')} green_cmex10_target_chars={summaries['green'].get('cmex10_target_chars')} added_records={sum(added.values())} removed_records={sum(removed.values())} non_cmex_delimiters_unchanged=1")
+          for record, count in sorted(removed.items()):
+              print(f"p458-delta side=red count={count} {record}")
+          for record, count in sorted(added.items()):
+              print(f"p458-delta side=green count={count} {record}")
+          PYDIFF
+
+      - name: Report proof scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "This proof compares exact synthetic glyph-name controls and scalar p458 native receipts. It does not assert formula structure or claim the full #5997 regression is repaired."
