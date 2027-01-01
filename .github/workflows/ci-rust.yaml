@@ -1,59 +1,160 @@
-name: CI Rust
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
+name: Verify signed Alef 1.6.0 Elixir NIF on Alpine
+'on':
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Exact signed workflow tree
+        type: string
+        required: true
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  elixir-natives-musl:
+    name: Build Elixir NIF (linux-musl-${{ matrix.arch }} nif-${{ matrix.nif }})
+    if: ${{ github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5491-alef160-alpine' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - nif: '2.16'
+          os: ubuntu-latest
+          timeout: 240
+          arch: x86_64
+          target: x86_64-unknown-linux-musl
+        - nif: '2.16'
+          os: ubuntu-24.04-arm
+          timeout: 240
+          arch: aarch64
+          target: aarch64-unknown-linux-musl
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        submodules: false
+        persist-credentials: false
+    - name: Verify exact signed Xberg source and generated Rustler wrapper
+      shell: bash
+      env:
+        PROOF_TREE: ${{ inputs.proof_tree }}
+        EXPECTED_TARGET: ${{ matrix.target }}
+      run: 'set -euo pipefail
+
+        wrapper_path=packages/elixir/native/xberg_nif/src/lib.rs
+
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+        test "$(git rev-parse ''HEAD^{tree}'')" = "$PROOF_TREE"
+
+        test "$(git rev-parse HEAD^)" = e8556b2969f914c9644db6442ad1ca16877cbfb3
+
+        test "$(git rev-parse ''e8556b2969f914c9644db6442ad1ca16877cbfb3^{tree}'')" = 8002f5f43d728426f3d513fa7aeaf83fcc9479e8
+
+        test "$(git diff --name-only e8556b2969f914c9644db6442ad1ca16877cbfb3 HEAD)" = .github/workflows/ci-rust.yaml
+
+        test "$(git rev-parse "e8556b2969f914c9644db6442ad1ca16877cbfb3:$wrapper_path")" = 5812d98ae81cd80a648e68b611479f9b160997e8
+
+        test "$EXPECTED_TARGET" = "$(uname -m)-unknown-linux-musl"
+
+        git switch --detach e8556b2969f914c9644db6442ad1ca16877cbfb3
+
+        test "$(git rev-parse HEAD)" = e8556b2969f914c9644db6442ad1ca16877cbfb3
+
+        test -z "$(git status --porcelain)"
+
+        grep -Fxq ''alef_version = "1.6.0"'' alef.toml
+
+        grep -Fq ''xberg::embed_texts(&texts,'' "$wrapper_path"
+
+        grep -Fq ''xberg::embed_multi_vector(&texts,'' "$wrapper_path"
+
+        grep -Fq ''xberg::rerank(query, &documents,'' "$wrapper_path"
+
+        printf ''signed_base=%s tree=%s expected_target=%s generated_calls=3
+
+        '' e8556b2969f914c9644db6442ad1ca16877cbfb3 8002f5f43d728426f3d513fa7aeaf83fcc9479e8 "$EXPECTED_TARGET"
+
+        '
+    - name: Free disk space for the Alpine build
+      uses: xberg-io/actions/free-disk-space-linux@v1
+    - name: Resolve Elixir NIF version
+      id: nif-version
+      shell: bash
+      env:
+        DRY_RUN: 'true'
+        RELEASE_VERSION: ''
+      run: "set -euo pipefail\nversion=\"$RELEASE_VERSION\"\nif [[ \"$DRY_RUN\" == 'true' ]]; then\n  version=\"$(sed -n 's/^ *version: \"\\([^\"\
+        ]*\\)\",$/\\1/p' packages/elixir/mix.exs)\"\nfi\n[[ -n \"$version\" && \"$version\" != *$'\\n'* ]]\nprintf 'version=%s\\n' \"$version\"\
+        \ >> \"$GITHUB_OUTPUT\"\n"
+    - name: Resolve build id
+      id: build_id
+      run: 'set -euo pipefail
+
+        id=$(git rev-parse HEAD)
+
+        [ -n "$id" ] || { echo "::error::git rev-parse HEAD produced an empty build id"; exit 1; }
+
+        echo "value=$id" >> "$GITHUB_OUTPUT"
+
+        '
+    - name: Build xberg_nif via Alpine Docker
+      run: "set -euo pipefail\ndocker build -f docker/Dockerfile.musl-rustler \\\n  --build-arg \"XBERG_BUILD_ID=$BUILD_ID\" \\\n  --output type=local,dest=./build-output\
+        \ .\nfile build-output/libxberg_nif.so\ncase \"$TARGET\" in\n  x86_64-*) file build-output/libxberg_nif.so | grep -F 'x86-64' ;;\n  aarch64-*)\
+        \ file build-output/libxberg_nif.so | grep -F 'ARM aarch64' ;;\n  *) exit 1 ;;\nesac\n"
+      env:
+        BUILD_ID: ${{ steps.build_id.outputs.value }}
+        TARGET: ${{ matrix.target }}
+    - name: Package NIF as RustlerPrecompiled tarball
+      env:
+        TARGET: ${{ matrix.target }}
+        NIF_API: ${{ matrix.nif }}
+        NIF_VERSION: ${{ steps.nif-version.outputs.version }}
+      shell: bash
+      run: 'set -euo pipefail
+
+        mkdir -p dist/elixir-natives staging
+
+        # RustlerPrecompiled loads the versioned .so by name after extracting the archive. ~keep
+
+        RENAMED="libxberg_nif-v${NIF_VERSION}-nif-${NIF_API}-${TARGET}.so"
+
+        cp -a build-output/*.so* staging/
+
+        mv staging/libxberg_nif.so "staging/${RENAMED}"
+
+        python3 scripts/ci/package-notices.py stage staging
+
+        TARBALL="${RENAMED}.tar.gz"
+
+        tar -czf "dist/elixir-natives/${TARBALL}" -C staging .
+
+        python3 scripts/ci/package-notices.py verify "dist/elixir-natives/${TARBALL}" .
+
+        ( cd dist/elixir-natives && sha256sum "${TARBALL}" >"${TARBALL}.sha256" )
+
+        '
+    - name: Smoke-test the staged musl Elixir NIF archive
+      env:
+        TARGET: ${{ matrix.target }}
+        NIF_API: ${{ matrix.nif }}
+        NIF_VERSION: ${{ steps.nif-version.outputs.version }}
+      shell: bash
+      run: 'set -euo pipefail
+
+        ARCHIVE_DIR=dist/elixir-natives
+
+        RENAMED="libxberg_nif-v${NIF_VERSION}-nif-${NIF_API}-${TARGET}.so"
+
+        (cd "$ARCHIVE_DIR" && sha256sum -c "${RENAMED}.tar.gz.sha256")
+
+        archive="$ARCHIVE_DIR/${RENAMED}.tar.gz"
+
+        bash scripts/ci/smoke-test-musl-elixir-nif.sh "$archive" "$archive.sha256"
+
+        '
