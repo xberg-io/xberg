@@ -1540,6 +1540,7 @@
     "rust/format_specific/format_tar_xz.md",
     "rust/format_specific/format_tar_zst.md",
     "rust/format_specific/format_vcf.md",
+    "rust/format_specific/format_vsdx.md",
     "rust/format_specific/format_works2000.md",
     "rust/format_specific/format_xlsx.md",
     "rust/language-detection/language_detection_config.md",
@@ -20910,6 +20911,21 @@
     },
     {
       "key": {
+        "fixture_id": "format_vsdx",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_vsdx.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_works2000",
         "language": "rust"
       },
@@ -33805,6 +33821,10 @@
       "language": "zig"
     },
     {
+      "fixture_id": "format_vsdx",
+      "language": "rust"
+    },
+    {
       "fixture_id": "format_works2000",
       "language": "c"
     },
@@ -42489,6 +42509,10 @@
     {
       "fixture_id": "format_vcf",
       "language": "zig"
+    },
+    {
+      "fixture_id": "format_vsdx",
+      "language": "rust"
     },
     {
       "fixture_id": "format_works2000",
