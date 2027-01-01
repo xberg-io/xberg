@@ -906,7 +906,9 @@ pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkriese
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	Π	15	13	a formula block writes the policy symbol as \Pi
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	γ	4	2	a formula block writes the discount factor as \gamma
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	σ	47	46	a formula block writes the width as \sigma
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	0	127	76	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	A0	2	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	P	32	28	the TeX text-style sum glyph is decoded as U+2211 rather than the slot letter P
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R0	11	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R00	8	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	a	458	441	the math italic alpha glyph is read as α rather than the ASCII letter a
