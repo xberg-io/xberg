@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:5b0b91a7f060cb4cf14601658b51b95c072e3899cd2e9b91a5600155e140d5cf
-Source-Hash: blake3:da6564efc0f9a5937459533b70c85409e59813da02366ebec6b5a0573badeda0
+Content-Hash: blake3:a7dfc52437341891349fdb013ecb24e68fe7c24a1a2329effd0f42aec57d799e
+Source-Hash: blake3:46e7ce2e837eb634a8f4f2670c2ec7a00fc1da0d6d5fce8dbff4763515b42dbf
 Schema-Version: v1
 -->
 
@@ -488,4 +488,4 @@ console.log(listSupportedFormats());
 
 ## Supported Document Formats
 
-Xberg supports 140 formats across 171 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.
+Xberg supports 141 formats across 172 file extensions: PDF, Office, eBooks, images, HTML/XML/SVG, email, archives, structured data, academic formats, and source code. See [supported-formats.md](supported-formats.md) for the complete list.

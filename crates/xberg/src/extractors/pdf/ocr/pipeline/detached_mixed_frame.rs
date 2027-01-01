@@ -101,7 +101,7 @@ pub(super) fn place_table_in_render(
     points: (f32, f32),
 ) -> Option<(f32, f32)> {
     let preprocessing = read.metadata.image_preprocessing.as_ref()?;
-    let processed = super::super::document::processed_ocr_layout_dimensions(&read.metadata)?;
+    let processed = super::super::document::page_read_dimensions(read)?;
     let resized = preprocessing.new_dimensions?;
     let original = preprocessing.original_dimensions;
     if render.0 == 0
@@ -560,6 +560,41 @@ mod tests {
                     y1: 640.
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn detached_tables_follow_the_selected_native_frame_over_stale_metadata() {
+        let mut read = two_table_frame();
+        let mut legacy = read.clone();
+        crate::ocr_receipt::set_processed_size(&mut read.metadata.additional, 400, 800);
+        read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            processed_size: Some((200, 400)),
+            ..Default::default()
+        });
+        let public_metadata = read.metadata.additional.clone();
+        let native_receipt = read.ocr_read_receipt;
+        let text_box = read.ocr_internal_document.as_ref().unwrap().elements[0].bbox;
+
+        let scale = place_table_in_render(&mut read, (400, 800), (200., 400.));
+        assert_eq!(scale, Some((1., 1.)));
+        assert_eq!(scale, place_table_in_render(&mut legacy, (400, 800), (200., 400.)));
+        assert_eq!(read.tables, legacy.tables);
+        assert_eq!(read.metadata.additional, public_metadata);
+        assert_eq!(read.ocr_read_receipt, native_receipt);
+        assert_eq!(read.ocr_internal_document.as_ref().unwrap().elements[0].bbox, text_box);
+    }
+
+    #[test]
+    fn detached_tables_refuse_a_missing_native_frame_despite_legacy_dimensions() {
+        let mut read = two_table_frame();
+        read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt::default());
+        let before = serde_json::to_value(&read).unwrap();
+        assert_eq!(place_table_in_render(&mut read, (400, 800), (200., 400.)), None);
+        assert_eq!(serde_json::to_value(&read).unwrap(), before);
+        assert_eq!(
+            read.ocr_read_receipt,
+            Some(crate::ocr_receipt::OcrReadReceipt::default())
         );
     }
 
