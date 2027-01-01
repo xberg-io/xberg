@@ -71,11 +71,13 @@ jobs:
           github.ref == 'refs/heads/proof/6094-later-formula-ownership' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      RUST_MIN_STACK: 16777216
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
           submodules: false
 
       - name: Verify the exact proof parent and tree
@@ -83,15 +85,17 @@ jobs:
         env:
           EXPECTED_PARENT: d906d9de6f5bd932e64aae9f1b090403028edad6
           EXPECTED_PARENT_TREE: 90de2260607de680f842dd167578e388ef69e739
+          EXPECTED_PREVIOUS_PROOF: 13bb78bdd9506faaa7be177cdbb9b89afac3806c
           EXPECTED_PROOF_TREE: ${{ inputs.proof_tree }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$EXPECTED_PARENT"
-          test "$(git rev-parse 'HEAD^^{tree}')" = "$EXPECTED_PARENT_TREE"
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_PREVIOUS_PROOF"
+          test "$(git rev-parse HEAD^^)" = "$EXPECTED_PARENT"
+          test "$(git rev-parse 'HEAD~2^{tree}')" = "$EXPECTED_PARENT_TREE"
           [[ "$EXPECTED_PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
-          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)" = ".github/workflows/ci-rust.yaml"
+          test "$(git diff --name-only "$EXPECTED_PARENT" HEAD)" = ".github/workflows/ci-rust.yaml"
 
       - uses: xberg-io/actions/setup-rust@v1
         with:
