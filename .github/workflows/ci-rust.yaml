@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Verify the exact product revision and proof-only change
@@ -33,7 +33,11 @@ jobs:
           set -euo pipefail
           product=3f2449a54f6e63bd9f136154c46bb36c8be0e7bd
           test "$(git rev-parse "$product^{tree}")" = fc9f35367863243eb553bb26daccfdb0adce6e30
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $product"
+          previous_proof=3baf9e774708428d139119fc32c6120fb88a55a1
+          test "$(git rev-parse "$previous_proof^{tree}")" = 8527f99fe7fc6a811628a899bd8bb013508deef1
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $previous_proof"
+          test "$(git rev-parse HEAD~2)" = "$product"
+          test "$(git diff --name-only "$previous_proof" HEAD)" = .github/workflows/ci-rust.yaml
           expected=$(printf '%s\n' \
             .github/workflows/ci-rust.yaml \
             crates/xberg-paddle-ocr/src/db_net.rs \
@@ -171,11 +175,14 @@ jobs:
               geometries = collections.defaultdict(list)
               active = set()
               maximum_active = 0
+              reasons = collections.Counter()
+              decreasing_hwm_at = collections.Counter()
               for line in lines:
                   if "proof6090 phase geometry" in line:
                       match = re.search(r"\bread=(\d+)\s+width=(\d+)\s+height=(\d+)\b", line)
                       if not match:
-                          raise SystemExit("unparsed Paddle phase geometry")
+                          reasons["unparsed_geometry"] += 1
+                          continue
                       read, width, height = map(int, match.groups())
                       geometries[read].append((width, height))
                   elif "proof6090 phase memory" in line:
@@ -183,7 +190,8 @@ jobs:
                           r'\bread=(\d+)\s+phase="?(\w+)"?\s+rss_kib=(\d+)\s+hwm_kib=(\d+)\b', line,
                       )
                       if not match:
-                          raise SystemExit("unparsed Paddle phase memory")
+                          reasons["unparsed_memory"] += 1
+                          continue
                       read, phase, rss_kib, hwm_kib = match.groups()
                       read = int(read)
                       samples[read].append((phase, int(rss_kib), int(hwm_kib)))
@@ -194,22 +202,43 @@ jobs:
                           active.discard(read)
 
               observed = collections.Counter(shape for shapes in geometries.values() for shape in shapes)
-              good = (
-                  not active and len(samples) == completed > 0 and samples.keys() == geometries.keys()
-                  and observed == resized
-                  and all(len(shapes) == 1 for shapes in geometries.values())
-                  and all(
-                      tuple(phase for phase, _, _ in values) == phases
-                      and all(rss > 0 and hwm > 0 for _, rss, hwm in values)
-                      and all(left[2] <= right[2] for left, right in zip(values, values[1:]))
-                      for values in samples.values()
-                  )
-              )
+              if active:
+                  reasons["unclosed_read"] = len(active)
+              if not len(samples) == completed > 0:
+                  reasons["completion_count_mismatch"] = 1
+              if samples.keys() != geometries.keys():
+                  reasons["sample_geometry_key_mismatch"] = 1
+              if observed != resized:
+                  reasons["resize_shape_multiset_mismatch"] = 1
+              for shapes in geometries.values():
+                  if len(shapes) != 1:
+                      reasons["duplicate_geometry"] += 1
+              for values in samples.values():
+                  sequence = tuple(phase for phase, _, _ in values)
+                  if sequence != phases:
+                      reasons["sequence_mismatch"] += 1
+                      if collections.Counter(sequence) != collections.Counter(phases):
+                          reasons["missing_extra_or_unknown_phase"] += 1
+                  for _, rss, hwm in values:
+                      if rss == 0 or hwm == 0:
+                          reasons["zero_metrics"] += 1
+                  for left, right in zip(values, values[1:]):
+                      if left[2] > right[2]:
+                          reasons["nonmonotone_hwm"] += 1
+                          decreasing_hwm_at[right[0] if right[0] in phases else "unknown"] += 1
+              good = not reasons
+              diagnostics = {
+                  "reasons": dict(reasons),
+                  "sample_reads": len(samples),
+                  "geometry_reads": len(geometries),
+                  "memory_samples": sum(map(len, samples.values())),
+                  "hwm_drop_destinations": dict(decreasing_hwm_at),
+              }
               rows = [
                   {"read": read, "shape": geometries[read][0], "phases_kib": values}
                   for read, values in sorted(samples.items())
               ] if good else []
-              return good, maximum_active, rows
+              return good, maximum_active, rows, diagnostics
 
           def measure(trial, mode):
               expected_pattern = "false" if mode == "off" else "true"
@@ -242,7 +271,7 @@ jobs:
                   )
                   engines = [line for line in lines if "Initializing PaddleOCR engine" in line]
                   completed = text.count("PaddleOCR detection completed")
-                  phase_ok, maximum_active, phase_rows = phase_receipt(lines, completed, resized)
+                  phase_ok, maximum_active, phase_rows, phase_diagnostics = phase_receipt(lines, completed, resized)
                   failures = text.count("Pipeline: backend failed, trying next")
                   rasters = collections.Counter(fields(lines, "PaddleOCR drop_score discard stats",
                                                         r'\bpage_hash="?([0-9a-f]{16})\b'))
@@ -279,6 +308,7 @@ jobs:
                       "classifier_builders": len(classifier_patterns),
                       "builder_ok": int(builder_ok), "cap": cap, "exit": status.returncode, "pages": headers,
                       "phase_ok": int(phase_ok), "phase_rows": len(phase_rows),
+                      "phase_diagnostics": phase_diagnostics,
                       "maximum_overlapping_paddle_reads": maximum_active,
                       "complete": int(complete), "route_ok": int(route_ok), "first_stage": next(iter(modes), None),
                       "tesseract_attempts": modes.count("tesseract"), "tesseract_reads": reads.count("tesseract"),
@@ -295,42 +325,53 @@ jobs:
                   builder_counts = tuple(map(len, (detector_patterns, recognizer_patterns, classifier_patterns)))
                   return row, (modes, reads, rasters, resized, builder_counts)
 
-          def verified(row):
-              return bool(row["complete"] and row["route_ok"] and row["phase_ok"] and row["stage_failures"] == 0)
+          def verified_route(row):
+              return bool(row["complete"] and row["route_ok"] and row["stage_failures"] == 0)
 
           orders = (("stock", "off"), ("off", "stock"), ("stock", "off"))
           equivalent_pairs = 0
-          verified_processes = 0
+          route_processes = 0
+          phase_processes = 0
+          phase_pairs = 0
           for trial, order in enumerate(orders, start=1):
               runs = {mode: measure(trial, mode) for mode in order}
               stock, stock_evidence = runs["stock"]
               candidate, candidate_evidence = runs["off"]
-              verified_processes += sum(verified(row) for row, _ in runs.values())
-              route_verified = verified(stock) and verified(candidate)
+              route_processes += sum(verified_route(row) for row, _ in runs.values())
+              phase_processes += sum(verified_route(row) and row["phase_ok"] for row, _ in runs.values())
+              route_verified = verified_route(stock) and verified_route(candidate)
               same_routes = stock_evidence[:2] == candidate_evidence[:2]
               same_rasters = stock_evidence[2] == candidate_evidence[2]
               same_geometry = stock_evidence[3] == candidate_evidence[3]
               same_builder_counts = stock_evidence[4:] == candidate_evidence[4:]
               same_plain = route_verified and stock["plain_sha256"] == candidate["plain_sha256"]
-              equivalent_pairs += int(
+              equivalent = (
                   route_verified and same_routes and same_rasters and same_geometry and same_builder_counts and same_plain
               )
+              phase_verified = bool(equivalent and stock["phase_ok"] and candidate["phase_ok"])
+              equivalent_pairs += int(equivalent)
+              phase_pairs += int(phase_verified)
               print(json.dumps({
                   "trial": trial,
                   "route_verified": int(route_verified),
+                  "route_equivalent": int(equivalent),
+                  "phase_verified": int(phase_verified),
                   "same_backend_sequence": same_routes,
                   "same_raster_multiset": same_rasters,
                   "same_resize_geometry_multiset": same_geometry,
                   "same_builder_counts": same_builder_counts,
                   "same_plain_sha256": same_plain,
-                  "rss_ratio": round(candidate["rss_kib"] / stock["rss_kib"], 3) if route_verified else None,
+                  "rss_ratio": round(candidate["rss_kib"] / stock["rss_kib"], 3) if equivalent else None,
                   "elapsed_ratio": (
                       round(candidate["elapsed_s"] / stock["elapsed_s"], 3)
-                      if route_verified and stock["elapsed_s"] > 0 else None
+                      if equivalent and stock["elapsed_s"] > 0 else None
                   ),
               }), flush=True)
-          print(json.dumps({"equivalent_pairs": equivalent_pairs, "expected_pairs": 3,
-                            "verified_processes": verified_processes, "expected_processes": 6}), flush=True)
-          if (equivalent_pairs, verified_processes) != (3, 6):
+          print(json.dumps({"equivalent_pairs": equivalent_pairs, "phase_pairs": phase_pairs, "expected_pairs": 3,
+                            "route_processes": route_processes, "phase_processes": phase_processes,
+                            "expected_processes": 6}), flush=True)
+          if (equivalent_pairs, route_processes) != (3, 6):
               raise SystemExit("Required equivalent cold-route measurements were missing")
+          if (phase_pairs, phase_processes) != (3, 6):
+              raise SystemExit("Route qualified but required phase measurements were incomplete")
           PYCODE
