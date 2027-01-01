@@ -1,59 +1,257 @@
-name: CI Rust
+name: Attribute frozen TATR deficits by page
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof commit tree
+        required: true
+        type: string
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  execute:
+  tatr-word-reference:
+    name: Compare exact historical and recent TATR pages
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5956-tatr-current-page-owners' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      PROOF_PARENT: 684d323f4bd51fdd631b25cd04fc47df3caa2800
+      PROOF_PARENT_TREE: 65048d1c4bc668423d624ae7d8d0833a53e8eba8
+      REPORTED: e74c7b1e3592f34dbfd4c9cbe25a60abc9a9fd70
+      REPORTED_TREE: 384ebac54412296dd6bfbe9d0a1c6475f26490ad
+      DISPATCH_TREE: ${{ inputs.proof_tree }}
+      REFERENCE_ARTIFACT: "17958015121"
+      REFERENCE_RUN: "52050433893"
+      REFERENCE_RUN_HEAD: 2247c0f4a75234a3691dd2c6a5609d39e33c38ec
+      REFERENCE_ARCHIVE_SHA: 86e1d7b1e33c8b32cbbd37dc1ac295b8fb397d1205d92d00ace35209f8e8b746
+      HISTORICAL_CORPUS: 44dc82d9f7596d83f134a92646ff4ac06007cc6d
+      REFERENCE_CORPUS: e0c684de8beb8817b16d1ba451d56bdc38b7df72
+      PRODUCT: 684d323f4bd51fdd631b25cd04fc47df3caa2800
+      PRODUCT_TREE: 65048d1c4bc668423d624ae7d8d0833a53e8eba8
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      REFERENCE: 1c0f457ec35307984aee079fe07e6aa892f68e1f
+      REFERENCE_TREE: 20de4144cc1505a5afce653f4a6eaa57f1120002
+      FIXTURE: pdf/tatr.pdf
+      FIXTURE_SHA256: 9ed56fdf6cdac02a1b559b59e787b18eb26bf67fbcc216f7d4ba33e72a83d593
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      RUST_BACKTRACE: "0"
+      OMP_THREAD_LIMIT: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact proof parent, product sources and grader
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $PROOF_PARENT"
+          test "$(git rev-parse "$PROOF_PARENT^{tree}")" = "$PROOF_PARENT_TREE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$DISPATCH_TREE"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/probe-5956-tatr-page-counts.py) \
+            <(git diff --name-only "$PROOF_PARENT" HEAD)
+          for rev in "$REPORTED" "$REFERENCE"; do
+            git fetch --no-tags --depth=1 origin "$rev"
+          done
+          test "$(git rev-parse "$REFERENCE^{tree}")" = "$REFERENCE_TREE"
+          test "$(git rev-parse "$REPORTED^{tree}")" = "$REPORTED_TREE"
+          test "$(git rev-parse HEAD:scripts/ci/probe-5956-tatr-page-counts.py)" = 65e53150bd05e7fb6ec2757c44231322f2159297
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          for rev in "$REPORTED" "$PRODUCT" "$REFERENCE"; do
+            case "$rev" in
+              "$PRODUCT") corpus="$CORPUS" ;;
+              "$REFERENCE") corpus="$REFERENCE_CORPUS" ;;
+              *) corpus="$HISTORICAL_CORPUS" ;;
+            esac
+            test "$(git ls-tree "$rev" test_documents)" = $'160000 commit '"$corpus"$'\ttest_documents'
+          done
+          git show "$REPORTED:scripts/ci/corpus-baseline.py" > "$RUNNER_TEMP/5956-tokenizer.py"
+          git show "$REPORTED:crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv" > "$RUNNER_TEMP/5956-ledger.tsv"
+          printf '%s  %s\n' \
+            1ec2718d2165f764176ab0a62c9a657dec0c70e36c4382741249510ad348d38b "$RUNNER_TEMP/5956-tokenizer.py" \
+            ce4a27baa8fa58b192f9f55376997a4821385b9381bd5729bd0c04c35c20462f "$RUNNER_TEMP/5956-ledger.tsv" | sha256sum --check
+          printf 'reference=%s recent=%s\n' "$REFERENCE" "$PRODUCT"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: approved-corpus
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.HISTORICAL_CORPUS }}
+          path: historical-corpus
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.REFERENCE_CORPUS }}
+          path: reference-corpus
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the full alias identity in all three manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C approved-corpus rev-parse HEAD)" = "$CORPUS"
+          test "$(git -C historical-corpus rev-parse HEAD)" = "$HISTORICAL_CORPUS"
+          test "$(git -C reference-corpus rev-parse HEAD)" = "$REFERENCE_CORPUS"
+          for corpus in approved-corpus historical-corpus reference-corpus; do
+            jq -e --arg fixture "$FIXTURE" --arg digest "$FIXTURE_SHA256" \
+              '.objects[$fixture] == {"sha256": $digest, "size": 2636957} and .objects[$fixture] == .objects["pdf/large.pdf"]' \
+              "$corpus/corpus.lock.json" > /dev/null
+          done
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: approved-corpus
+          include: pdf/tatr.pdf
+          cache: "false"
+
+      - name: Verify the public fixture checksum
+        shell: bash
+        run: printf '%s  %s\n' "$FIXTURE_SHA256" "approved-corpus/$FIXTURE" | sha256sum --check
+
+      - name: Fetch and verify the frozen corpus reference archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$REFERENCE_ARTIFACT"
+          gh api "$endpoint" | jq -e --arg digest "sha256:$REFERENCE_ARCHIVE_SHA" \
+            --arg head "$REFERENCE_RUN_HEAD" --argjson run "$REFERENCE_RUN" \
+            --argjson artifact "$REFERENCE_ARTIFACT" \
+            '.id == $artifact and .expired == false and .name == "corpus-words" and .digest == $digest
+             and .workflow_run.id == $run and .workflow_run.head_sha == $head and .workflow_run.head_branch == "main"
+             and .workflow_run.repository_id == .workflow_run.head_repository_id' > /dev/null
+          archive="$RUNNER_TEMP/5956-reference.zip"
+          gh api "$endpoint/zip" > "$archive"
+          printf '%s  %s\n' "$REFERENCE_ARCHIVE_SHA" "$archive" | sha256sum --check
+          python3 -m zipfile -e "$archive" "$RUNNER_TEMP/reference"
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-corpus-baseline-cli
+          use-sccache: "true"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+
+      - name: Stage the normal corpus Tesseract pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5956-tessdata")"
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Build exact binaries and compare the normal read to a page-enabled read
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/5956-pages.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          export LD_LIBRARY_PATH="$PWD/ort-libs:${LD_LIBRARY_PATH:-}"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/5956-cargo"
+          fixture="$PWD/approved-corpus/$FIXTURE"
+          probe_args=(
+            --fixture "$fixture" --reference "$RUNNER_TEMP/reference"
+            --tokenizer "$RUNNER_TEMP/5956-tokenizer.py" --ledger "$RUNNER_TEMP/5956-ledger.tsv"
+            --recorder "$work/recorder-default.json" --recorder-pages "$work/recorder-pages.json"
+          )
+          for lane in recorder current; do
+            case "$lane" in
+              recorder)
+                rev="$REFERENCE"
+                config_sha=3ab8a2cde24b2331464d71628ff27740a987c1bcd85610ff3726c5af20e8899c
+                opts=(--no-cache true --ocr-no-cache true)
+                ;;
+              current)
+                rev="$PRODUCT"
+                config_sha=5067713e6e463d4d2717dc0fffc858f8d32965ff646cd3522a70efca884a4d45
+                opts=(--no-cache --ocr-no-cache)
+                ;;
+            esac
+            checkout="$RUNNER_TEMP/5956-source-$lane"
+            git worktree add --quiet --detach "$checkout" "$rev"
+            test "$(git -C "$checkout" rev-parse HEAD)" = "$rev"
+            config="$checkout/scripts/ci/corpus-baseline/config.json"
+            printf '%s  %s\n' "$config_sha" "$config" | sha256sum --status --check
+            if (cd "$checkout" && cargo build --locked --release -p xberg-cli) > "$work/build.log" 2>&1; then
+              printf '%s build_exit=0\n' "$lane"
+            else
+              status=$?
+              printf '%s build_exit=%d\n' "$lane" "$status"
+              grep -Eo '^error\[E[0-9]{4}\]' "$work/build.log" | sort -u || true
+              exit "$status"
+            fi
+            binary_sha="$(sha256sum "$CARGO_TARGET_DIR/release/xberg" | cut -d ' ' -f 1)"
+            if [[ "$lane" == recorder ]]; then
+              recorder_binary_sha="$binary_sha"
+            else
+              test "$binary_sha" != "$recorder_binary_sha"
+            fi
+            printf 'lane=%s binary_sha256=%s\n' "$lane" "$binary_sha"
+            jq -e '(.output_format == "plain") and (.use_cache == false)
+              and (.ocr.backend == "tesseract") and (.ocr.enabled == true) and (has("pages") | not)' "$config" >/dev/null
+            jq '.pages = {"extract_pages": true}' "$config" > "$work/$lane.pages.json"
+            diff -q <(jq -S . "$config") <(jq -S 'del(.pages)' "$work/$lane.pages.json") >/dev/null
+            for reading in default pages; do
+              input_config="$config"
+              if [[ "$reading" == pages ]]; then
+                input_config="$work/$lane.pages.json"
+              fi
+              export XBERG_CACHE_DIR="$work/cache-$lane-$reading"
+              mkdir "$XBERG_CACHE_DIR"
+              if (
+                ulimit -f 16384
+                timeout 600 "$CARGO_TARGET_DIR/release/xberg" extract "$fixture" \
+                  --config "$input_config" --format json "${opts[@]}"
+              ) > "$work/$lane-$reading.json" 2> "$work/extract.log"; then
+                printf '%s %s extraction_exit=0\n' "$lane" "$reading"
+              else
+                status=$?
+                printf '%s %s extraction_exit=%d\n' "$lane" "$reading" "$status"
+                exit "$status"
+              fi
+            done
+            if [[ "$lane" == recorder ]]; then
+              checkpoint=0
+              python3 scripts/ci/probe-5956-tatr-page-counts.py "${probe_args[@]}" || checkpoint=$?
+              printf 'recorder_checkpoint_exit=%s\n' "$checkpoint"
+            fi
+          done
+          python3 scripts/ci/probe-5956-tatr-page-counts.py "${probe_args[@]}" \
+            --current "$work/current-default.json" --current-pages "$work/current-pages.json"
