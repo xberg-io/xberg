@@ -56,6 +56,7 @@ pub(super) fn capture(
     limits: &mut SecurityLimits,
     inventory: WordInventory,
 ) -> Option<(CaptionRewrite, CaptionPaintProof)> {
+    probe_capture_input(result, frame, inventory);
     let [table] = result.tables.as_slice() else { return None };
     if result.document.is_some()
         || result.raw_ocr_source_frame.is_some()
@@ -91,7 +92,7 @@ pub(super) fn capture(
         return None;
     }
     let prose = proof.lines().join("\n");
-    (prose.len() <= grid.len()).then(|| {
+    let candidate = (prose.len() <= grid.len()).then(|| {
         (
             CaptionRewrite {
                 grid: grid.to_owned(),
@@ -103,7 +104,80 @@ pub(super) fn capture(
             },
             proof.paint,
         )
-    })
+    });
+    if let Some((rewrite, _)) = &candidate {
+        probe_text("capture-grid", page, &rewrite.grid);
+        probe_text("capture-prose", page, &rewrite.prose);
+    }
+    candidate
+}
+
+fn capture_probe_enabled() -> bool {
+    std::env::var("XBERG_5856_CAPTION_CAPTURE_PROBE").is_ok_and(|value| value == "1")
+}
+
+pub(super) fn probe_text(stage: &str, page: u32, text: &str) {
+    if !capture_probe_enabled() {
+        return;
+    }
+    let lines = text.lines().count();
+    let paragraphs = text.split("\n\n").filter(|part| !part.is_empty()).count();
+    eprintln!(
+        "xberg_caption_capture event=text stage={stage} page={page} bytes={} lines={lines} paragraphs={paragraphs} digest={}",
+        text.len(),
+        blake3::hash(text.as_bytes()),
+    );
+}
+
+fn probe_capture_input(result: &ExtractedDocument, frame: (u32, u32), inventory: WordInventory) {
+    if !capture_probe_enabled() {
+        return;
+    }
+    let receipt = OcrReadReceipt::from_metadata(&result.metadata);
+    let selected = receipt.processed_size;
+    let route = result
+        .ocr_elements
+        .iter()
+        .filter(|element| element.level == OcrElementLevel::Word)
+        .filter_map(|element| {
+            element
+                .backend_metadata
+                .get("backend")
+                .and_then(serde_json::Value::as_str)
+        })
+        .find_map(|backend| match backend {
+            "tesseract-iterator" => Some("tesseract-iterator"),
+            "paddle" => Some("paddle"),
+            _ => None,
+        })
+        .unwrap_or("other-or-missing");
+    let words = result
+        .ocr_elements
+        .iter()
+        .filter(|element| element.level == OcrElementLevel::Word)
+        .count();
+    eprintln!(
+        "xberg_caption_capture event=input page={} route={route} frame={}x{} typed_receipt={} selected_frame_present={} selected_frame={}x{} typed_psm={} metadata_psm={} tables={} formulas={} elements={} words={} inventory_words={} inventory_skipped={} has_document={} has_raw_frame={}",
+        result.ocr_elements.first().map_or(0, |element| element.page_number),
+        frame.0,
+        frame.1,
+        0,
+        u8::from(selected.is_some()),
+        selected.map_or(0, |size| size.0),
+        selected.map_or(0, |size| size.1),
+        receipt.psm.unwrap_or(-1),
+        crate::ocr_receipt::psm_text(&result.metadata)
+            .and_then(|value| value.parse::<i32>().ok())
+            .unwrap_or(-1),
+        result.tables.len(),
+        result.formulas.len(),
+        result.ocr_elements.len(),
+        words,
+        inventory.count,
+        inventory.skipped,
+        u8::from(result.document.is_some()),
+        u8::from(result.raw_ocr_source_frame.is_some()),
+    );
 }
 
 pub(super) async fn verify_paint(

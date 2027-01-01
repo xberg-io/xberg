@@ -31,6 +31,19 @@ which guarantees that every data point can be traced back to row and column head
 grid coordinates in the table. In the JSON representation, the span information is reflected in the
 fields of each table cell (C).";
 
+fn emit_caption_probe(stage: &str, page: u32, text: &str) {
+    if !std::env::var("XBERG_5856_CAPTION_CAPTURE_PROBE").is_ok_and(|value| value == "1") {
+        return;
+    }
+    let lines = text.lines().count();
+    let paragraphs = text.split("\n\n").filter(|part| !part.is_empty()).count();
+    eprintln!(
+        "xberg_caption_capture event=output stage={stage} page={page} bytes={} lines={lines} paragraphs={paragraphs} digest={}",
+        text.len(),
+        blake3::hash(text.as_bytes()),
+    );
+}
+
 #[derive(serde::Deserialize)]
 struct SourceCaption {
     table: OcrTable,
@@ -67,6 +80,18 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     assert_eq!(pages.len(), 9);
     let page = &pages[8];
     assert_eq!(page.page_number, 9);
+    emit_caption_probe("page", page.page_number, &page.content);
+    emit_caption_probe("document", page.page_number, &document.content);
+    if std::env::var("XBERG_5856_CAPTION_CAPTURE_PROBE").is_ok_and(|value| value == "1") {
+        if let Some(start) = page.content.find(CAPTION_START) {
+            emit_caption_probe("page-caption", page.page_number, &page.content[start..]);
+        }
+        if let Some(node) = document.document.as_ref().and_then(|structure| structure.nodes.last())
+            && let NodeContent::Paragraph { text } = &node.content
+        {
+            emit_caption_probe("node", 9, text);
+        }
+    }
     let confidence = page.ocr_confidence.as_ref().expect("accepted page OCR");
     assert_eq!(confidence.backend, "tesseract");
     assert_eq!(confidence.word_count, 522);

@@ -6663,6 +6663,7 @@ impl MixedOcrContext<'_> {
             {
                 use crate::extractors::pdf::reconcile::span_edit;
                 if let Some(edits) = rewrite.edits(document, text, page) {
+                    super::caption_conversion::probe_text("page-before-apply", page, text);
                     span_edit::apply(
                         span_edit::ReadSurfaces {
                             text,
@@ -6671,6 +6672,7 @@ impl MixedOcrContext<'_> {
                         },
                         edits,
                     );
+                    super::caption_conversion::probe_text("page-after-apply", page, text);
                 }
             }
         }
