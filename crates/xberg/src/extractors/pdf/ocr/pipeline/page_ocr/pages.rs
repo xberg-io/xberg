@@ -514,31 +514,26 @@ impl PageOcrContext<'_> {
             },
         )
         .await?;
-        if fallback.unread_at_limit {
-            reads.unrecovered_at_limit.push(page_idx);
-        }
-        let mut xobject_retry_ran_empty = false;
-        if let Some(recovery) = fallback.recovery {
-            let mut recovered = recovery.apply(
-                document_page_number,
-                &mut ocr_result,
-                &mut retry_texts_outside_tables[page_idx],
-                &mut public_ocr_pages,
-                &mut image_fallback_warnings,
-            );
-            xobject_retry_ran_empty = recovered.ran_empty;
-            pages_with_recovered_xobject_payload[page_idx] = recovered.recovered_payload;
-            accumulated_llm_usage.append(&mut recovered.llm_usage);
-            collected_tables.append(&mut recovered.tables);
-            accumulated_formulas.append(&mut recovered.formulas);
-            if let Some(metadata) = recovered.image_preprocessing {
-                preprocessing_by_page.insert(document_page_number, metadata);
-            }
-            if capture_rasters {
-                captured_rasters.extend(recovered.images);
-            }
-            image_fallback_warnings.push(recovered.warning);
-        }
+        let fallback = fallback.publish(
+            &mut ocr_result,
+            embedded_image_recovery::PublicationPage {
+                index: page_idx,
+                number: document_page_number,
+                capture_rasters,
+            },
+            embedded_image_recovery::PublicationState {
+                unrecovered_at_limit: &mut reads.unrecovered_at_limit,
+                text_outside_tables: &mut retry_texts_outside_tables,
+                recovered_payload: &mut pages_with_recovered_xobject_payload,
+                public_pages: &mut public_ocr_pages,
+                warnings: &mut image_fallback_warnings,
+                llm_usage: &mut accumulated_llm_usage,
+                tables: &mut collected_tables,
+                formulas: &mut accumulated_formulas,
+                preprocessing: &mut preprocessing_by_page,
+                rasters: &mut captured_rasters,
+            },
+        );
 
         page_result_accounting::account(
             page_result_accounting::Page {
@@ -547,7 +542,7 @@ impl PageOcrContext<'_> {
                 read: &ocr_result,
                 backend_error: reads.errors[offset].take(),
                 recovered_xobject_payload: pages_with_recovered_xobject_payload[page_idx],
-                xobject_retry_ran_empty,
+                xobject_retry_ran_empty: fallback.ran_empty,
             },
             page_result_accounting::State {
                 backend_additional_metadata: &mut backend_additional_metadata,

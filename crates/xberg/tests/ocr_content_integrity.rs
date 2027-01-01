@@ -245,6 +245,14 @@ fn test_ocr_embedded_image_retry_text_survives_a_retry_table() {
         };
 
         let result = extract_uri_document_blocking(&file_path, None, &config).expect("OCR extraction must succeed");
+        let recovered = result
+            .processing_warnings
+            .iter()
+            .filter(|warning| {
+                warning.source == "ocr" && warning.message.contains("OCR was retried on the embedded image bytes")
+            })
+            .count();
+        assert_eq!(recovered, 1, "{:?}", result.processing_warnings);
 
         assert_eq!(result.tables.len(), 1, "the retry must find exactly one table");
         assert_eq!(
