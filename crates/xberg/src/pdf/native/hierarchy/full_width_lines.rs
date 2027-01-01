@@ -199,10 +199,11 @@ pub(super) fn keep_wrapped_cells_whole(spans: &mut Vec<TextSpan>) {
             for index in rows[1].iter().filter_map(|piece| place(piece)) {
                 next.push(index);
                 // The marks of a piece stand right behind it, off the baseline of the row. ~keep
-                // Each mark is set at the one before it, so a row of marks can reach far past the letter. ~keep
+                // Each mark is set at the one before it, so a row of marks can reach far past the letter, but
+                // not into the next cell. ~keep
                 let mut end = spans[index].bbox.right();
                 for mark in index + 1..spans.len() {
-                    if !is_mark_of(&spans[mark], &spans[index], end) {
+                    if spans[mark].bbox.x >= right || !is_mark_of(&spans[mark], &spans[index], end) {
                         break;
                     }
                     end = end.max(spans[mark].bbox.right());
@@ -780,6 +781,32 @@ mod tests {
                 "but not:",
                 "pressure per unit",
                 "Another paragraph",
+            ]
+        );
+    }
+
+    #[test]
+    fn small_text_of_the_next_cell_is_not_a_mark_of_the_cell_before_it() {
+        let mut spans = vec![
+            span("Example:", 72.0, 500.0, 40.0, SIZE),
+            span("pressure is force", 126.0, 500.0, 90.0, SIZE),
+            span("but not:", 288.0, 500.0, 34.0, SIZE),
+            span("pressure per unit", 334.0, 500.0, 90.0, SIZE),
+            span("or pressure is force per variable", 126.0, 488.0, 140.0, SIZE),
+            span("max", 266.0, 483.0, 16.0, 8.0),
+            span("as in the older texts", 288.0, 483.0, 80.0, 8.0),
+        ];
+        keep_wrapped_cells_whole(&mut spans);
+        assert_eq!(
+            texts(&spans),
+            [
+                "Example:",
+                "pressure is force",
+                "or pressure is force per variable",
+                "max",
+                "but not:",
+                "pressure per unit",
+                "as in the older texts",
             ]
         );
     }
