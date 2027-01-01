@@ -1,59 +1,106 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  outlined-tables:
+    name: Current stock replay of the two outlined-table spacings
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5708-current-stock-outlined-tables' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_BUILD_JOBS: "2"
+      RUST_MIN_STACK: "16777216"
+      RAYON_NUM_THREADS: "2"
+      XBERG_PROOF_FEATURES: pdf-ocr,layout-detection,ort-dynamic,xberg/bundle-tessdata-eng
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact stock source and proof-only overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=3f2449a54f6e63bd9f136154c46bb36c8be0e7bd
+          test "$(git rev-parse "$product^{tree}")" = fc9f35367863243eb553bb26daccfdb0adce6e30
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $product"
+          expected=$(printf '%s\t%s\n' M .github/workflows/ci-rust.yaml A scripts/ci/probe_5708_outlined_tables.py)
+          test "$(git diff --name-status "$product" HEAD)" = "$expected"
+          git diff --quiet HEAD
+          test "$(uname -m)" = x86_64
+          printf 'profile=current_stock product=%s features=%s fixture_generator=9b005730eff938553b2379970cdc3771583940ec\n' \
+            "$product" "$XBERG_PROOF_FEATURES"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: outlined-pdf-tables-stock
+          use-sccache: "true"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          verify-linux-archive: "true"
+          dest-dir: ort-libs
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "true"
+          install-args: python uv
+
+      - name: Verify the layout models and pin the stock English tessdata
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$ORT_DYLIB_PATH"
+          (
+            cd "$HOME/.cache/xberg/layout"
+            sha256sum --check <<'PINNED'
+          3bf2fb0ee6df87435b7ae47f0f3930ec3dc97ec56fd824acc6d57bc7a6b89ef2  rtdetr/model.onnx
+          c11f4033da75e9c4d41c403ef356e89caa0a37a7d111b55461e7d5ba856bb6b6  tatr/tatr.onnx
+          PINNED
+          )
+          mkdir -p "$RUNNER_TEMP/outlined-pdf-tessdata"
+          cd "$RUNNER_TEMP/outlined-pdf-tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output eng.traineddata
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 eng.traineddata | sha256sum --check
+
+      - name: Build the stock binary with the historical feature profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--locked -p xberg-cli --no-default-features --features "$XBERG_PROOF_FEATURES")
+          cargo tree "${args[@]}" -e features -i ort > "$RUNNER_TEMP/outlined-ort-features"
+          grep -qF 'ort feature "load-dynamic"' "$RUNNER_TEMP/outlined-ort-features"
+          cargo build "${args[@]}" --bin xberg
+          sha256sum target/debug/xberg "$ORT_DYLIB_PATH"
+          git diff --quiet HEAD
+
+      - name: Record both spacings and enforce the stock Markdown oracle
+        env:
+          TESSDATA_PREFIX: ${{ runner.temp }}/outlined-pdf-tessdata
+          XBERG_ORT_EP: cpu
+          HF_HUB_OFFLINE: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-project --python "$(command -v python)" --no-python-downloads \
+            --with fonttools==4.69.1 --with reportlab==5.2.0 python scripts/ci/probe_5708_outlined_tables.py \
+            --font crates/xberg-native-pdf/src/fonts/assets/DejaVuSans.ttf \
+            --cli target/debug/xberg
