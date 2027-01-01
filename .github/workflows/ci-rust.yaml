@@ -1,59 +1,84 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Attribute drawn Type 1 radicals
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5994-tex-radical-attribution'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          submodules: recursive
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Require exact proof and pinned public pages
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse HEAD^1)" = b0d95c2e9b981cbbddb39618d93cef11a9dbfb32
+          test "$(git rev-parse 'HEAD^1^{tree}')" = eae6d2bbdcdb73adfaa22bc6b74687da546c1daf
+          test "$(git rev-parse HEAD:test_documents)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          sha256sum --check <<'PINNED'
+          837f58ca4c51a56fbebb0989b4a555accccbe6288e4751c06adaa1edab0d3c14  test_documents/pdf/regression_pages/arxiv-2405.00399v1-p16.pdf
+          8843c419ae6e36aa019af4b6a1155bf798fd589463df572b188f88bc402f6b77  test_documents/pdf/regression_pages/gutenberg-38769-p74.pdf
+          PINNED
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5994-tex-radical
+          use-sccache: "true"
+
+      - name: Verify the currently missing exact glyph names
+        shell: bash
+        run: |
+          set -euo pipefail
+          selector=fonts::font_dict::tests::nonstandard_symbol_fonts::tex_sized_radicals_keep_case_distinct_names_without_overriding_tounicode
+          log="$RUNNER_TEMP/5994-radical-baseline.log"
+          status=0
+          cargo test --locked -p xberg-native-pdf --lib "$selector" -- --exact --color never > "$log" 2>&1 || status=$?
+          test "$status" = 101 || { tail -40 "$log"; exit 1; }
+          test "$(grep -c '^running 1 test$' "$log")" = 1 || { tail -40 "$log"; exit 1; }
+          grep -Fx "test $selector ... FAILED" "$log"
+          grep -F 'Some('\''�'\''), Some('\''�'\'')' "$log"
+          grep -F 'Some('\''√'\''), Some('\''√'\'')' "$log"
+          grep -E '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;' "$log"
+
+      - name: Count selected face glyphs and raw span roots
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p xberg-native-pdf --example radical_glyph_attribution_5994
+          for name in arxiv-2405.00399v1-p16 gutenberg-38769-p74; do
+            log="$RUNNER_TEMP/$name.radical-attribution"
+            cargo run --locked -p xberg-native-pdf --example radical_glyph_attribution_5994 -- "test_documents/pdf/regression_pages/$name.pdf" > "$log" 2>&1
+            printf 'fixture=%s\n' "$name"
+            test "$(grep -c '^radical_page ' "$log")" = 1
+            grep -E '^radical_page glyphs=[1-9][0-9]* visible_radicals=[0-9]+ raw_spans=[1-9][0-9]* raw_radicals=[0-9]+$' "$log"
+            grep -E '^radical_slot name=radical(big|bigg|Big|Bigg) code=[0-9]+ mapping=(radical|replacement|unresolved|other) x=-?[0-9]+\.[0-9]+ y=-?[0-9]+\.[0-9]+$' "$log" | sort -u || true
+            awk '/^radical_slot /{a[$0]=1} END{print "distinct_named_glyph_positions=" length(a)}' "$log"
+          done
