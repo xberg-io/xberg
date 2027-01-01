@@ -1,59 +1,111 @@
-name: CI Rust
+name: Paired tall PDF OCR budget proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      product_head:
+        description: Signed merge of exact main and selector fix
+        required: true
+        type: string
+      proof_tree:
+        description: Exact tree of the signed proof-only child
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  BASE: b2fba78e80278ff77ef63b77d1a4fffb3bc2992f
+  CANDIDATE: 764caccae92426d92db53e78e1d5c01e3340e55b
+  PRODUCT_TREE: 99aef37b88ce7fcd34cf63f3f332fcf1ee89b6db
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_BACKTRACE: short
+  RUST_MIN_STACK: "16777216"
+  OMP_THREAD_LIMIT: "1"
+  HF_HUB_OFFLINE: "1"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  budget-retry:
+    name: Compare both tall reads and execute 17 independent budget cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact product and proof-only child
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          test "$GITHUB_REPOSITORY" = xberg-io/xberg
+          test "$GITHUB_REF" = refs/heads/proof/6215-tall-budget-b2f
+          sha_pattern='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha_pattern && "$PROOF_TREE" =~ $sha_pattern ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git show -s --format=%P "$PRODUCT_HEAD")" = "$BASE $CANDIDATE"
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/probe-6215-tall-comparison.py) \
+            <(git diff --name-only "$PRODUCT_HEAD" HEAD)
+          test "$(git rev-parse HEAD:scripts/ci/probe-6215-tall-comparison.py)" = 708d31dfa7fa724757da7d16039d8fea6a108fb2
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          runner=scripts/ci/rust/run-focused-pr-tests.sh
+          test "$(git hash-object "$runner")" = 97497a5e90c1d99f70fac938c019d4deb232bbdb
+          sha256sum --check <<'PINNED'
+          c1d51612ea92e34e7ac0bac621fad1615d14508e4864402839478a45e6001da8  fixtures/repros/tall-scan-strips/jpeg-tall.pdf
+          6c63ee7f951f24aa3a40ad6384e885047697d30fb68f798a5c5892e2c725111c  fixtures/repros/tall-scan-strips/expected.txt
+          15a1fc1facb50bffc8f41f0af8539f42108b08365dc3fdafeff6c73dd9b9f6b9  fixtures/repros/label-scan-over-image-budget/label-scan.pdf
+          4ac4e331d6a005e234dcea91ade7079eb1b6009c066710bbdb64d84c4dbda908  fixtures/repros/label-scan-over-image-budget/label-scan-two-pages.pdf
+          9988818083f07da3d5c9d2fce68424209003c18ea71ae371226f1386aeb15adc  fixtures/repros/label-scan-over-image-budget/label-scan-progressive.pdf
+          a9044adc24ede669a408509ffc262a49d34d6ef28e526b02837a26da1c0b1500  fixtures/repros/label-scan-over-image-budget/label-scan-mixed-progressive.pdf
+          PINNED
+          printf 'proof6215 product=%s tree=%s fixtures=6\n' "$PRODUCT_HEAD" "$PRODUCT_TREE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+          cache: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Stage the English model used by the pdf-ocr runner
+        run: |
+          tessdata="$RUNNER_TEMP/xberg-focused-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Run the paired tall selector and independent budget controls
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export TMPDIR="$RUNNER_TEMP"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/6215-shared-target"
+          stock="$(mktemp -d "$RUNNER_TEMP/6215-stock.XXXXXX")"
+          git worktree add --quiet --detach "$stock" "$BASE"
+          python3 scripts/ci/probe-6215-tall-comparison.py \
+            --stock "$stock" --candidate "$GITHUB_WORKSPACE" --product "$PRODUCT_HEAD"
