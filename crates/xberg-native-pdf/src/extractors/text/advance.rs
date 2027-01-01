@@ -1403,6 +1403,25 @@ impl<'doc> TextExtractor<'doc> {
                     if let Some(hold) = self.emit_hold()
                         && !unpainted_white
                     {
+                        if let Some(font) = font
+                            && font.subtype == "Type1"
+                            && let Ok(code) = u8::try_from(char_code)
+                            && let Some(data) = font.embedded_font_data.as_deref()
+                            && let Some(
+                                name
+                                @ ("radicalbig" | "radicalbigg" | "radicalBig" | "radicalBigg"),
+                            ) = crate::fonts::type1_encoding::explicit_glyph_name(data, code)
+                        {
+                            let mapping = match unicode_char {
+                                '\u{221a}' => "radical",
+                                '\u{fffd}' => "replacement",
+                                '\u{fffe}' => "unresolved",
+                                _ => "other",
+                            };
+                            eprintln!(
+                                "radical_slot name={name} code={code} mapping={mapping} x={char_origin_x:.3} y={char_origin_y:.3}"
+                            );
+                        }
                         super::marked_content::push_held(&mut self.chars, &mut self.char_holds, text_char, hold);
                     }
                 }
