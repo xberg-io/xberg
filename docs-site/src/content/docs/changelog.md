@@ -383,6 +383,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Added
 
+- **heic:** AVC image sequences (`.avcs`) and other HEIF files with a primary AVC item can be read when that item is a single progressive intra-coded IDR picture. The pure-Rust decoder supports 8- and 10-bit monochrome, 4:2:0 and 4:2:2 pictures. HDR pictures are refused. (#5851)
 #### PDF
 
 - **ocr:** the mixed OCR raster-bound test waits for its expected concurrent batch instead of racing a fixed sleep, so a busy test machine no longer flakes the control (#5232).

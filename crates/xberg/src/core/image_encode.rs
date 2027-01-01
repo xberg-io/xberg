@@ -511,15 +511,25 @@ fn validate_heic_encoded_input_budget(
 /// uniform input regardless of the source chroma.
 #[cfg(feature = "heic")]
 fn decode_heic(data: &[u8], source_format: &str, limits: &SecurityLimits) -> Result<DynamicImage, EncodeWarning> {
-    use crate::extraction::heif::{heifer_image_size, heifer_options};
+    use crate::extraction::heif::{avc, heifer_non_avc_size, heifer_options};
 
     let decode_failed = |message: String| EncodeWarning::DecodeFailed {
         source_format: source_format.to_string(),
         message,
     };
     validate_heic_encoded_input_budget(data.len(), source_format, limits)?;
-    let (width, height) = heifer_image_size(data).map_err(|error| decode_failed(error.to_string()))?;
+    let avc = avc::primary_picture(data).map_err(|error| decode_failed(error.to_string()))?;
+    let (width, height) = match &avc {
+        Some(picture) => picture.displayed_size(),
+        None => heifer_non_avc_size(data).map_err(|error| decode_failed(error.to_string()))?,
+    };
     validate_heic_decode_budget(width, height, source_format, data.len(), limits)?;
+    if let Some(picture) = avc {
+        return picture
+            .decode_rgba8(limits)
+            .map(DynamicImage::ImageRgba8)
+            .map_err(|error| decode_failed(error.to_string()));
+    }
     let decoded =
         heifer::decode_srgb_rgba8(data, &heifer_options(limits)).map_err(|error| decode_failed(error.to_string()))?;
     if (decoded.width, decoded.height) != (width, height) {
