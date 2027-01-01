@@ -310,6 +310,7 @@ pub(crate) const POWER_POINT_MIME_TYPE: &str =
 pub(crate) const DOCX_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 pub(crate) const LEGACY_WORD_MIME_TYPE: &str = "application/msword";
 pub(crate) const LEGACY_POWERPOINT_MIME_TYPE: &str = "application/vnd.ms-powerpoint";
+pub(crate) const PUBLISHER_MIME_TYPE: &str = "application/x-mspublisher";
 /// Only reachable from `detect_ole2_package`, which is gated on the feature set that pulls in
 /// the `cfb` crate; without one of those features nothing names this constant and `-D warnings`
 /// rejects it as dead code. Gate must track that function's. ~keep
@@ -577,6 +578,11 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["ppt", "pot", "pps"],
         mime_type: "application/vnd.ms-powerpoint",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["pub"],
+        mime_type: PUBLISHER_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -2015,7 +2021,18 @@ pub(crate) fn detect_mime_type_from_bytes_with_limits(content: &[u8], limits: &S
         content.len() as u64,
         PackageInspection::FullArchive,
         limits,
-    )?;
+    );
+    #[cfg(feature = "office")]
+    let detected = detected.or_else(|error| {
+        if content.starts_with(&OLE2_MAGIC)
+            && let Some(mime) = detect_ole2_package(std::io::Cursor::new(content), limits)
+            && mime == PUBLISHER_MIME_TYPE
+        {
+            return Ok(mime);
+        }
+        Err(error)
+    });
+    let detected = detected?;
     Ok(canonical_mime_type(&detected).map_or(detected, str::to_string))
 }
 
@@ -3217,7 +3234,13 @@ fn detect_ole2_package<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) -
         "00020810-0000-0000-c000-000000000046" | "00020820-0000-0000-c000-000000000046" => LEGACY_EXCEL_MIME_TYPE,
         "00020906-0000-0000-c000-000000000046" => LEGACY_WORD_MIME_TYPE,
         "64818d10-4f9b-11cf-86ea-00aa00b929e8" => LEGACY_POWERPOINT_MIME_TYPE,
-        _ => return None,
+        _ => {
+            #[cfg(feature = "office")]
+            if crate::extractors::publisher::is_supported(compound_file) {
+                return Some(PUBLISHER_MIME_TYPE.to_owned());
+            }
+            return None;
+        }
     };
     Some(mime_type.to_string())
 }
