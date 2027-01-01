@@ -1,8 +1,8 @@
 #[cfg(test)]
 use super::flat_ocr_page_document;
 use super::{
-    LayerFirst, LineAt, LineBox, MergedOcrAssets, OcrRowIndex, processed_ocr_layout_dimensions,
-    reindex_structured_ocr_page, resolved_ocr_correction_degrees,
+    LayerFirst, LineAt, LineBox, MergedOcrAssets, OcrRowIndex, page_read_dimensions, reindex_structured_ocr_page,
+    resolved_ocr_correction_degrees,
 };
 
 /// Exact literals whose complete set of native occurrences has a one-to-one OCR match.
@@ -60,7 +60,7 @@ impl MatchedLayerOccurrences {
             return None;
         }
         let media = upright_media_box(pdf, page_index)?;
-        let raster = processed_ocr_layout_dimensions(&read.metadata)?;
+        let raster = page_read_dimensions(read)?;
         let (words, ocr) = iterator_words(read, raster, media)?;
         let lines = pdf.extract_text_lines(page_index).ok()?;
         let mut native: ahash::AHashMap<&str, Vec<LineBox>> = ahash::AHashMap::new();
