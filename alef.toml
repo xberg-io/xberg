@@ -80,6 +80,7 @@ user_owned = [
   "e2e/php/composer.json",
   # The Ruby lint dependencies are maintained in this Gemfile and its lockfile. ~keep
   "e2e/ruby/Gemfile",
+  "e2e/ruby/spec/binding_boundaries_spec.rb",
   "e2e/swift_e2e/Package.swift",
   "e2e/wasm/package.json",
   "e2e/zig/build.zig",
@@ -3513,6 +3514,9 @@ options_type = "LateInteractionConfig"
 options_via = "from_json"
 from_json_module = "xberg._xberg"
 
+[crates.e2e.calls.embed_multi_vector.overrides.ruby]
+options_type = "LateInteractionConfig"
+
 [crates.e2e.calls.rerank]
 options_type = "RerankerConfig"
 function = "rerank"
@@ -3533,6 +3537,9 @@ options_type = "RerankerConfig"
 options_type = "RerankerConfig"
 options_via = "from_json"
 from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.rerank.overrides.ruby]
+options_type = "RerankerConfig"
 
 [crates.e2e.calls.list_supported_formats]
 result_is_simple = true
@@ -3618,6 +3625,9 @@ options_type = "UrlExtractionConfig"
 options_via = "from_json"
 from_json_module = "xberg._xberg"
 
+[crates.e2e.calls.map_url.overrides.ruby]
+options_type = "UrlExtractionConfig"
+
 [crates.e2e.calls.classify_chunks_owned]
 function = "classify_chunks_owned"
 module = "xberg"
@@ -3650,6 +3660,9 @@ options_type = "ChunkClassificationConfig"
 options_via = "from_json"
 from_json_module = "xberg._xberg"
 
+[crates.e2e.calls.classify_chunks_owned.overrides.ruby]
+options_type = "ChunkClassificationConfig"
+
 [crates.e2e.calls.redact_external]
 function = "redact_external"
 module = "xberg"
@@ -3680,6 +3693,9 @@ options_type = "RedactionConfig"
 options_type = "RedactionConfig"
 options_via = "from_json"
 from_json_module = "xberg._xberg"
+
+[crates.e2e.calls.redact_external.overrides.ruby]
+options_type = "RedactionConfig"
 
 [crates.e2e.calls.table_to_markdown]
 function = "table_to_markdown"

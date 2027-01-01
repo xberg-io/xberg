@@ -17,9 +17,10 @@
 	"skip": {
 		"languages": [
 			"go",
+			"ruby",
 			"wasm"
 		],
-		"reason": "classify_chunks_owned is excluded from browser bindings; the generated Go test reuses the variable of the argument named result"
+		"reason": "classify_chunks_owned is excluded from browser bindings; the generated Go test reuses the variable of the argument named result; Ruby covers this fixture in binding_boundaries_spec.rb because Alef does not substitute the nested mock URL"
 	},
 	"call": "classify_chunks_owned",
 	"input": {

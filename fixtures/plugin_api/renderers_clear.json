@@ -15,21 +15,17 @@
       "node": {
         "reason": "The Node E2E suite shares a native renderer registry between test files. The destructive clear is checked in an isolated Node process by the curated registry tests instead.",
         "documentation": "docs-site/src/content/docs/concepts/plugin-system.md"
+      },
+      "ruby": {
+        "reason": "The Ruby E2E suite shares a native renderer registry between examples. The clear is verified in a separate Ruby process by binding_boundaries_spec.rb.",
+        "documentation": "docs-site/src/content/docs/concepts/plugin-system.md"
       }
     }
   },
-  "tags": [
-    "renderer",
-    "plugin_management",
-    "clear",
-    "trait-bridge"
-  ],
+  "tags": ["renderer", "plugin_management", "clear", "trait-bridge"],
   "skip": {
-    "languages": [
-      "c",
-      "node"
-    ],
-    "reason": "C does not expose the callback registry. Node tests the destructive clear in an isolated process so it cannot affect other E2E cases."
+    "languages": ["c", "node", "ruby"],
+    "reason": "C does not expose the callback registry. Node and Ruby test the destructive clear in an isolated process so it cannot affect other E2E cases."
   },
   "call": "clear_renderers",
   "assertions": [
