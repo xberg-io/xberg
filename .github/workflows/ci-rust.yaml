@@ -38,6 +38,11 @@ on:
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      proof_tree:
+        description: Exact tree of the signed proof overlay
+        required: false
+        type: string
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -57,3 +62,141 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  keynote-framed-text:
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6107-keynote-framed-text' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      LEGACY_SHA: e7b3cffa52ca4d67465a9fbf919a13808f1ddf74bc2fd250ea9ea877d9beecd1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Require exact base, tests-only RED, candidate and workflow overlay
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          base=9d53823fe716926b59f421dda092c8ccae4cdcd1
+          workflow=.github/workflows/ci-rust.yaml
+          samples=crates/xberg/tests/known_text_corpus_formats/samples.rs
+          product=crates/xberg/src/extractors/iwork/keynote.rs
+          fixture=crates/xberg/tests/fixtures/known_text/deck.key
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse "$base^{tree}")" = f50121cc55529e3b5435a7b654e4ddfd2b2c49df
+          green=$(git rev-parse HEAD^)
+          red=$(git rev-parse "$green^")
+          test "$(git show -s --format=%P HEAD)" = "$green"
+          test "$(git show -s --format=%P "$green")" = "$red"
+          test "$(git show -s --format=%P "$red")" = "$base"
+          test "$(git rev-parse "$red^{tree}")" = 6a5294bd024e5301c386722550b4f7727a103e2d
+          test "$(git rev-parse "$green^{tree}")" = 0e3a2fd1d2f7b7dea6e57e197afd8b15e48870ea
+          test "$(git diff --name-only "$base" "$red")" = "$samples"
+          test "$(git diff --name-only "$red" "$green")" = "$product"
+          test "$(git diff --name-only "$green" HEAD)" = "$workflow"
+          test "$(git rev-parse "$green:$samples")" = 31398b5970b6861c3c3fb08e0515890156742d94
+          test "$(git rev-parse "$green:$product")" = 037a35012a3dce170134449ebf186d7ca19fd6ef
+          test "$(git rev-parse "HEAD:$fixture")" = 70a1a253729210674a691479646c1c214953ddbe
+          printf '%s  %s\n' c6317b75983d7b214ed660fab7463cb073806c5c844c9a32df754ed487f2ac42 "$fixture" | sha256sum --check
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          printf 'RED_COMMIT=%s\nGREEN_COMMIT=%s\nPROOF_COMMIT=%s\n' "$red" "$green" "$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: iwork/test.key
+
+      - name: Verify the external legacy fixture and its manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          jq -e --arg sha "$LEGACY_SHA" '.objects["iwork/test.key"] == {"sha256": $sha, "size": 369}' \
+            test_documents/corpus.lock.json >/dev/null
+          printf '%s  %s\n' "$LEGACY_SHA" test_documents/iwork/test.key | sha256sum --check
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 6107-keynote-framed-text
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Compare framed deck RED and GREEN and verify existing public legacy route
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6107-keynote.XXXXXX")"
+          trap 'git switch --quiet --detach "$PROOF_COMMIT"; rm -rf -- "$dir"' EXIT
+          features=formats,ocr,bundle-tessdata-eng
+          deck=samples::keynote_deck_keeps_every_word
+          module=extractors::iwork::keynote::tests::
+          legacy=iwork_tests::should_route_minimal_keynote_package_to_keynote_extractor
+          run_case() {
+            local label="$1" rc=0
+            shift
+            cargo test --locked -p xberg --features "$features" "$@" > "$dir/$label.log" 2>&1 || rc=$?
+            printf '%s\n' "$rc" > "$dir/$label.exit"
+          }
+          git switch --quiet --detach "$RED_COMMIT"
+          run_case red --test known_text_corpus_formats -- --exact "$deck" --show-output --test-threads=1
+          git switch --quiet --detach "$GREEN_COMMIT"
+          run_case green --test known_text_corpus_formats -- --exact "$deck" --show-output --test-threads=1
+          run_case controls --lib -- "$module" --show-output --test-threads=1
+          run_case legacy --test iwork_integration -- --exact "$legacy" --show-output --test-threads=1
+          python3 - "$dir" "$deck" "$module" "$legacy" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          directory, deck, module, legacy = sys.argv[1:]
+          jobs = [("red", deck, 1), ("green", deck, 1), ("controls", module, 11), ("legacy", legacy, 1)]
+          qualified = True
+          for case, selector, count in jobs:
+              log = (Path(directory) / f"{case}.log").read_text(errors="replace")
+              rc = int((Path(directory) / f"{case}.exit").read_text())
+              collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+              want = "FAILED" if case == "red" else "ok"
+              names = [name for name, result in re.findall(r"^test ([\w:]+) \.\.\. (ok|FAILED)$", log, re.M)
+                       if result == want]
+              names_ok = (len(set(names)) == count and all(name.startswith(selector) for name in names)
+                          if case == "controls" else names == [selector])
+              summary = re.findall(
+                  r"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored;", log, re.M
+              )
+              intended_red = bool(re.search(r'Err` value: "no line \\"[^\r\n]+?\\" in its place', log))
+              expected = ("FAILED", "0", "1", "0") if case == "red" else ("ok", str(count), "0", "0")
+              passed = (rc == (101 if case == "red" else 0) and collected == [str(count)] and names_ok
+                        and summary == [expected] and (case != "red" or intended_red))
+              codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]", log, re.M)))
+              print(f"case={case} exit={rc} collected={','.join(collected) or 'none'} expected={count} "
+                    f"named={len(names)} expected_deck_text_failure={int(intended_red)} qualified={int(passed)} "
+                    f"compiler_codes={','.join(codes) or 'none'}")
+              qualified &= passed
+          if not qualified:
+              raise SystemExit("Required exact Keynote text or compatibility evidence did not qualify")
+          PY
