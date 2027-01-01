@@ -1689,6 +1689,7 @@ fn source_format_to_mime_type(format: &str) -> &'static str {
         "eml" | "msg" => "message/rfc822",
         "pst" => "application/vnd.ms-outlook-pst",
         "mbox" => "application/mbox",
+        "onenote" => crate::core::mime::ONENOTE_MIME_TYPE,
         "rtf" => "application/rtf",
         "txt" | "text" => "text/plain",
         "djot" => "text/x-djot",
