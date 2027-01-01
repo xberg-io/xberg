@@ -31,6 +31,8 @@
 
   <ItemGroup>
     <None Include="../../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../../ATTRIBUTIONS.md" Pack="true" PackagePath="/" />
+    <None Include="../../../THIRD_PARTY_LICENSES.md" Pack="true" PackagePath="/" />
     <None Include="../README.md" Pack="true" PackagePath="/" />
     <!-- Thin meta-package: no runtimes/** payload here. Native closures ship in the
          per-RID XbergIo.Xberg.runtime.<rid> packages (see ../Xberg.Runtime); this

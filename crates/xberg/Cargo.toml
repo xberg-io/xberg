@@ -17,6 +17,8 @@ include = [
   "/Cargo.toml",
   "/Cargo.lock",
   "/LICENSE*",
+  "/ATTRIBUTIONS.md",
+  "/THIRD_PARTY_LICENSES.md",
   "/README*",
   "/build.rs",
   "/source_hash.rs",

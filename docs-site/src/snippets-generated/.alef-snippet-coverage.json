@@ -901,7 +901,6 @@
     "kotlin-android/contract/api_extract_with_external_redaction.md",
     "kotlin-android/contract/api_extract_with_external_redaction_default_encoding.md",
     "kotlin-android/contract/api_extract_with_external_redaction_invalid_encoding.md",
-    "kotlin-android/contract/api_extract_with_layout_pages.md",
     "kotlin-android/contract/api_find_unmarked_claims.md",
     "kotlin-android/contract/api_find_unmarked_claims_cited_only.md",
     "kotlin-android/contract/api_map_url_sitemap.md",
@@ -1645,7 +1644,6 @@
     "swift/contract/api_extract_with_external_redaction.md",
     "swift/contract/api_extract_with_external_redaction_default_encoding.md",
     "swift/contract/api_extract_with_external_redaction_invalid_encoding.md",
-    "swift/contract/api_extract_with_layout_pages.md",
     "swift/contract/api_find_unmarked_claims.md",
     "swift/contract/api_find_unmarked_claims_cited_only.md",
     "swift/contract/api_map_url_sitemap.md",
@@ -12992,18 +12990,6 @@
     },
     {
       "key": {
-        "fixture_id": "api_extract_with_layout_pages",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/contract/api_extract_with_layout_pages.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "api_find_unmarked_claims",
         "language": "kotlin_android"
       },
@@ -22274,18 +22260,6 @@
     },
     {
       "key": {
-        "fixture_id": "api_extract_with_layout_pages",
-        "language": "swift"
-      },
-      "path": "swift/contract/api_extract_with_layout_pages.md",
-      "language": "swift",
-      "target": "swift",
-      "session": "swift",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "api_find_unmarked_claims",
         "language": "swift"
       },
@@ -28792,10 +28766,6 @@
   "expected": [
     {
       "fixture_id": "api_append_polygon_annotation",
-      "language": "c"
-    },
-    {
-      "fixture_id": "api_append_polygon_annotation",
       "language": "csharp"
     },
     {
@@ -28845,10 +28815,6 @@
     {
       "fixture_id": "api_append_polygon_annotation",
       "language": "zig"
-    },
-    {
-      "fixture_id": "api_append_polygon_annotations",
-      "language": "c"
     },
     {
       "fixture_id": "api_append_polygon_annotations",
@@ -29564,10 +29530,6 @@
     },
     {
       "fixture_id": "api_extract_with_layout_pages",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "api_extract_with_layout_pages",
       "language": "node"
     },
     {
@@ -29585,10 +29547,6 @@
     {
       "fixture_id": "api_extract_with_layout_pages",
       "language": "rust"
-    },
-    {
-      "fixture_id": "api_extract_with_layout_pages",
-      "language": "swift"
     },
     {
       "fixture_id": "api_extract_with_layout_pages",
@@ -38326,10 +38284,6 @@
     },
     {
       "fixture_id": "api_extract_with_layout_pages",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "api_extract_with_layout_pages",
       "language": "node"
     },
     {
@@ -38347,10 +38301,6 @@
     {
       "fixture_id": "api_extract_with_layout_pages",
       "language": "rust"
-    },
-    {
-      "fixture_id": "api_extract_with_layout_pages",
-      "language": "swift"
     },
     {
       "fixture_id": "api_extract_with_layout_pages",
@@ -46311,22 +46261,6 @@
   ],
   "missing": [],
   "documented_exceptions": [
-    {
-      "key": {
-        "fixture_id": "api_append_polygon_annotation",
-        "language": "c"
-      },
-      "reason": "The generator cannot write a C example for a function that returns bytes through output parameters",
-      "reference": "docs-site/src/content/docs/features.mdx"
-    },
-    {
-      "key": {
-        "fixture_id": "api_append_polygon_annotations",
-        "language": "c"
-      },
-      "reason": "The generator cannot write a C example for a function that returns bytes through output parameters",
-      "reference": "docs-site/src/content/docs/features.mdx"
-    },
     {
       "key": {
         "fixture_id": "api_extract_with_layout_pages",

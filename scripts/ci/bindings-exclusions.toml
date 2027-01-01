@@ -58,12 +58,6 @@ reason = "Needs liter-llm and tokio, neither of which builds for wasm."
 [[allow]]
 languages = ["node"]
 key = "exclude_platforms"
-names = ["darwin-x64"]
-reason = "No x86_64 macOS ONNX Runtime prebuilt exists to vendor into a portable addon."
-
-[[allow]]
-languages = ["node"]
-key = "exclude_platforms"
 names = ["win32-arm64-msvc"]
 reason = "No binding is built for Windows on Arm."
 

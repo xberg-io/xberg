@@ -61,7 +61,7 @@ dbg_macro = "deny"
 [workspace.dependencies]
 ahash = { version = "0.8.17", features = ["serde"] }
 anyhow = "1.0"
-async-trait = "0.1.95"
+async-trait = "0.1.96"
 base64 = "0.23.1"
 blake3 = "1"
 bytes = { version = "1", features = ["serde"] }
@@ -101,7 +101,7 @@ log = { version = "0.4", features = ["std"] }
 memmap2 = "0.9"
 mime = "0.3.18"
 minijinja = "3"
-nom-exif = { version = "3.8", default-features = false }
+nom-exif = { version = "3.9", default-features = false }
 num_cpus = "1.17.0"
 once_cell = "1.21.4"
 
@@ -122,13 +122,13 @@ same-file = "1.0.6"
 sceptre = { version = "0.11.1", default-features = false }
 
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157" }
+serde_json = { version = "1.0.158" }
 serde_toon_format = "0.4"
 sha2 = "0.11"
 similar = "3"
 tar = "0.4"
 tempfile = "3.27.0"
-thiserror = "2.0.27"
+thiserror = "2.0.30"
 # `process`, `fs`, and `rt-multi-thread` are deliberately excluded from this baseline: tokio's
 # own wasm32 gate (tokio-1.x src/lib.rs) hard-`compile_error!`s unless only
 # sync/macros/io-util/rt/time are active (`process` additionally pulls mio's

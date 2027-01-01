@@ -267,7 +267,7 @@ mod optional_base64_bytes {
 }
 
 /// Unified extraction input for all public extraction entry points.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct ExtractInput {
@@ -303,6 +303,51 @@ pub struct ExtractInput {
     /// `None` reads every page. URLs discovered while following the input are not limited.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pdf_page_limit: Option<i64>,
+}
+
+impl<'de> Deserialize<'de> for ExtractInput {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        fn explicit_kind<'de, D: serde::Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<ExtractInputKind>, D::Error> {
+            // An omitted field defaults to None, but an explicit null is still invalid.
+            ExtractInputKind::deserialize(deserializer).map(Some)
+        }
+
+        #[derive(Default, Deserialize)]
+        #[serde(default, deny_unknown_fields, rename = "ExtractInput")]
+        struct WireInput {
+            #[serde(deserialize_with = "explicit_kind")]
+            kind: Option<ExtractInputKind>,
+            #[serde(with = "optional_base64_bytes")]
+            bytes: Option<bytes::Bytes>,
+            uri: Option<String>,
+            mime_type: Option<String>,
+            filename: Option<String>,
+            config: Option<super::FileExtractionConfig>,
+            use_layout_for_markdown: Option<bool>,
+            pdf_page_limit: Option<i64>,
+        }
+
+        let wire = WireInput::deserialize(deserializer)?;
+        let kind = wire.kind.unwrap_or_else(|| {
+            if wire.bytes.is_some() && wire.uri.is_none() {
+                ExtractInputKind::Bytes
+            } else {
+                Self::default().kind
+            }
+        });
+        Ok(Self {
+            kind,
+            bytes: wire.bytes,
+            uri: wire.uri,
+            mime_type: wire.mime_type,
+            filename: wire.filename,
+            config: wire.config,
+            use_layout_for_markdown: wire.use_layout_for_markdown,
+            pdf_page_limit: wire.pdf_page_limit,
+        })
+    }
 }
 
 impl Default for ExtractInput {
@@ -1444,6 +1489,36 @@ mod tests {
         assert!(input.config.is_some());
         assert_eq!(input.use_layout_for_markdown, Some(true));
         assert_eq!(input.pdf_page_limit, Some(2));
+    }
+
+    #[test]
+    fn should_infer_bytes_kind_for_inline_batch_inputs_without_kind_or_uri() {
+        let inputs: Vec<ExtractInput> =
+            serde_json::from_str(r#"[{"bytes":"AQID"},{"bytes":""},{"bytes":[]}]"#).unwrap();
+
+        for (input, expected) in inputs.iter().zip([&[1, 2, 3][..], &[], &[]]) {
+            assert_eq!(input.kind, ExtractInputKind::Bytes);
+            assert_eq!(input.bytes.as_deref(), Some(expected));
+            assert_eq!(serde_json::to_value(input).unwrap()["kind"], "bytes");
+        }
+    }
+
+    #[test]
+    fn should_preserve_explicit_extract_input_kind_and_uri_default() {
+        for (json, kind) in [
+            (r#"{}"#, ExtractInputKind::Uri),
+            (r#"{"bytes":null}"#, ExtractInputKind::Uri),
+            (r#"{"bytes":"AQID","uri":"a.pdf"}"#, ExtractInputKind::Uri),
+            (r#"{"kind":"uri","bytes":"AQID"}"#, ExtractInputKind::Uri),
+            (r#"{"kind":"bytes","uri":"a.pdf"}"#, ExtractInputKind::Bytes),
+        ] {
+            let input: ExtractInput = serde_json::from_str(json).unwrap();
+            assert_eq!(input.kind, kind, "{json}");
+        }
+        for json in [r#"{"kind":null,"bytes":"AQID"}"#, r#"{"kind":"invalid"}"#] {
+            assert!(serde_json::from_str::<ExtractInput>(json).is_err(), "{json}");
+        }
+        assert_eq!(ExtractInput::default().kind, ExtractInputKind::Uri);
     }
 
     #[test]
