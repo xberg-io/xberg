@@ -193,7 +193,8 @@ office = [
 notebook = ["html", "dep:unicode-width"]
 hwp = ["dep:cfb", "dep:flate2"]
 hwpx = ["dep:unhwp", "dep:zip", "dep:quick-xml", "dep:cfb"]
-iwork = ["dep:zip", "dep:snap"]
+# `zip` is built with the bare `deflate-flate2` adapter; `flate2` itself brings the backend.
+iwork = ["dep:flate2", "dep:zip", "dep:snap"]
 email = [
     "dep:mail-parser",
     "dep:cfb",
