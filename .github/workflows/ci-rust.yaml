@@ -38,6 +38,12 @@ on:
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      proof_tree:
+        description: "Exact tree of the signed #6094 proof commit; used only on its proof branch"
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -57,3 +63,125 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  proof-6094-captions:
+    name: "6094 caption regressions (proof)"
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6094-later-formula-ownership' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          submodules: false
+
+      - name: Verify the exact proof parent and tree
+        shell: bash
+        env:
+          EXPECTED_PARENT: d906d9de6f5bd932e64aae9f1b090403028edad6
+          EXPECTED_PARENT_TREE: 90de2260607de680f842dd167578e388ef69e739
+          EXPECTED_PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_PARENT"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "$EXPECTED_PARENT_TREE"
+          [[ "$EXPECTED_PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)" = ".github/workflows/ci-rust.yaml"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+
+      - name: Run focused caption regression tests
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          RUST_BACKTRACE: short
+        run: |
+          set -euo pipefail
+
+          run_group() {
+            local label="$1"
+            local filter="$2"
+            local exact="$3"
+            local features="${4:-office,email}"
+            local log running passed
+            log="$(mktemp)"
+
+            if [[ "$exact" == true ]]; then
+              if ! cargo test --locked --color never -p xberg --lib --features "$features" "$filter" -- --exact 2>&1 | tee "$log"; then
+                rm -f "$log"
+                return 1
+              fi
+            else
+              if ! cargo test --locked --color never -p xberg --lib --features "$features" "$filter" 2>&1 | tee "$log"; then
+                rm -f "$log"
+                return 1
+              fi
+            fi
+
+            running="$(sed -nE 's/^running ([0-9]+) tests?$/\1/p' "$log" | tail -n 1)"
+            passed="$(sed -nE 's/^test result: ok\. ([0-9]+) passed;.*$/\1/p' "$log" | tail -n 1)"
+            rm -f "$log"
+            if [[ ! "$running" =~ ^[1-9][0-9]*$ || "$passed" != "$running" ]]; then
+              printf 'FAIL: %s did not run and pass a positive test count (running=%s, passed=%s)\n' "$label" "${running:-missing}" "${passed:-missing}" >&2
+              return 1
+            fi
+            if [[ "$exact" == true && "$running" != 1 ]]; then
+              printf 'FAIL: %s expected exactly one named test, ran %s\n' "$label" "$running" >&2
+              return 1
+            fi
+            printf 'PASS: %s ran and passed %s test(s)\n' "$label" "$passed"
+          }
+
+          punctuation=extractors::epub::tests::captions::should_not_let_the_next_removed_equation_decide_the_spacing_before_punctuation
+          run_group "EPUB punctuation after multiple removed equations" "$punctuation" true
+          run_group "EPUB punctuation after 30,000 removed equations" extractors::epub::tests::captions::should_keep_no_space_before_punctuation_after_many_tag_separated_equations true
+          run_group "EPUB direct span lookahead" extractors::epub::tests::captions::should_skip_later_cut_spans_when_looking_right true
+          run_group "EPUB extractor tests" "extractors::epub::tests::" false
+          run_group "EPUB content tests" "extractors::epub::content::tests::" false
+          run_group "HTML email tests" "extractors::email::tests::" false
+          run_group "Shared HTML structure without Office" "extraction::html::structure::tests::" false email
+          run_group "Djot renderer without Office" "rendering::djot::tests::" false email
+
+      - name: Require the punctuation regression to detect unfiltered lookahead
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          product_source=crates/xberg/src/extractors/epub/mod.rs
+          log="$(mktemp)"
+          trap 'git show "HEAD:$product_source" > "$product_source"; rm -f "$log"' EXIT
+          python3 - "$product_source" <<'PYTHON'
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          before = path.read_text()
+          target = "for (index, span) in spans.iter().enumerate()"
+          assert before.count(target) == 1
+          old_lookahead = "&spans[index + 1..], &mut scan"
+          assert before.count(old_lookahead) == 1
+          path.write_text(before.replace(target, "for span in &spans").replace(old_lookahead, "&[], &mut scan"))
+          PYTHON
+          punctuation=extractors::epub::tests::captions::should_not_let_the_next_removed_equation_decide_the_spacing_before_punctuation
+          status=0
+          cargo test --locked --color never -p xberg --lib --features office,email "$punctuation" -- --exact > "$log" 2>&1 || status=$?
+          test "$status" -eq 101
+          grep -Fxq 'running 1 test' "$log"
+          grep -Fxq "test $punctuation ... FAILED" "$log"
+          grep -q '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;' "$log"
+          grep -Fq 'Html "Before ,":' "$log"
+          printf '%s\n' 'The single exact regression detected the detached comma when later cuts were visible.'
