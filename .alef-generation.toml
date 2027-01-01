@@ -21,7 +21,7 @@
 # Do not hand-edit; it is rewritten by `alef generate`/`alef all` on every successful run.
 
 [crates]
-xberg = "c578ad682396a9483c67153cd7a41045b9edd3a458a84661fcb0a4be8dd48623"
+xberg = "5dc85a59e8fbbf50ab0a8e65f6a0da9878ced10bd560074d645341d9eb4f5151"
 
 [pages]
 ".agents/skills/api/SKILL.md" = "c64721a880de3865f30c1bcea9aa4a79bd51447dba2eb2bed24dd4a9b2f79b9f:1abac9eb8687e63f33d5425786a9b1bfc60d1b52638f14354012fe56d5e68012"
@@ -2326,9 +2326,6 @@ xberg = "c578ad682396a9483c67153cd7a41045b9edd3a458a84661fcb0a4be8dd48623"
 "packages/kotlin-android/ATTRIBUTIONS.md" = "996a7e038902ce45f1b3fc8420fab3eb963108bd66fad1e2beb038955563ea35"
 "packages/kotlin-android/LICENSE" = "8e9c1f98729d0a904e3ab207cdecb7d0bb5d49a3445a4a56e0dfe6c85e5fa9c9"
 "packages/kotlin-android/THIRD_PARTY_LICENSES.md" = "1986f1c284d5628541d3a849f118c1bcbb3094936b46826567cd8a5a0772301a"
-"packages/kotlin-android/src/main/resources/META-INF/LICENSE" = "8e9c1f98729d0a904e3ab207cdecb7d0bb5d49a3445a4a56e0dfe6c85e5fa9c9"
-"packages/kotlin-android/src/main/resources/META-INF/xberg/ATTRIBUTIONS.md" = "996a7e038902ce45f1b3fc8420fab3eb963108bd66fad1e2beb038955563ea35"
-"packages/kotlin-android/src/main/resources/META-INF/xberg/THIRD_PARTY_LICENSES.md" = "1986f1c284d5628541d3a849f118c1bcbb3094936b46826567cd8a5a0772301a"
 "packages/python/ATTRIBUTIONS.md" = "996a7e038902ce45f1b3fc8420fab3eb963108bd66fad1e2beb038955563ea35"
 "packages/python/LICENSE" = "8e9c1f98729d0a904e3ab207cdecb7d0bb5d49a3445a4a56e0dfe6c85e5fa9c9"
 "packages/python/THIRD_PARTY_LICENSES.md" = "1986f1c284d5628541d3a849f118c1bcbb3094936b46826567cd8a5a0772301a"

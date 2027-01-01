@@ -39,6 +39,7 @@ pub(super) const STAGE_LLM_LOCATION: &str = "/ocr/pipeline/stages/*/vlm_config";
 #[cfg(test)]
 pub(super) const OPEN_SUBTREES: &[&str] = &[
     "/structured_extraction/schema",
+    "/images/archive_member_image_ocr",
     "/ocr/backend_options",
     "/ocr/pipeline/stages/*/backend_options",
     #[cfg(feature = "url-config-types")]
@@ -381,6 +382,7 @@ const FIELDS: &[(&str, FieldClass)] = &[
     ("/images/classify", CallerAllowed),
     ("/images/include_page_rasters", CallerAllowed),
     ("/images/run_ocr_on_images", CallerAllowed),
+    ("/images/archive_member_image_ocr", CallerAllowed),
     ("/images/ocr_text_only", CallerAllowed),
     ("/images/append_ocr_text", CallerAllowed),
     ("/images/output_format/type", CallerAllowed),

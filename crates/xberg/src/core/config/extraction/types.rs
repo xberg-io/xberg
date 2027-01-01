@@ -5,6 +5,8 @@
 //! - Token reduction
 //! - Language detection
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::types::ExtractedDocument;
@@ -859,6 +861,16 @@ pub struct ImageExtractionConfig {
     #[serde(default)]
     #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
     pub text_layer_max_image_dimension: Option<u32>,
+
+    /// Override `run_ocr_on_images` for archive members of each MIME type.
+    ///
+    /// Keys are resolved MIME types, including registered aliases or custom types.
+    /// Unnamed types inherit the enclosing request's setting, including in nested archives.
+    /// A disabled PDF member also skips explicit inline-image OCR.
+    /// Other OCR gates still apply. Keys must be concrete MIME types without parameters.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub archive_member_image_ocr: HashMap<String, bool>,
 }
 
 /// Intensity level for the token-reduction pipeline.
@@ -922,6 +934,39 @@ pub struct LanguageDetectionConfig {
     pub detect_multiple: bool,
 }
 
+/// Normalize a concrete MIME key using the same aliases as member detection.
+pub(crate) fn canonical_archive_image_ocr_mime(key: &str) -> crate::Result<String> {
+    let parsed = key.trim().parse::<mime::Mime>().map_err(|_| {
+        crate::XbergError::validation("archive_member_image_ocr keys must be concrete MIME types".to_string())
+    })?;
+    if parsed.essence_str().contains('*') || parsed.params().next().is_some() {
+        return Err(crate::XbergError::validation(
+            "archive_member_image_ocr keys must be concrete MIME types without parameters".to_string(),
+        ));
+    }
+    let essence = parsed.essence_str().to_ascii_lowercase();
+    Ok(crate::core::mime::canonical_mime_type(&essence)
+        .unwrap_or(&essence)
+        .to_string())
+}
+
+/// Reject conflicting aliases even when the configuration was constructed in Rust.
+pub(crate) fn normalize_archive_image_ocr_rules(rules: &HashMap<String, bool>) -> crate::Result<HashMap<String, bool>> {
+    let mut normalized = HashMap::new();
+    for (key, &value) in rules {
+        let canonical = canonical_archive_image_ocr_mime(key)?;
+        if normalized
+            .insert(canonical, value)
+            .is_some_and(|previous| previous != value)
+        {
+            return Err(crate::XbergError::validation(
+                "archive_member_image_ocr contains conflicting MIME aliases".to_string(),
+            ));
+        }
+    }
+    Ok(normalized)
+}
+
 impl ImageExtractionConfig {
     /// Bound applied to embedded images on text-layer pages when the policy is `downscale`.
     ///
@@ -957,6 +1002,7 @@ impl Default for ImageExtractionConfig {
             svg: SvgOptions::default(),
             text_layer_image_policy: TextLayerImagePolicy::Extract,
             text_layer_max_image_dimension: None,
+            archive_member_image_ocr: HashMap::new(),
         }
     }
 }
@@ -1594,5 +1640,65 @@ mod tests {
             .expect_err("not Base64")
             .to_string();
         assert!(not_base64.starts_with("invalid Base64 byte data: "), "{not_base64}");
+    }
+}
+
+#[cfg(test)]
+mod archive_image_ocr_tests {
+    use super::*;
+
+    #[test]
+    fn archive_image_ocr_rules_validate_and_round_trip() {
+        let config: ImageExtractionConfig = serde_json::from_value(serde_json::json!({
+            "archive_member_image_ocr": {
+                "APPLICATION/DOCX": false,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document": false,
+                "application/x-custom-document": true
+            }
+        }))
+        .expect("valid rules");
+        assert_eq!(config.archive_member_image_ocr.len(), 2);
+        let encoded = serde_json::to_value(&config).expect("serialize");
+        let decoded: ImageExtractionConfig = serde_json::from_value(encoded).expect("deserialize");
+        assert_eq!(decoded.archive_member_image_ocr, config.archive_member_image_ocr);
+        assert!(
+            serde_json::to_value(ImageExtractionConfig::default())
+                .expect("serialize default")
+                .get("archive_member_image_ocr")
+                .is_none()
+        );
+
+        for rules in [
+            serde_json::json!({"application/docx": false, "application/vnd.openxmlformats-officedocument.wordprocessingml.document": true}),
+            serde_json::json!({"application/*": true}),
+            serde_json::json!({"not a mime": true}),
+            serde_json::json!({"application/pdf; charset=utf-8": true}),
+            serde_json::json!({"application/pdf": "false"}),
+        ] {
+            assert!(
+                serde_json::from_value::<ImageExtractionConfig>(serde_json::json!({
+                    "archive_member_image_ocr": rules
+                }))
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn archive_image_ocr_native_rules_are_validated() {
+        let config = crate::core::config::ExtractionConfig {
+            images: Some(ImageExtractionConfig {
+                archive_member_image_ocr: HashMap::from([
+                    ("application/docx".to_string(), false),
+                    (
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document".to_string(),
+                        true,
+                    ),
+                ]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(config.validate().is_err());
     }
 }

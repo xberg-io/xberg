@@ -324,6 +324,7 @@ fn test_extraction_config_needs_image_processing() {
         svg: xberg::core::config::extraction::SvgOptions::default(),
         text_layer_image_policy: xberg::core::config::TextLayerImagePolicy::Extract,
         text_layer_max_image_dimension: None,
+        archive_member_image_ocr: Default::default(),
     });
     assert!(
         config.needs_image_processing(),

@@ -186,6 +186,7 @@ fn chunking() -> ChunkingConfig {
 fn images() -> ImageExtractionConfig {
     ImageExtractionConfig {
         output_format: ImageOutputFormat::Jpeg { quality: 85 },
+        archive_member_image_ocr: HashMap::from([("application/pdf".to_string(), false)]),
         ..Default::default()
     }
 }

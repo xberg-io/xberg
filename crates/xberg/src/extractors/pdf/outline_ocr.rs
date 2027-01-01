@@ -285,7 +285,7 @@ pub(super) fn mark_covered_table_pages(
 /// pictures reads such a picture by itself, and without an OCR block it does not send a page that has
 /// native text to OCR. ~keep
 fn only_page_wide_pictures_count(config: &ExtractionConfig) -> bool {
-    cfg!(feature = "tokio-runtime") && (config.ocr.is_none() || config.runs_ocr_on_embedded_images())
+    cfg!(feature = "tokio-runtime") && (config.ocr.is_none() || config.runs_ocr_on_configured_embedded_images())
 }
 
 /// Whether the measure of uncovered marks finds a text on the page that the native layer does not
