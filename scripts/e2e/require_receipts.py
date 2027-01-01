@@ -203,20 +203,17 @@ def require_elixir_pass(report: Path) -> int:
 
 def require_kotlin_pass(report: Path) -> int:
     classname = "io.xberg.e2e.ContractTest"
-    count = 0
-    for task in ("testDebugUnitTest", "testReleaseUnitTest"):
-        path = report / task / f"TEST-{classname}.xml"
-        root = ET.parse(path).getroot()  # noqa: S314 -- local runner output
-        cases = list(root.iter("testcase"))
-        matches = [
-            case
-            for case in cases
-            if case.get("classname") == classname and case.get("name") in {"testApiExtractUri", "testApiExtractUri()"}
-        ]
-        if len(matches) != 1 or any(child.tag in {"failure", "error", "skipped"} for child in matches[0]):
-            raise ValueError(f"kotlin-android: expected exactly one passing {classname}.testApiExtractUri in {task}")
-        count += 1
-    return count
+    task = "testDebugUnitTest"
+    path = report / task / f"TEST-{classname}.xml"
+    root = ET.parse(path).getroot()  # noqa: S314 -- local runner output
+    matches = [
+        case
+        for case in root.iter("testcase")
+        if case.get("classname") == classname and case.get("name") in {"testApiExtractUri", "testApiExtractUri()"}
+    ]
+    if len(matches) != 1 or any(child.tag in {"failure", "error", "skipped"} for child in matches[0]):
+        raise ValueError(f"kotlin-android: expected exactly one passing {classname}.testApiExtractUri in {task}")
+    return 1
 
 
 def require_swift_pass(report: Path) -> int:

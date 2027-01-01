@@ -457,23 +457,7 @@ pub(super) fn storage_texts(data: &[u8], budget: &mut SecurityBudget) -> Result<
                 COMMENT_STORAGE_ARCHIVE_TYPE => (field::COMMENT_STORAGE_TEXT, &mut texts.comments),
                 _ => continue,
             };
-            let fields = parse_proto_fields(&object.payload, budget)?;
-            let value = field_bytes(&fields, number)
-                .filter_map(|bytes| std::str::from_utf8(bytes).ok())
-                .collect::<String>();
-            // Paragraph, page and section breaks separate blocks; the object replacement character
-            // stands for an attachment. ~keep
-            for line in value.split(['\n', '\u{2028}', '\u{2029}', '\u{4}', '\u{5}', '\u{c}']) {
-                let line: String = line
-                    .chars()
-                    .filter(|&c| c != '\u{fffc}' && (c == '\t' || !c.is_control()))
-                    .collect();
-                let line = line.trim();
-                if !line.is_empty() {
-                    budget.account_text(line.len())?;
-                    found.push(line.to_string());
-                }
-            }
+            visit_storage_payload_lines(&object.payload, number, budget, |line| found.push(line))?;
         }
     }
     Ok(texts)
@@ -539,6 +523,54 @@ fn store_iwa_messages(
             });
         }
         *position = payload_end;
+    }
+    Ok(())
+}
+
+/// Keynote publishes the lines of body and comment objects in member encounter order.
+pub(super) fn keynote_storage_lines(data: &[u8], budget: &mut SecurityBudget) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
+    let mut position = 0usize;
+    while position < data.len() {
+        budget.step()?;
+        let (_, _, messages) = parse_iwa_segment_header(data, &mut position, budget)?;
+        for message in messages {
+            let end = checked_end(position, message.payload_length, data.len(), "IWA object payload")?;
+            let payload = &data[position..end];
+            position = end;
+            let number = match message.object_type {
+                TEXT_STORAGE_ARCHIVE_TYPE => field::TEXT_STORAGE_TEXT,
+                COMMENT_STORAGE_ARCHIVE_TYPE => field::COMMENT_STORAGE_TEXT,
+                _ => continue,
+            };
+            visit_storage_payload_lines(payload, number, budget, |line| lines.push(line))?;
+        }
+    }
+    Ok(lines)
+}
+
+fn visit_storage_payload_lines(
+    payload: &[u8],
+    number: u32,
+    budget: &mut SecurityBudget,
+    mut emit: impl FnMut(String),
+) -> Result<()> {
+    let fields = parse_proto_fields(payload, budget)?;
+    let value = field_bytes(&fields, number)
+        .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+        .collect::<String>();
+    // Paragraph, page and section breaks separate blocks; the object replacement character
+    // stands for an attachment. ~keep
+    for line in value.split(['\n', '\u{2028}', '\u{2029}', '\u{4}', '\u{5}', '\u{c}']) {
+        let line: String = line
+            .chars()
+            .filter(|&c| c != '\u{fffc}' && (c == '\t' || !c.is_control()))
+            .collect();
+        let line = line.trim();
+        if !line.is_empty() {
+            budget.account_text(line.len())?;
+            emit(line.to_string());
+        }
     }
     Ok(())
 }

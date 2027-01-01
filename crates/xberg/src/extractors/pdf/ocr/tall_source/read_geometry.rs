@@ -2,10 +2,19 @@ use crate::ocr_metadata_keys::{
     OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY, OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY,
     OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY, OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY,
 };
-use crate::ocr_receipt::{processed_size_values, selected_processed_size};
+use crate::ocr_receipt::{OcrBackendRotation, processed_size_values, selected_processed_size};
 use crate::types::ExtractedDocument;
 
 pub(super) fn select_read_width(original: &ExtractedDocument, (width, height): (u32, u32)) -> Option<u32> {
+    // Restored geometry or an unchanged aspect ratio does not prove that the backend read the original raster. ~keep
+    if original.ocr_read_receipt.is_some_and(|receipt| {
+        !matches!(
+            receipt.backend_rotation,
+            OcrBackendRotation::Unturned | OcrBackendRotation::Unrecorded
+        )
+    }) {
+        return None;
+    }
     let metadata = &original.metadata.additional;
     if [OCR_AUTO_ROTATED_METADATA_KEY, OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY]
         .iter()
@@ -120,6 +129,65 @@ mod tests {
                 .additional
                 .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), json!(90));
             assert_eq!(select_read_width(&doc, (1000, 8000)), None);
+        }
+    }
+
+    #[test]
+    fn typed_rotation_rejects_a_same_aspect_read_even_with_upright_metadata() {
+        use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
+
+        let mut doc = read(Some(json!(500)), Some(json!(4000)));
+        doc.metadata
+            .additional
+            .insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), json!(false));
+        doc.metadata
+            .additional
+            .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), json!(0));
+
+        for backend_rotation in [
+            OcrBackendRotation::HalfTurn,
+            OcrBackendRotation::Clockwise90,
+            OcrBackendRotation::Clockwise270,
+            OcrBackendRotation::Undone,
+            OcrBackendRotation::Unmapped,
+        ] {
+            doc.ocr_read_receipt = Some(OcrReadReceipt {
+                processed_size: Some((500, 4000)),
+                backend_rotation,
+                ..Default::default()
+            });
+            assert_eq!(select_read_width(&doc, (1000, 8000)), None, "{backend_rotation:?}");
+        }
+    }
+
+    #[test]
+    fn unturned_and_legacy_frames_keep_the_conservative_orientation_checks() {
+        use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
+
+        for rotation in [
+            None,
+            Some(OcrBackendRotation::Unrecorded),
+            Some(OcrBackendRotation::Unturned),
+        ] {
+            let mut doc = read(Some(json!(500)), Some(json!(4000)));
+            doc.ocr_read_receipt = rotation.map(|backend_rotation| OcrReadReceipt {
+                processed_size: Some((500, 4000)),
+                backend_rotation,
+                ..Default::default()
+            });
+            assert_eq!(select_read_width(&doc, (1000, 8000)), Some(500));
+
+            for (key, value) in [
+                (OCR_AUTO_ROTATED_METADATA_KEY, json!(true)),
+                (OCR_AUTO_ROTATED_METADATA_KEY, json!("false")),
+                (OCR_ORIENTATION_DEGREES_METADATA_KEY, json!(180)),
+                (OCR_ORIENTATION_DEGREES_METADATA_KEY, json!("0")),
+                (OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY, json!(true)),
+            ] {
+                doc.metadata.additional.insert(key.into(), value);
+                assert_eq!(select_read_width(&doc, (1000, 8000)), None, "{rotation:?}, {key}");
+                doc.metadata.additional.remove(key);
+            }
         }
     }
 

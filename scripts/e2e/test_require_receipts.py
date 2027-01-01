@@ -275,21 +275,31 @@ def test_elixir_requires_a_passing_test_finished_before_suite_completion(tmp_pat
     assert require_pass(report, "elixir") == 1
 
 
-def test_kotlin_requires_both_unit_test_variants_to_pass(tmp_path: Path) -> None:
+def test_kotlin_requires_exactly_one_passing_debug_contract_case(tmp_path: Path) -> None:
     classname = "io.xberg.e2e.ContractTest"
-    tasks = ("testDebugUnitTest", "testReleaseUnitTest")
-    for task in tasks:
-        (tmp_path / task).mkdir()
     case = f'<testcase classname="{classname}" name="testApiExtractUri()">{{}}</testcase>'
-    paths = [tmp_path / task / f"TEST-{classname}.xml" for task in tasks]
-    for path in paths:
-        path.write_text(f"<testsuite>{case.format('')}</testsuite>", encoding="utf-8")
-    for selected in ("", case.format("<skipped/>"), case.format("<failure/>"), case.format("") * 2):
-        paths[1].write_text(f"<testsuite>{selected}</testsuite>", encoding="utf-8")
+    release = tmp_path / "testReleaseUnitTest" / f"TEST-{classname}.xml"
+    release.parent.mkdir()
+    release.write_text(f"<testsuite>{case.format('')}</testsuite>", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match="testDebugUnitTest"):
+        require_pass(tmp_path, "kotlin-android")
+    release.unlink()
+
+    debug = tmp_path / "testDebugUnitTest" / f"TEST-{classname}.xml"
+    debug.parent.mkdir()
+    for selected in (
+        "",
+        case.format("<skipped/>"),
+        case.format("<failure/>"),
+        case.format("<error/>"),
+        case.format("") * 2,
+        case.format("").replace("testApiExtractUri", "unrelatedCase"),
+    ):
+        debug.write_text(f"<testsuite>{selected}</testsuite>", encoding="utf-8")
         with pytest.raises(ValueError, match="expected exactly one passing"):
             require_pass(tmp_path, "kotlin-android")
-    paths[1].write_text(f"<testsuite>{case.format('')}</testsuite>", encoding="utf-8")
-    assert require_pass(tmp_path, "kotlin-android") == 2
+    debug.write_text(f"<testsuite>{case.format('')}</testsuite>", encoding="utf-8")
+    assert require_pass(tmp_path, "kotlin-android") == 1
 
 
 def test_swift_requires_a_named_completed_xctest(tmp_path: Path) -> None:

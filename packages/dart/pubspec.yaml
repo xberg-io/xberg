@@ -5,6 +5,11 @@ repository: https://github.com/xberg-io/xberg
 homepage: https://xberg.io
 issue_tracker: https://github.com/xberg-io/xberg/issues
 documentation: https://docs.xberg.io
+topics:
+  - document-processing
+  - ocr
+  - pdf
+  - text-extraction
 environment:
   sdk: ">=3.13.0 <4.0.0"
 executables:
