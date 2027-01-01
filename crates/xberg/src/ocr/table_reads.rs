@@ -43,6 +43,10 @@ pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
             if !text_not_of_region {
                 (read.cell_words, read.cell_words_complete) = cell_words(&table.cells, place, raster, lines);
             }
+            #[cfg(feature = "pdf")]
+            if crate::pdf::structure::numeric_body_proof::enabled() && matches!(table.cells.len(), 3 | 104) {
+                prove_backend_region(table, place, raster, lines, &read, text_not_of_region);
+            }
             Some(read)
         })
         .collect()
@@ -56,18 +60,56 @@ fn cell_words(
     (width, height): (f64, f64),
     lines: &[Vec<OcrWordBox>],
 ) -> (Vec<OcrCellWord>, bool) {
-    let [from_x, from_y, to_x, to_y] = [table.left, table.top, table.right, table.bottom].map(f64::from);
-    let in_box = lines
-        .iter()
-        .flatten()
-        .filter(|word| word.bounds != [0.0; 4])
-        .filter(|word| {
-            let x = (f64::from(word.bounds[0]) + f64::from(word.bounds[2])) / 2.0 * width;
-            let y = (f64::from(word.bounds[1]) + f64::from(word.bounds[3])) / 2.0 * height;
-            (from_x..=to_x).contains(&x) && (from_y..=to_y).contains(&y)
-        })
+    let at_table = words_in_table(table, (width, height), lines)
         .map(|word| OcrCellWord::placed(&word.text, word.bounds.map(f64::from), (1.0, 1.0)));
-    OcrCellWord::printed_by(cells, in_box.collect())
+    OcrCellWord::printed_by(cells, at_table.collect())
+}
+
+fn words_in_table<'a>(
+    table: &OcrTableBoundingBox,
+    (width, height): (f64, f64),
+    lines: &'a [Vec<OcrWordBox>],
+) -> impl Iterator<Item = &'a OcrWordBox> {
+    let [from_x, from_y, to_x, to_y] = [table.left, table.top, table.right, table.bottom].map(f64::from);
+    lines.iter().flatten().filter(move |word| {
+        let x = (f64::from(word.bounds[0]) + f64::from(word.bounds[2])) / 2.0 * width;
+        let y = (f64::from(word.bounds[1]) + f64::from(word.bounds[3])) / 2.0 * height;
+        word.bounds != [0.0; 4] && (from_x..=to_x).contains(&x) && (from_y..=to_y).contains(&y)
+    })
+}
+
+#[cfg(feature = "pdf")]
+#[expect(clippy::print_stderr, reason = "The opt-in proof emits only scalar receipts")]
+fn prove_backend_region(
+    table: &crate::types::OcrTable,
+    place: &OcrTableBoundingBox,
+    raster: (f64, f64),
+    lines: &[Vec<OcrWordBox>],
+    recorded: &OcrTableRead,
+    blocked: bool,
+) {
+    use crate::pdf::structure::numeric_body_proof::counts;
+
+    const MAX_WORDS: usize = 16_384;
+    let source_words = lines.iter().flatten().take(MAX_WORDS + 1).count();
+    let rows = table.cells.len();
+    if source_words > MAX_WORDS {
+        eprintln!("proof5987_body stage=region_cap rows={rows}");
+        return;
+    }
+    let source_at_table = counts(words_in_table(place, raster, lines).map(|word| word.text.as_ref()));
+    let strays = counts(recorded.strays.iter().map(String::as_str));
+    let published = counts(recorded.cell_words.iter().map(|word| word.text.as_str()));
+    // Evaluate the existing tally only to expose suppressed evidence. Nothing is attached to the table.
+    let replay = blocked.then(|| cell_words(&table.cells, place, raster, lines));
+    let (tally, complete) = replay.as_ref().map_or(
+        (recorded.cell_words.as_slice(), recorded.cell_words_complete),
+        |(words, complete)| (words.as_slice(), *complete),
+    );
+    let tally = counts(tally.iter().map(|word| word.text.as_str()));
+    eprintln!(
+        "proof5987_body stage=backend_region rows={rows} blocked={blocked} source_words={source_words} complete={complete} at_table={source_at_table:?} strays={strays:?} tally={tally:?} published={published:?}",
+    );
 }
 
 /// `lines` sorted by their place at `table`. A line with no box is not in the table. ~keep

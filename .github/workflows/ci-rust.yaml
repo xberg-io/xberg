@@ -66,7 +66,7 @@ jobs:
   forced-table-body:
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5987-forced-numeric-table-body' &&
+          github.ref == 'refs/heads/proof/5987-backend-region-provenance' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -82,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
           submodules: true
 
@@ -93,16 +93,23 @@ jobs:
         run: |
           set -euo pipefail
           base=240d6220423874b165d5cf20844456b14da56664
+          parent=d3f8281da0a344802c2d5d54e11b43875b2966c0
+          producer=crates/xberg/src/ocr/table_reads.rs
           workflow=.github/workflows/ci-rust.yaml
           corpus=282d40f5128dbb4de5153a3500a878fdba7d9a8f
           fixture=crates/xberg/tests/fixtures/pdf_read_page_tables/nasa-naca-report-1135-p25.pdf.gz
-          test "$PROOF_TREE" = 87d807409096635e9cce39d469fbae80d2542c59
+          test "$PROOF_TREE" = d5bb0745241a2d44e139835d17d073494eddb3dc
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git show -s --format=%P HEAD)" = "$parent"
+          test "$(git show -s --format=%P "$parent")" = "$base"
+          test "$(git rev-parse "$parent^{tree}")" = 64d1a5ceaefa43259c875148e802a805de60283c
+          test "$(git diff --name-only "$parent" HEAD)" = "$(printf '%s\n' "$workflow" "$producer")"
+          test "$(git rev-parse "HEAD:$producer")" = 88812ef237e4a6b03d602a6a4b0af517b928048d
           test "$(git rev-parse "$base^{tree}")" = 0c2c7dfb9db8fd4c4029a59965ccc606ecfca7d9
           paths=$(cat <<'PATHS'
           .github/workflows/ci-rust.yaml
           crates/xberg/src/extraction/derive/mod.rs
+          crates/xberg/src/ocr/table_reads.rs
           crates/xberg/src/pdf/structure/assembly.rs
           crates/xberg/src/pdf/structure/assembly/ocr_table_lines.rs
           crates/xberg/src/pdf/structure/mod.rs
@@ -127,7 +134,7 @@ jobs:
 
       - uses: xberg-io/actions/setup-rust@v1
         with:
-          cache-key-prefix: 5987-forced-table-body
+          cache-key-prefix: 5987-backend-region-provenance
           use-sccache: "true"
 
       - uses: ./.github/actions/install-system-deps
@@ -200,6 +207,9 @@ jobs:
               "backend_gate": rf"rows={positive} complete={flag} open=(?P<open>{vector}) cells={vector} "
                               rf"positioned={vector} inside={vector} outside={vector} fixed={vector} "
                               rf"outside_match={vector} doubtful={vector} lacks_neighbors={vector}",
+              "backend_region": rf"rows=(?P<rows>3|104) blocked=(?P<blocked>{flag}) source_words={positive} "
+                                rf"complete={flag} at_table={vector} strays={vector} tally={vector} published={vector}",
+              "region_cap": r"rows=(?:3|104)",
               "backend_eligible": rf"eligible={vector}",
               "backend_paid": rf"paid={vector}",
               "deferred_rejection": rf"reason=(?:text_changed|backend_table_missing|layout_owner_changed) body={vector}",
@@ -214,6 +224,7 @@ jobs:
           structures = []
           stages = Counter()
           source_body = Counter()
+          large_region = Counter()
           malformed = 0
           for line in log.splitlines():
               if line == pins:
@@ -229,6 +240,8 @@ jobs:
                       if match := pattern.fullmatch(line):
                           stages[stage] += 1
                           fields = match.groupdict()
+                          if stage == "backend_region" and fields["rows"] == "104":
+                              large_region[fields["blocked"]] += 1
                           tracked = fields.get("body") or fields.get("open")
                           if tracked and sum(ast.literal_eval(tracked)) > 0:
                               source_body[stage] += 1
@@ -256,12 +269,15 @@ jobs:
                            and values_row["outside"] == structure_row["body"] == "[0, 0, 1, 1, 1, 2, 1]"
                            and structure_row["raw"] == "[0, 0, 0, 0, 0, 0, 0]")
           source_ok = (not malformed and source_body["assembled"] > 0 and source_body["before_deferred_filter"] > 0
-                       and stages["backend_gate"] == stages["backend_eligible"] == stages["backend_paid"])
+                       and stages["backend_gate"] == stages["backend_eligible"] == stages["backend_paid"]
+                       and sum(large_region.values()) > 0 and not stages["region_cap"])
           print(f"proof5987 exit={status} collected={','.join(collected) or 'none'} exact={exact} "
                 f"pins={pin_count} force_public={int(public_ok)} auto_measured=0 "
                 f"assembly_with_targets={source_body['assembled']} before_filter_with_targets={source_body['before_deferred_filter']} "
                 f"backend_gate={stages['backend_gate']} backend_with_target_lines={source_body['backend_gate']} "
                 f"backend_bypassed={int(stages['backend_gate'] == 0)} "
+                f"regions={stages['backend_region']} large_blocked={large_region['true']} "
+                f"large_unblocked={large_region['false']} cap={stages['region_cap']} "
                 f"deferred_rejections={stages['deferred_rejection']} malformed={malformed} "
                 f"compiler_codes={','.join(codes) or 'none'}")
           if status or collected != ["1"] or summary != ["1"] or exact != 1 or pin_count != 1 or not public_ok or not source_ok:
