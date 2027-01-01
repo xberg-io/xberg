@@ -46,10 +46,10 @@ def table(rows, top, step=14, left=58, width=100):
     return [(left + width * x, top - step * y, 10, cell) for y, row in enumerate(rows) for x, cell in enumerate(row)]
 
 
-def write(name, drawn, typed, rotate=0, corner=(0, 0)):
+def write(name, drawn, typed, rotate=0, corner=(0, 0), mark=True):
     """A picture of the `drawn` words at 300 dpi, and the `typed` lines (x, y, text), all in points on the page as it
-    is shown. A page with `rotate` has its content turned and a `/Rotate` that puts it upright. The page box of an upright
-    page can start at `corner`.
+    is shown. A page with `rotate` has its content turned and, with `mark`, a `/Rotate` that puts it upright. The page box
+    of an upright page can start at `corner`.
     """
     image = Image.new("L", (2550, 3300), 255)
     draw = ImageDraw.Draw(image)
@@ -73,7 +73,7 @@ def write(name, drawn, typed, rotate=0, corner=(0, 0)):
         ops += f"\nBT /F1 10 Tf {place} Tm ({text}) Tj ET"
     width, height = (792, 612) if rotate in (90, 270) else (612, 792)
     box = b"/MediaBox [0 0 %d %d]" % (width, height)
-    if rotate:
+    if rotate and mark:
         box += b" /Rotate %d" % rotate
     if corner != (0, 0):
         x, y = corner
@@ -147,3 +147,6 @@ write("same_head3_second_cells.pdf", [TITLE, *upper_table, *table(few, 380), NOT
 caption = (58, 748, 10, " ".join(HEAD))
 under = table([HEAD, *ROWS[:3]], 690, step=18)
 write("one_head_words_read.pdf", [TITLE, caption, *under, NOTE], [(58, 722, UPPER), (58, 560, LOWER)])
+# A scan that was fed in upside down: two tables with as many rows each, and no /Rotate.
+inverted = [TITLE, *table([HEAD, *ROWS[:4]], 700, step=18), *table(twin[:5], 540, step=18), NOTE]
+write("upside_down_two_tables.pdf", inverted, [(58, 575, UPPER)], rotate=180, mark=False)

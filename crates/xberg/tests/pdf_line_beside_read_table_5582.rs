@@ -260,3 +260,12 @@ async fn a_typed_line_inside_a_table_follows_the_table() {
     let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/line_inside.pdf");
     assert_order("inside", pdf, &[TITLE, FIRST, LAST, UPPER, NOTE]).await;
 }
+
+/// A scan fed in upside down, without a `/Rotate`: the backend turns the read, so no table takes a new place.
+#[cfg(feature = "auto-rotate")]
+#[tokio::test]
+async fn an_upside_down_scan_keeps_its_tables_in_the_order_of_the_read() {
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/upside_down_two_tables.pdf");
+    let tables = ["Lindqvist", "Marigold"];
+    assert_text_order("upside down", pdf, OutputFormat::Markdown, &tables).await;
+}

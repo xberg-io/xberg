@@ -17,5 +17,6 @@ Synthetic pages of one 300 dpi picture with a table, and one or two typed lines.
 - `three_stacked.pdf`: three tables with one header row and a typed line in each gap. OCR reads the middle table cell by cell.
 - `same_head3_second_cells.pdf`: two tables with one header row. OCR reads the second one cell by cell. One typed line stands between them and one below.
 - `one_head_words_read.pdf`: a painted line with the words of a header row above that table, and typed lines above and below the table.
+- `upside_down_two_tables.pdf`: two tables with as many rows each and a typed line between them, all upside down and with no `/Rotate`.
 
 Run `generate.py` in an empty directory to make the files again. It needs Pillow and takes the path of `crates/xberg-native-pdf/src/fonts/assets/DejaVuSans.ttf`.

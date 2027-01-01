@@ -7,6 +7,7 @@ use super::super::hidden_layer::{
     drop_hidden_lines_in_tables, lines_not_read_in_place, missing_native_lines, pieces_of, place_lines,
 };
 use super::MergeGeometrySession;
+use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
 use crate::pdf::hierarchy::{SegmentData, upright_rect_to_page};
 use crate::pdf::structure::types::PdfParagraph;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -44,9 +45,16 @@ pub(super) fn join(
         .as_ref()
         .and_then(|shown| fold_positioned_whitespace(native, &shown.boxes.layer, &shown.inline_controls));
     let boxes = shown.as_ref().map(|shown| &shown.boxes);
+    // A read that the backend turned holds its tables in a frame that the page does not show. No table takes a
+    // place there, and the tables keep their order. ~keep
+    let turned = page
+        .documents
+        .get(&page.number)
+        .is_some_and(|document| backend_turned(&document.metadata));
     let rows = page
         .documents
         .get(&page.number)
+        .filter(|_| !turned)
         .map_or_else(Vec::new, |document| table_rows(document, read, &order));
     let tops = shown.as_ref().map_or(&[][..], |shown| &shown.tops);
     let table_places: Vec<_> = rows
@@ -68,12 +76,21 @@ pub(super) fn join(
     if let Some(document) = page.documents.get_mut(&page.number) {
         add_table_elements(document, page.number);
         // A page that takes no line keeps its elements as they are. ~keep
-        if !placed.is_empty() {
+        if !placed.is_empty() && !turned {
             order_table_elements(document, &order);
         }
         insert_lines(document, read, &placed, &rows);
     }
     Some(joined)
+}
+
+/// Whether the backend turned the raster to read it. The record stays after the boxes are turned back.
+fn backend_turned(metadata: &crate::types::Metadata) -> bool {
+    let fact = |key: &str| metadata.additional.get(key);
+    fact(OCR_AUTO_ROTATED_METADATA_KEY).and_then(serde_json::Value::as_bool) == Some(true)
+        && fact(OCR_ORIENTATION_DEGREES_METADATA_KEY)
+            .and_then(serde_json::Value::as_i64)
+            .is_some_and(|degrees| degrees % 360 != 0)
 }
 
 type RowControlBreaks = Option<Vec<usize>>;
@@ -488,6 +505,11 @@ mod tests {
     const LABEL: &str = "Harbor lantern winter check.";
 
     fn typed_label_pdf(mapped: bool) -> bytes::Bytes {
+        label_pdf(mapped, "")
+    }
+
+    /// Two labels, each drawn after the text state operators of `mode`.
+    fn label_pdf(mapped: bool, mode: &str) -> bytes::Bytes {
         use lopdf::{Document, Object, Stream, dictionary};
 
         let mut document = Document::load_mem(&crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0))
@@ -519,7 +541,7 @@ mod tests {
             },
         );
         let label = hex::encode(label);
-        let text = format!("BT /F1 14 Tf 1 0 0 1 72 700 Tm <{label}> Tj 1 0 0 1 72 80 Tm <{label}> Tj ET");
+        let text = format!("BT {mode}/F1 14 Tf 1 0 0 1 72 700 Tm <{label}> Tj 1 0 0 1 72 80 Tm <{label}> Tj ET");
         document
             .add_page_contents(page, text.into_bytes())
             .expect("draw the two typed labels");
@@ -1043,5 +1065,73 @@ mod tests {
             assert_eq!(joined.matches(part).count(), 1, "{part:?} in {joined}");
         }
         assert_eq!(joined.matches(LABEL).count(), 2, "{joined}");
+    }
+
+    #[test]
+    fn only_a_recorded_turn_of_the_backend_counts() {
+        let metadata = |auto_rotated: Option<bool>, degrees: i64| {
+            let mut metadata = crate::types::Metadata::default();
+            if let Some(auto_rotated) = auto_rotated {
+                let value = serde_json::json!(auto_rotated);
+                metadata.additional.insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), value);
+            }
+            let value = serde_json::json!(degrees);
+            metadata
+                .additional
+                .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), value);
+            metadata
+        };
+        for degrees in [90, 180, 270] {
+            assert!(backend_turned(&metadata(Some(true), degrees)), "{degrees}");
+        }
+        assert!(!backend_turned(&metadata(Some(true), 0)));
+        assert!(!backend_turned(&metadata(Some(false), 180)));
+        assert!(!backend_turned(&metadata(None, 180)));
+    }
+
+    #[test]
+    fn a_page_that_takes_no_line_keeps_its_tables_as_the_document_holds_them() {
+        // Both labels are hidden text that a table prints, so the read takes neither. ~keep
+        let bytes = label_pdf(false, "3 Tr ");
+        let config = crate::ExtractionConfig::default();
+        let mut geometry = MergeGeometrySession::new(&bytes, &config);
+        let native = PdfDocument::from_bytes(bytes.clone())
+            .unwrap()
+            .extract_text(0)
+            .expect("read native PDF text");
+        let table = |y0, y1| crate::types::Table {
+            cells: vec![vec![LABEL.into()]],
+            bounding_box: Some(crate::types::BoundingBox {
+                x0: 72.0,
+                y0,
+                x1: 300.0,
+                y1,
+            }),
+            page_number: 1,
+            ..Default::default()
+        };
+        // The document holds the lower table first. ~keep
+        let mut document = InternalDocument::new("application/pdf");
+        document.tables = vec![table(60.0, 120.0), table(680.0, 740.0)];
+        add_table_elements(&mut document, 1);
+        let mut documents = [(1, document)].into_iter().collect();
+        let page = PlacedPage {
+            number: 1,
+            scale: Some((1.0, 1.0)),
+            paragraphs: &Default::default(),
+            documents: &mut documents,
+        };
+        let read = "Depot Census";
+        let joined = join(page, &mut geometry, &native, read).expect("the read lacks the labels");
+        assert_eq!(joined, read);
+        let held: Vec<_> = documents[&1]
+            .elements
+            .iter()
+            .filter_map(|element| match element.kind {
+                ElementKind::Table { table_index } => Some(table_index),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(held, [0, 1]);
     }
 }
