@@ -957,7 +957,7 @@ impl<'doc> TextExtractor<'doc> {
                     // ~keep
                     let threshold = self.calculate_adaptive_tj_threshold();
                     let gap = Self::tj_offset_glyph_gap(array, index, *offset, pull);
-                    if gap < threshold && !self.is_monospace_letter_spacing(array, index, gap) {
+                    if gap < threshold && !self.is_monospace_letter_spacing(array, index, gap - pull.letters) {
                         self.push_tj_space_char(tx);
                     }
 

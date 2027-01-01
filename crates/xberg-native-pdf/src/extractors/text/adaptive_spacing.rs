@@ -230,9 +230,13 @@ impl<'doc> TextExtractor<'doc> {
         let pull = -state.char_space * 1000.0 / state.font_size;
         if state.char_space >= 0.0 || state.font_size <= 0.0 || !pull.is_finite() {
             self.tj_pull_carry = None;
-            return TjPull {
+            let pull = TjPull {
                 tracking: self.tj_taken_back_tracking(array),
                 ..TjPull::default()
+            };
+            return TjPull {
+                letters: self.tj_letter_spacing(array, pull),
+                ..pull
             };
         }
         let simple_font = state

@@ -352,8 +352,7 @@ impl<'doc> TextExtractor<'doc> {
             .flatten();
         let char_space = self.state_stack.current().char_space;
         let word_space = self.state_stack.current().word_space;
-        let mut pull = self.tj_compensated_pull(array);
-        pull.letters = self.tj_letter_spacing(array, pull);
+        let pull = self.tj_compensated_pull(array);
         self.tj_character_pull_taken_back = pull.glyph > 0.0;
 
         let mut buffer = carried.unwrap_or_else(|| {
