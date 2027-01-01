@@ -124,6 +124,65 @@ mod tests {
     }
 
     #[test]
+    fn typed_rotation_rejects_a_same_aspect_read_even_with_upright_metadata() {
+        use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
+
+        let mut doc = read(Some(json!(500)), Some(json!(4000)));
+        doc.metadata
+            .additional
+            .insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), json!(false));
+        doc.metadata
+            .additional
+            .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), json!(0));
+
+        for backend_rotation in [
+            OcrBackendRotation::HalfTurn,
+            OcrBackendRotation::Clockwise90,
+            OcrBackendRotation::Clockwise270,
+            OcrBackendRotation::Undone,
+            OcrBackendRotation::Unmapped,
+        ] {
+            doc.ocr_read_receipt = Some(OcrReadReceipt {
+                processed_size: Some((500, 4000)),
+                backend_rotation,
+                ..Default::default()
+            });
+            assert_eq!(select_read_width(&doc, (1000, 8000)), None, "{backend_rotation:?}");
+        }
+    }
+
+    #[test]
+    fn unturned_and_legacy_frames_keep_the_conservative_orientation_checks() {
+        use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
+
+        for rotation in [
+            None,
+            Some(OcrBackendRotation::Unrecorded),
+            Some(OcrBackendRotation::Unturned),
+        ] {
+            let mut doc = read(Some(json!(500)), Some(json!(4000)));
+            doc.ocr_read_receipt = rotation.map(|backend_rotation| OcrReadReceipt {
+                processed_size: Some((500, 4000)),
+                backend_rotation,
+                ..Default::default()
+            });
+            assert_eq!(select_read_width(&doc, (1000, 8000)), Some(500));
+
+            for (key, value) in [
+                (OCR_AUTO_ROTATED_METADATA_KEY, json!(true)),
+                (OCR_AUTO_ROTATED_METADATA_KEY, json!("false")),
+                (OCR_ORIENTATION_DEGREES_METADATA_KEY, json!(180)),
+                (OCR_ORIENTATION_DEGREES_METADATA_KEY, json!("0")),
+                (OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY, json!(true)),
+            ] {
+                doc.metadata.additional.insert(key.into(), value);
+                assert_eq!(select_read_width(&doc, (1000, 8000)), None, "{rotation:?}, {key}");
+                doc.metadata.additional.remove(key);
+            }
+        }
+    }
+
+    #[test]
     fn transposed_then_shrunk_frame_is_not_a_downscale_of_the_rendered_frame() {
         assert_eq!(
             select_read_width(&read(Some(json!(400)), Some(json!(50))), (1000, 8000)),
