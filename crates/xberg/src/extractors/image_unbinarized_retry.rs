@@ -1919,6 +1919,13 @@ fn new_line_from_words(candidate_index: usize, mut words: Vec<AddedWord>) -> Opt
     })
 }
 
+fn holds_word_at_place(lines: &[TextLine], candidate: &Word, mapped: &BoxBounds) -> bool {
+    lines
+        .iter()
+        .flat_map(|line| &line.words)
+        .any(|known| known.key == candidate.key && word_shares_place(known, candidate, mapped))
+}
+
 fn merge_new_line(
     (candidate_index, candidate_line): (usize, &TextLine),
     primary: &[TextLine],
@@ -1944,6 +1951,10 @@ fn merge_new_line(
             continue;
         }
         let mapped = fit.map_word(candidate_word);
+        // The line that prints this word already can be too short for the candidate line to sit on it. ~keep
+        if mode == MergeMode::AddOnly && holds_word_at_place(primary, candidate_word, &mapped) {
+            continue;
+        }
         match classify_new_line_word(
             (candidate_index, candidate_word),
             mapped,

@@ -3684,39 +3684,33 @@ fn two_lines_added_in_one_gap_keep_their_order_in_every_view() {
 }
 
 /// Too few words are shared for the two lines to match, so the second line counts as new, but the word it
-/// shares is printed already.
+/// shares is printed already, on a line longer or shorter than the second one.
 #[test]
 fn a_line_added_to_a_photo_does_not_repeat_a_word_of_the_first_read() {
-    let mut primary = document(&[(
-        "alpha bravo charlie",
-        [100, 10, 900, 40],
-        &[
-            ("alpha", [100, 10, 200, 40]),
-            ("bravo", [500, 10, 600, 40]),
-            ("charlie", [800, 10, 900, 40]),
-        ],
+    let alpha = ("alpha", [100, 10, 200, 40]);
+    let long = [alpha, ("bravo", [500, 10, 600, 40]), ("charlie", [800, 10, 900, 40])];
+    let candidate = document(&[(
+        "alpha NEW EXTRA",
+        [100, 10, 400, 40],
+        &[alpha, ("NEW", [210, 10, 290, 40]), ("EXTRA", [300, 10, 400, 40])],
     )]);
-    primary = with_recognition_confidence(primary, 0.4);
-    let candidate = with_recognition_confidence(
-        document(&[(
-            "alpha NEW EXTRA",
-            [100, 10, 400, 40],
-            &[
-                ("alpha", [100, 10, 200, 40]),
-                ("NEW", [210, 10, 290, 40]),
-                ("EXTRA", [300, 10, 400, 40]),
-            ],
-        )]),
-        0.9,
-    );
-    assert!(super::merge(&mut primary, &candidate, None, false, MergeMode::AddOnly));
-    let expected = ["EXTRA", "NEW", "alpha", "bravo", "charlie"];
-    let mut words = words_of(&primary);
-    words.sort_unstable();
-    assert_eq!(words, expected);
-    let mut text: Vec<_> = primary.content.split_whitespace().collect();
-    text.sort_unstable();
-    assert_eq!(text, expected);
+    let candidate = with_recognition_confidence(candidate, 0.9);
+    for (first, expected) in [
+        (
+            ("alpha bravo charlie", [100, 10, 900, 40], &long[..]),
+            vec!["EXTRA", "NEW", "alpha", "bravo", "charlie"],
+        ),
+        (("alpha", alpha.1, &long[..1]), vec!["EXTRA", "NEW", "alpha"]),
+    ] {
+        let mut primary = with_recognition_confidence(document(&[first]), 0.4);
+        assert!(super::merge(&mut primary, &candidate, None, false, MergeMode::AddOnly));
+        let mut words = words_of(&primary);
+        words.sort_unstable();
+        assert_eq!(words, expected);
+        let mut text: Vec<_> = primary.content.split_whitespace().collect();
+        text.sort_unstable();
+        assert_eq!(text, expected);
+    }
 }
 
 /// The cells of Mach 3.31 and 3.32 of a tilted table. The second read holds `55.` of the upper row in the line

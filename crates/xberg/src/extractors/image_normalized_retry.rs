@@ -77,10 +77,11 @@ pub(super) async fn retry(
     if !takes_added_words(original, &primary) {
         return Ok(primary);
     }
-    let Some(raster) = prepare(page, effective.security_limits.clone().unwrap_or_default()).await else {
+    let raster = prepare(page, effective.security_limits.clone().unwrap_or_default()).await;
+    check_cancelled(cancel)?;
+    let Some(raster) = raster else {
         return Ok(primary);
     };
-    check_cancelled(cancel)?;
     if !effective.admit_optional_read() {
         return Ok(primary);
     }
@@ -131,8 +132,11 @@ pub(super) fn capture_unsure_words(effective: &mut OcrConfig) {
 
 /// Whether words can be added to the lines of this photo. A line that gains a word is put together from
 /// left to right, which vertical text is not read in and which would turn a Hebrew or Arabic line around.
+/// The rows of raw hOCR and TSV output have no lines of text to add to.
 fn takes_added_words(original: &OcrConfig, primary: &ExtractedDocument) -> bool {
-    usable_word_confidences(primary).len() <= MAX_PHOTO_WORDS
+    let tesseract = original.tesseract_config.as_ref();
+    tesseract.is_none_or(|tesseract| matches!(tesseract.output_format.as_str(), "markdown" | "text"))
+        && usable_word_confidences(primary).len() <= MAX_PHOTO_WORDS
         && !super::has_vertical_tesseract_language(original)
         && !primary.content.chars().any(super::is_strong_rtl_letter)
 }
@@ -326,7 +330,7 @@ fn is_unevenly_lit(rgb: &impl image::GenericImageView<Pixel = image::Rgb<u8>>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{OcrBoundingGeometry, OcrConfidence, TesseractConfig};
+    use crate::types::{OcrBoundingGeometry, OcrConfidence, TesseractConfig, TesseractOutputFormat};
     use image::{Rgb, RgbImage};
 
     /// A read of a 1000 by 1000 raster with one word per row, each `(text, top, confidence)`.
@@ -521,6 +525,45 @@ mod tests {
         );
         assert_eq!(select_clearer(first.clone(), worse).content, first.content);
         assert_eq!(select_clearer(first, better.clone()).content, better.content);
+    }
+
+    #[test]
+    fn words_are_added_to_lines_of_text_only() {
+        let first = read(&[("TOTAL", 100, 0.4)]);
+        for (output_format, takes) in [
+            (TesseractOutputFormat::Markdown, true),
+            (TesseractOutputFormat::Text, true),
+            (TesseractOutputFormat::Hocr, false),
+            (TesseractOutputFormat::Tsv, false),
+        ] {
+            let config = OcrConfig {
+                tesseract_config: Some(TesseractConfig {
+                    output_format,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert_eq!(takes_added_words(&config, &first), takes, "{output_format:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancel_while_the_lighting_is_measured_ends_the_extraction() {
+        let evenly_lit = OcrRaster::from_rgb8(vec![200; 1500 * 2000 * 3], 1500, 2000).unwrap();
+        let token = CancellationToken::new();
+        let backend = TesseractBackend::new();
+        let config = OcrConfig::default();
+        let (result, ()) = tokio::join!(
+            retry(
+                Some(&backend),
+                OcrPage::Raster(Arc::new(evenly_lit)),
+                (&config, &config),
+                Some(&token),
+                read(&[("TOTAL", 100, 0.4)]),
+            ),
+            async { token.cancel() },
+        );
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)));
     }
 
     #[test]
