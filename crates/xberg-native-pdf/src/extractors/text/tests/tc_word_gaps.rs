@@ -542,7 +542,7 @@ fn should_keep_the_spacing_of_a_run_before_a_raised_string() {
                     let span = span.unwrap_or_else(|| panic!("{context}"));
                     let widths: f32 = span.char_widths[..7].iter().sum();
                     assert!((widths - width).abs() < 0.05, "{context}");
-                    if rise != 0.0 && show != "[(ank)] TJ" {
+                    if rise != 0.0 {
                         let raised = spans.iter().find(|span| span.text == "ank");
                         assert_eq!(raised.map(|span| span.text_rise), Some(rise), "{context}");
                     }
