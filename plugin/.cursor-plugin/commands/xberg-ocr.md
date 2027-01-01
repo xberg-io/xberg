@@ -5,7 +5,7 @@ description: Extract scanned documents with OCR
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:7c599576e2ab1b99e8ac2480b76f6aa43fdb146a0291ca0f8147800744578f58
-Source-Hash: blake3:8553caaf49575eb1bb6fe0211338e73f5858bf1a433063ffb8625d7cda4d53ea
+Source-Hash: blake3:0a58739d163d98ca3d89ca480908695a8a00318eb65a61eb81d5099f4c9b179f
 Schema-Version: v1
 -->
 

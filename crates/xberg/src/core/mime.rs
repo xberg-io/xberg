@@ -349,6 +349,8 @@ const STEP_SNIFF_BYTES: usize = 64 * 1024;
 const STEP_MAGIC: &[u8] = b"ISO-10303-21;";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
+pub(crate) const XPS_MIME_TYPE: &str = "application/vnd.ms-xpsdocument";
+pub(crate) const OXPS_MIME_TYPE: &str = "application/oxps";
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 pub(crate) const ODT_MIME_TYPE: &str = "application/vnd.oasis.opendocument.text";
 pub(crate) const ODP_MIME_TYPE: &str = "application/vnd.oasis.opendocument.presentation";
@@ -514,6 +516,16 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["xhtml", "xht"],
         mime_type: "application/xhtml+xml",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["xps"],
+        mime_type: XPS_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["oxps"],
+        mime_type: OXPS_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -1080,6 +1092,11 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["mp4", "mpg4", "mp4v", "m4v"],
         mime_type: "video/mp4",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["mov"],
+        mime_type: "video/quicktime",
         aliases: &[],
     },
     FormatEntry {
@@ -2694,7 +2711,10 @@ fn detect_mime_type_from_bytes_with_inspection(
         return sniffed.map(str::to_string);
     }
 
-    if let Some(kind) = infer::get(content) {
+    // infer also calls isolated moov/mdat atoms QuickTime, but the demuxer requires ftyp. ~keep
+    if let Some(kind) = infer::get(content)
+        .filter(|kind| kind.mime_type() != "video/quicktime" || matches!(content.get(4..12), Some(b"ftypqt  ")))
+    {
         let mime_type = kind.mime_type();
 
         #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
@@ -3282,7 +3302,9 @@ fn detect_zip_package<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) ->
 
     let declared = detect_zip_mimetype_entry(&mut archive);
     #[cfg(feature = "office")]
-    let declared = declared.or_else(|| detect_ooxml_content_type(&mut archive));
+    let declared = declared
+        .or_else(|| detect_ooxml_content_type(&mut archive))
+        .or_else(|| crate::extractors::xps::sniff_package(&mut archive));
     declared.or_else(|| detect_office_format_from_archive(&mut archive))
 }
 
@@ -5040,6 +5062,25 @@ mod tests {
             detect_mime_type_from_bytes(&[0x00, 0x00, 0x01, 0xBA, 0x44, 0x00]).unwrap(),
             "video/mpeg"
         );
+    }
+
+    #[test]
+    fn detects_quicktime_without_claiming_mp4() {
+        let quicktime = b"\0\0\0\x14ftypqt  \0\0\0\0qt  ";
+        let mp4 = b"\0\0\0\x14ftypisom\0\0\0\0isom";
+        assert_eq!(detect_mime_type_from_bytes(quicktime).unwrap(), "video/quicktime");
+        assert_eq!(detect_mime_type_from_bytes(mp4).unwrap(), "video/mp4");
+        assert_eq!(detect_mime_type("recording.mov", false).unwrap(), "video/quicktime");
+
+        for unbranded in [
+            b"\0\0\0\x14moov\0\0\0\0\0\0\0\0\0\0\0\0",
+            b"\0\0\0\x14mdat\0\0\0\0\0\0\0\0\0\0\0\0",
+        ] {
+            assert_ne!(
+                detect_mime_type_from_bytes(unbranded).as_deref().ok(),
+                Some("video/quicktime")
+            );
+        }
     }
 
     #[test]

@@ -15,7 +15,7 @@
 
 Point Xberg at anything — a PDF, a scanned image, a spreadsheet, an audio file, a URL, a whole archive, or a source tree — and get back clean text, tables, metadata, and structured data. One engine handles format detection, reading, OCR, and extraction, so you never stitch a pipeline together from a dozen libraries.
 
-**141 formats · 172 file extensions** · **587 upstream tree-sitter grammars** · **15 language bindings** · **6 output formats** · OCR · transcription · embeddings
+**144 formats · 175 file extensions** · **587 upstream tree-sitter grammars** · **15 language bindings** · **6 output formats** · OCR · transcription · embeddings
 
 The fastest, most precise open-source document and PDF-to-Markdown engine — [see the benchmarks](https://xberg.io/benchmarks).
 
@@ -55,9 +55,9 @@ Point Xberg at anything — a PDF, a spreadsheet, a scanned image, an audio file
 
 | Capability | What you get |
 |---|---|
-| **141 document formats** | PDFs, Office, images, HTML, email, e-books, scientific publications, and structured data across 172 file extensions, with intelligent MIME detection and bounded extraction controls. |
+| **144 document formats** | PDFs, Office, images, HTML, email, e-books, scientific publications, and structured data across 175 file extensions, with intelligent MIME detection and bounded extraction controls. |
 | **URLs & the web** | Point Xberg at an `http(s)` URL — it fetches and extracts a single document, or crawls and follows links (Auto / Document / Crawl modes via the [crawlberg](https://github.com/xberg-io/crawlberg) engine). *Requires the `url-ingestion` feature.* |
-| **Audio & video transcription** | Speech-to-text from MP3, M4A, WAV, FLAC, Ogg, WebM, MPEG, and MP4 tracks via Whisper ONNX (tiny → large-v3). *Requires the `transcription` feature.* |
+| **Audio & video transcription** | Speech-to-text from MP3, M4A, WAV, FLAC, Ogg, WebM, MPEG, MP4, and standard QuickTime audio tracks via Whisper ONNX (tiny → large-v3). *Requires the `transcription` feature.* |
 | **Archives, traversed** | List and **recursively** extract nested `.zip`, `.tar`, `.gz`, `.7z` — documents inside documents — guarded by zip-bomb, compression-ratio, and nesting-depth limits. |
 | **OCR on demand** | Tesseract, PaddleOCR, Candle, or VLM backends — fallback chains, confidence scores, language auto-detection, extensible via plugins. |
 | **Layout & tables** | ML layout models (PP-DocLayout-V3, RT-DETR) and table structure (TATR, SLANet) reconstruct reading order and cell grids for clean Markdown. |
@@ -450,9 +450,9 @@ Common use cases — see [Quick start guide](https://docs.xberg.io/getting-start
 <details>
 <summary><strong>Full feature list</strong></summary>
 
-### Supported File Formats (141 formats · 172 file extensions · 71 MIME aliases)
+### Supported File Formats (144 formats · 175 file extensions · 71 MIME aliases)
 
-The Xberg engine registry lists 141 formats across 172 unique file extensions with 71 compatibility MIME aliases. Extractor availability depends on the target and enabled Cargo features.
+The Xberg engine registry lists 144 formats across 175 unique file extensions with 71 compatibility MIME aliases. Extractor availability depends on the target and enabled Cargo features.
 
 #### Office Documents
 
@@ -482,6 +482,7 @@ The Xberg engine registry lists 141 formats across 172 unique file extensions wi
 |----------|---------|----------|
 | **Audio** | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription |
 | **MP4 audio track** | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | Audio-track transcription only |
+| **QuickTime audio track** | `.mov` | Standard QuickTime audio-track transcription |
 | **MPEG audio track** | `.mpeg`, `.mpg`, `.mpe` | Audio-track transcription only |
 | **WebM audio track** | `.webm` | Audio-track transcription only |
 
@@ -675,7 +676,7 @@ Join our [Discord community](https://discord.gg/xt9WY3GnKR) for questions and di
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 141 formats (172 file extensions), with OCR, transcription, and code intelligence. MIT.
+- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 144 formats (175 file extensions), with OCR, transcription, and code intelligence. MIT.
 - [Xberg Pro](https://pro.xberg.io) — a complete self-hosted content-intelligence backend in a single container. Commercial.
 - [Xberg Enterprise](https://pro.xberg.io) — the distributed, governed content-intelligence platform, scaled on Kubernetes with team governance and support. Commercial.
 - [crawlberg](https://github.com/xberg-io/crawlberg) — web crawling and scraping with HTML→Markdown and headless-Chrome fallback.

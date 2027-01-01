@@ -6145,6 +6145,39 @@ jobs:
             rm -rf "${scratch}"
           done
 
+          node <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const platforms = {
+            "linux-arm64-gnu": ["ARM64", "glibc"],
+            "linux-arm64-musl": ["ARM64", "musl"],
+            "linux-x64-gnu": ["x64", "glibc"],
+            "linux-x64-musl": ["x64", "musl"],
+          };
+          const packagesRoot = path.join(process.cwd(), "crates/xberg-node/npm");
+
+          for (const [platform, [arch, libc]] of Object.entries(platforms)) {
+            const directory = path.join(packagesRoot, platform);
+            const manifestPath = path.join(directory, "package.json");
+            if (!fs.existsSync(manifestPath)) continue;
+
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+            if (manifest.name !== `@xberg-io/xberg-${platform}`) {
+              throw new Error(`Unexpected generated package name for ${platform}`);
+            }
+            manifest.description = `Optional Linux ${arch} ${libc} native package for @xberg-io/xberg.`;
+            fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+            fs.writeFileSync(
+              path.join(directory, "README.md"),
+              `# ${manifest.name}\n\n` +
+                `This package contains the optional Linux ${arch} native binary for ${libc}.\n\n` +
+                "Install `@xberg-io/xberg` directly in applications. The main package " +
+                "declares platform packages as optional dependencies and loads the matching binary.\n",
+            );
+          }
+          NODE
+
           # Pack each platform sub-package (only those that shipped a binary).
           cd crates/xberg-node/npm
           for dir in */; do
