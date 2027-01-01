@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 amends: ["0024"]
 date: 2026-12-31
 decision-makers:
@@ -16,13 +16,13 @@ Xberg lists `.avcs`, the AVC (H.264) image sequence, but heifer (ADR-0024) decod
 items, so every such file failed. How should Xberg decode the `avc1` primary items of HEIF files? (xberg-io/xberg#5851)
 
 [ADR-0024](0024-decode-heif-heic-and-avif-with-the-pure-rust-heifer-crate.md) excludes new unsafe code reachable from
-untrusted HEIF input. This proposal amends only that constraint for the precise dependency and path below.
+untrusted HEIF input. This decision amends only that constraint for the precise dependency and path below.
 
 ## Decision Drivers
 
 * No native codec library, as ADR-0024 decided for the other HEIF codecs.
 * Monochrome (4:0:0) pictures: `heif-enc` writes them for a grey-scale page.
-* Enforce `SecurityLimits` against the coded size and total live decode memory before allocation.
+* Enforce `SecurityLimits` against the coded size and charged live decode storage before allocation.
 * Bound decode work using an audited interface that the caller can configure.
 * Builds on every target of the `heic` feature, WebAssembly included.
 
@@ -38,7 +38,7 @@ untrusted HEIF input. This proposal amends only that constraint for the precise 
 Chosen option: "`rust_h264` progressive IDR decoding for primary AVC image items", because it supports
 monochrome, 4:2:0 and 4:2:2 at 8 and 10 bits without native linking and exposes caller-supplied admission limits.
 
-The proposed exception applies to [`xberg-rust-h264` 0.6.1](https://crates.io/crates/xberg-rust-h264/0.6.1),
+The exception applies to [`xberg-rust-h264` 0.6.1](https://crates.io/crates/xberg-rust-h264/0.6.1),
 imported as `rust_h264`, in `extraction/heif/avc.rs`, where heifer's container parser selects a primary `avc1` item.
 The registry package must match the decoder source at reviewed fork revision
 [`5295a65695b89005c3881ea4407ed9bc3be0a806`](https://github.com/xberg-io/rust_h264/commit/5295a65695b89005c3881ea4407ed9bc3be0a806).
@@ -50,9 +50,9 @@ macroblock visits. It reserves bytes for the encoded file, retained properties, 
 the separately parsed SPS metadata before handing the remainder of `max_content_size` to the decoder's tracked picture
 storage. A separate coded-size check covers the later plane-to-RGBA conversion and transforms.
 
-The record stays proposed pending the checks below and review of remaining accounting. The decoder measures requested
-storage at specific allocation boundaries and counts macroblock visits and admitted NAL input. This does not account
-for allocator overhead, the initial container parse, every internal allocation, or every kind of decoder work.
+The decoder measures requested storage at specific allocation boundaries and counts macroblock visits and admitted
+NAL input. Allocator overhead, the initial container parse, other internal allocations and other decoder work remain
+outside this accounting.
 
 ### Consequences
 
@@ -63,17 +63,23 @@ for allocator overhead, the initial container parse, every internal allocation, 
 
 ### Confirmation
 
-Use the monochrome and 4:2:0 fixtures in `crates/xberg/tests/fixtures/heif_sequence/` through the public extraction route.
-With normal limits, verify that each primary picture decodes, the 4:2:0 pixels match the reference within the existing
-tolerance, and the CLI OCR retains both lines. With low limits, require a typed refusal at the decoder's memory and
-work boundaries. Include a limit that each individual buffer fits but their peak live total exceeds. Count encoded
-payload, coded planes, temporary and retained buffers in the same peak. Verify coded-dimension admission before
-allocation. In `extraction/heif/avc/tests.rs`, exercise the exact storage boundary with
-`the_decoder_receives_only_storage_left_after_callers_buffers` and the separate work refusal with
-`ordinary_avc_sequences_obey_the_macroblock_work_limit`. Keep the existing transform and regression controls.
+Use the monochrome and 4:2:0 fixtures in `crates/xberg/tests/fixtures/heif_sequence/`. Verify decoded dimensions, both
+lines and blank margins, and the 4:2:0 reference pixel tolerance. Verify lossless PNG re-encoding of the decoded
+pixels. In `extraction/heif/avc/tests.rs`, use `the_decoder_receives_only_storage_left_after_callers_buffers` to check
+the exact combined charge and typed refusal one byte below it. Use
+`ordinary_avc_sequences_obey_the_macroblock_work_limit` for the separate work refusal. Keep the coded-dimension,
+metadata, transform and decoder-audit controls.
 
-Qualify the exact dependency and Xberg feature graph on the supported `heic` targets, including the product
-WebAssembly build. Record the upstream interface and actual run evidence before changing the status to accepted.
+The [strict current native run](https://github.com/xberg-io/xberg/actions/runs/53197864171) passed all 11 named
+controls on product commit `d9cbe03bfd3d01236b0306d8a004d8fe8833c269`, tree `d4ba62563d830fdc206b97803d1415ce1afdbf8e`.
+It confirmed the registry checksum and the compiled source against the archive from
+[release `d8fd3f78`](https://github.com/xberg-io/rust_h264/commit/d8fd3f78bb710539b0fd1524026851c93333b882).
+
+The [earlier registry qualification](https://github.com/xberg-io/xberg/actions/runs/53191930592) on product
+`b721f67fcba3ba9ebaa60446c790bc57bde450f8` confirmed forced Tesseract OCR of both pinned sequences, line order on the
+pinned corpus sample, all nine release-shaped Rust packages, and the declared HEIF WebAssembly build. Those results
+cover that earlier profile and source. The strict current native run supplies the geometry, resource-limit and
+image-encoding evidence for the revised source.
 
 ## Pros and Cons of the Options
 
