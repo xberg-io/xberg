@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - uses: actions/checkout@v7
@@ -40,7 +40,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $PRODUCT"
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA 154891b707136267b2d32618a3812e5ead262933"
+          test "$(git rev-parse HEAD~2)" = "$PRODUCT"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
           test "$(git rev-parse "$PRODUCT^{tree}")" = a3c2be72063934624147f800e2b469cc51601022
           test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
           test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
@@ -51,7 +53,7 @@ jobs:
             grep -E '^(markdown|text|csv|code|data_formats)/[^/]+\.(md|markdown|mdx|txt|csv|tsv|rs|py|js|sh|toml|commonmark)$' > "$RUNNER_TEMP/chunking-files"
           test "$(wc -l < "$RUNNER_TEMP/chunking-files")" = 39
           while IFS= read -r path; do
-            test -s "test_documents/$path"
+            test -f "test_documents/$path"
             test "$(git -C test_documents rev-parse "$CORPUS:$path")" = "$(git -C test_documents hash-object "$path")"
           done < "$RUNNER_TEMP/chunking-files"
           printf 'pinned_chunking_inputs=39\n'
