@@ -3917,6 +3917,7 @@ impl MixedOcrContext<'_> {
             .caption
             .and_then(|rewrite| rewrite.bind_page(raster_size_px, page_box))
         {
+            rewrite.checkpoint_selected(page_number);
             self.caption_rewrites.insert(page_number, rewrite);
         }
         if let Some(mut d) = build_pipeline_ocr_page_document_in_page_box(
@@ -5419,8 +5420,16 @@ impl MixedOcrContext<'_> {
 
         #[cfg(ocr_native)]
         self.emit_type0_retention_warnings(&type0_loss_pages, &accepted_replacements);
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        if let Some(rewrite) = self.caption_rewrites.get(&9) {
+            rewrite.checkpoint_prefix("pre_prepend_prefix", accepted_replacements.get(&9).map(String::as_str));
+        }
         self.finish_layer_prepend(&mut accepted_replacements, page_layers_first);
         self.validate_visible_margin_replacements(&mut accepted_replacements);
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        if let Some(rewrite) = self.caption_rewrites.get(&9) {
+            rewrite.checkpoint_prefix("post_margin_prefix", accepted_replacements.get(&9).map(String::as_str));
+        }
         self.emit_empty_text_warnings();
         self.apply_caption_rewrites(&mut accepted_replacements);
         self.apply_khmer_supplements(&mut accepted_replacements);

@@ -36,6 +36,72 @@ struct SourceCaption {
     table: OcrTable,
 }
 
+fn caption_probe_projection(text: &str) -> serde_json::Value {
+    let count = |expected| text.chars().filter(|&ch| ch == expected).count();
+    let alphanumerics_equal = text
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .eq(CAPTION.chars().filter(|ch| ch.is_alphanumeric()));
+    let equal_except_last_double_quote = CAPTION.rfind('\u{201d}').is_some_and(|at| {
+        let (before, tail) = CAPTION.split_at(at);
+        let suffix = tail.strip_prefix('\u{201d}').unwrap();
+        ['"', '\u{2019}'].into_iter().any(|replacement| {
+            text.strip_prefix(before)
+                .and_then(|middle| middle.strip_prefix(replacement))
+                == Some(suffix)
+        })
+    });
+    serde_json::json!({
+        "sha256": hex::encode(Sha256::digest(text)),
+        "bytes": text.len(),
+        "lines": text.lines().count(),
+        "paragraphs": text.split("\n\n").filter(|block| !block.trim().is_empty()).count(),
+        "terminal_line_break": text.ends_with('\n'),
+        "literal": text == CAPTION,
+        "equal_except_last_double_quote": equal_except_last_double_quote,
+        "whitespace_tokens_equal": text.split_whitespace().eq(CAPTION.split_whitespace()),
+        "alphanumerics_equal": alphanumerics_equal,
+        "straight_double_quotes": count('"'),
+        "opening_curly_double_quotes": count('\u{201c}'),
+        "closing_curly_double_quotes": count('\u{201d}'),
+        "closing_curly_single_quotes": count('\u{2019}'),
+    })
+}
+
+#[allow(clippy::print_stderr, reason = "scratch caption proof emits bounded scalar receipts")]
+fn report_caption_probe(document: &xberg::types::ExtractedDocument) {
+    let page = document.pages.get(8);
+    let anchor_count = page.map_or(0, |page| page.content.matches(CAPTION_START).count());
+    let prefix_and_caption = page.and_then(|page| {
+        let (offset, _) = page.content.match_indices(CAPTION_START).next()?;
+        Some(page.content.split_at(offset))
+    });
+    let last = document.document.as_ref().and_then(|structure| structure.nodes.last());
+    let last_paragraph = last.and_then(|node| match &node.content {
+        NodeContent::Paragraph { text } => Some(text.as_str()),
+        _ => None,
+    });
+    let receipt = serde_json::json!({
+        "pages": document.pages.len(),
+        "ocr_is_tesseract": page.and_then(|page| page.ocr_confidence.as_ref())
+            .is_some_and(|confidence| confidence.backend == "tesseract"),
+        "ocr_words": page.and_then(|page| page.ocr_confidence.as_ref()).map(|confidence| confidence.word_count),
+        "page_nine_tables": page.map(|page| page.tables.len()),
+        "document_tables": document.tables.len(),
+        "anchor_count": anchor_count,
+        "document_ends_with_page": page.is_some_and(|page| document.content.ends_with(&page.content)),
+        "prefix_matches_original": prefix_and_caption.map(|(prefix, _)|
+            hex::encode(Sha256::digest(prefix)) == PAGE_PREFIX_SHA256),
+        "prefix_ends_in_paragraph_break": prefix_and_caption.map(|(prefix, _)| prefix.ends_with("\n\n")),
+        "page_caption": prefix_and_caption.map(|(_, caption)| caption_probe_projection(caption)),
+        "last_node_on_page_nine": last.is_some_and(|node| node.page == Some(9)),
+        "last_node_paragraph": last_paragraph.map(caption_probe_projection),
+        "page_and_last_node_caption_equal": prefix_and_caption.zip(last_paragraph)
+            .map(|((_, caption), paragraph)| paragraph == caption),
+    });
+    eprintln!("caption5856 {receipt}");
+}
+
 #[test]
 fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     let path = helpers::get_test_file_path("pdf_scanned/docling_scanned.pdf");
@@ -63,6 +129,7 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
         ..Default::default()
     };
     let document = helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).unwrap();
+    report_caption_probe(&document);
     let pages = &document.pages;
     assert_eq!(pages.len(), 9);
     let page = &pages[8];
