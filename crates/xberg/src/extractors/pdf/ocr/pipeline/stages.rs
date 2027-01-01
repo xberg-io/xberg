@@ -343,7 +343,17 @@ fn select_pipeline_stage<'a>(
             "Pipeline: deferring a suspected-noise or empty standalone image read to the later VLM stage"
         );
     }
-    if (score >= pipeline.quality_thresholds.pipeline_min_quality && !defer_standalone_read)
+    // The text score counts words of the right shape, so noise can pass it. A noisy page where the
+    // second segmentation finds no line keeps its score, and the PaddleOCR stage reads it too. ~keep
+    let defer_blank_second_read = automatic_paddle && any_blank_second_read(&stage_recognition_noise_verdicts);
+    if defer_blank_second_read {
+        tracing::debug!(
+            backend = %stage.backend,
+            score,
+            "Pipeline: deferring a noisy page read whose second segmentation found no text"
+        );
+    }
+    if (score >= pipeline.quality_thresholds.pipeline_min_quality && !defer_standalone_read && !defer_blank_second_read)
         || (skip_automatic_paddle && !sparse_trial)
     {
         let (text, stage_page_texts, stage_doc) = with_run_layers_first(

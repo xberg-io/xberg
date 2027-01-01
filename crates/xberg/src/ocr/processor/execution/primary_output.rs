@@ -36,6 +36,8 @@ pub(super) struct Output {
     pub(super) retained_hocr_read: Option<RetainedHocrRead>,
     /// The word table of a page merged from two segmentations: its elements come from here.
     pub(super) merged_tsv: Option<String>,
+    /// The read is poor, and the second segmentation of the page found no line of text.
+    pub(super) blank_second_read: bool,
     #[cfg(feature = "pdf")]
     pub(super) dehyphenation_words: Option<Vec<crate::ocr::hocr_parser::HocrWordOccurrence>>,
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
@@ -54,6 +56,7 @@ impl Output {
             retained_hocr_confidence_stats: None,
             retained_hocr_read: None,
             merged_tsv: None,
+            blank_second_read: false,
             #[cfg(feature = "pdf")]
             dehyphenation_words: None,
             #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
@@ -186,6 +189,7 @@ fn read_markdown(request: &Request<'_>) -> Result<Output, OcrError> {
         retained_hocr_confidence_stats: Some(parse_result.retained_word_confidence_stats),
         retained_hocr_read,
         merged_tsv: None,
+        blank_second_read: false,
         #[cfg(feature = "pdf")]
         dehyphenation_words: occurrences,
         #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]

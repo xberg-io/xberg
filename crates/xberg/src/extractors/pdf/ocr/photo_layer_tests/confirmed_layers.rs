@@ -134,6 +134,7 @@ fn should_not_put_a_layer_on_a_page_the_noise_gate_discarded() {
         mean_confidence: Some(0.2),
         dict_invalid_word_ratio: None,
         discarded,
+        blank_second_read: false,
     };
     let mut page_texts = vec![String::new(), "xq zv wj".to_string()];
     let mut text = page_texts.join("\n\n");
@@ -437,6 +438,7 @@ fn should_not_put_a_confirmed_layer_on_a_page_the_noise_gate_discarded() {
         mean_confidence: Some(0.2),
         dict_invalid_word_ratio: None,
         discarded: true,
+        blank_second_read: false,
     };
     put_layers_first_in_run(
         &mut text,

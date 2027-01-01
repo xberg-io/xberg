@@ -77,7 +77,8 @@ impl PageOcrContext<'_> {
             !acceptance.discarded && acceptance.verdict.is_none(),
         )
         .await;
-        if let Some(verdict) = acceptance.verdict {
+        if let Some(mut verdict) = acceptance.verdict {
+            verdict.blank_second_read = read.ocr_read_receipt.is_some_and(|receipt| receipt.blank_second_read);
             self.recognition_noise_verdicts.push(verdict);
         }
         Ok(())

@@ -1658,6 +1658,8 @@ pub(crate) struct OcrPageNoiseVerdict {
     pub(crate) mean_confidence: Option<f64>,
     pub(crate) dict_invalid_word_ratio: Option<f64>,
     pub(crate) discarded: bool,
+    /// The read is poor, and the automatic second segmentation of the page found no line of text.
+    pub(crate) blank_second_read: bool,
 }
 /// Outcome of [`accept_or_reject_ocr_page`]: the (possibly discarded) page text, whether it
 /// was discarded, and -- when recognition noise was suspected -- the numeric verdict behind
@@ -1725,6 +1727,7 @@ pub(super) fn accept_or_reject_ocr_page(
         mean_confidence: confidence,
         dict_invalid_word_ratio,
         discarded,
+        blank_second_read: false,
     };
     warnings.push(ocr_noise_warning(&verdict, thresholds, confidence_semantics));
     let verdict = Some(verdict);

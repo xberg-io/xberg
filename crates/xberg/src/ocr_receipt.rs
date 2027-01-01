@@ -76,6 +76,9 @@ pub(crate) struct OcrReadReceipt {
     pub(crate) backend_rotation: OcrBackendRotation,
     #[serde(default)]
     pub(crate) retained_word_count: RetainedWordCount,
+    /// The read is poor, and the automatic second segmentation of the page found no line of text.
+    #[serde(default)]
+    pub(crate) blank_second_read: bool,
 }
 
 impl OcrReadReceipt {
