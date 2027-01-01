@@ -480,7 +480,10 @@ fn select_page_column_order(
         }
         let lines = full_width_lines::full_width_lines(&usable);
         full_width_lines::drop_support(&lines, &usable, &mut left, &mut right);
-        if !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y))
+        // Few full-width lines between many shorter ones, as on a page of large display formulas, do not show
+        // how the rest of the page is set. ~keep
+        if lines.len() > left.len() + right.len()
+            && !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y))
             && !full_width_lines::blocks_stand_side_by_side(&lines, &usable)
         {
             return PageColumnOrder::FullWidthLines;

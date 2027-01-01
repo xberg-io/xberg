@@ -30,8 +30,8 @@ $$
 z=
 $$
 
-.] a Cis A + b Cis B + c Cis C
+.]
 
 ?
 
-We suppose that as we go round the triangle in the direction ABC we leave it on our left.
+our left. a Cis A + b Cis B + c Cis C We suppose that as we go round the triangle in the direction ABC we leave it on

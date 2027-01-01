@@ -33,7 +33,6 @@ mod definition_grid;
 pub(super) mod fractions;
 mod leading_titles;
 mod nested_candidates;
-mod numbered_equation;
 mod open_columns;
 mod pass_bounds;
 mod repair_index;
@@ -159,7 +158,6 @@ enum HeuristicTableRejection {
     NotWellFormed { columns: usize },
     EmptyMarkdown,
     AxisTickGrid,
-    NumberedEquation,
 }
 
 // Bound retained path geometry across the document-wide ruled and heuristic passes. ~keep
@@ -4950,10 +4948,6 @@ fn admit_region_grid(
 
     if is_axis_tick_grid(&cleaned) {
         return Err(HeuristicTableRejection::AxisTickGrid);
-    }
-
-    if horizontal_rules == 0 && numbered_equation::is_numbered_equation(&cleaned) {
-        return Err(HeuristicTableRejection::NumberedEquation);
     }
 
     // Beyond the text-statistics gate, reject candidates that have no drawn

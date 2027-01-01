@@ -19,6 +19,8 @@ const MAX_MARK_GAP_EM: f32 = 0.15;
 const MAX_ACCENTED_LETTERS: usize = 2;
 /// How far apart the left edges of one column's lines may stand, in points.
 const COLUMN_EDGE_TOLERANCE_PTS: f32 = 0.5;
+/// How far a cell's second line may start from the place where its first line starts, in points.
+const CELL_START_TOLERANCE_PTS: f32 = 1.0;
 /// Names of variables and functions in formulas are mostly shorter than this.
 const MIN_WORD_LETTERS: usize = 4;
 
@@ -157,17 +159,35 @@ pub(super) fn blocks_stand_side_by_side(lines: &[Vec<usize>], spans: &[&TextSpan
         .filter(|(span, in_line)| !in_line && is_unrotated(span) && span.wmode == 0)
         .map(|(span, _)| *span)
         .collect();
-    let gaps: Vec<Option<(f32, f32)>> = group_spans_into_lines(&rest)
+    let rows = group_spans_into_lines(&rest);
+    let gaps: Vec<Option<(f32, f32)>> = rows.iter().map(|row| gutter_in_row(row)).collect();
+    let wraps = rows
+        .windows(2)
+        .zip(&gaps)
+        .any(|(rows, gap)| gap.is_some_and(|(_, right)| wraps_beside(&rows[0], &rows[1], right)));
+    wraps
+        || gaps.windows(MIN_PROSE_LINES_PER_SIDE).any(|rows| {
+            rows.iter()
+                .try_fold((f32::NEG_INFINITY, f32::INFINITY), |(start, end), gap| {
+                    gap.map(|(left, right)| (start.max(left), end.min(right)))
+                })
+                .is_some_and(|(start, end)| end - start >= MIN_COLUMN_GUTTER_PTS)
+        })
+}
+
+/// Whether `next` carries on a labeled cell of `row` that ends before `right`, where the next cell of `row` starts.
+///
+/// NIST SP 811 page 34 sets `Example:`, a cell of two lines, and `but not:` with its own cell. Read across, the
+/// second line of the first cell lands behind `but not:`. ~keep
+fn wraps_beside(row: &[&TextSpan], next: &[&TextSpan], right: f32) -> bool {
+    let Some(first) = next.first() else {
+        return false;
+    };
+    let under_cell = row
         .iter()
-        .map(|row| gutter_in_row(row))
-        .collect();
-    gaps.windows(MIN_PROSE_LINES_PER_SIDE).any(|rows| {
-        rows.iter()
-            .try_fold((f32::NEG_INFINITY, f32::INFINITY), |(start, end), gap| {
-                gap.map(|(left, right)| (start.max(left), end.min(right)))
-            })
-            .is_some_and(|(start, end)| end - start >= MIN_COLUMN_GUTTER_PTS)
-    })
+        .skip(1)
+        .any(|span| span.bbox.x < right && (span.bbox.x - first.bbox.x).abs() <= CELL_START_TOLERANCE_PTS);
+    under_cell && has_word(next) && next.iter().all(|span| span.bbox.right() < right)
 }
 
 /// The widest gap in `row` that has words on both sides, if it is as wide as a column gutter.
@@ -598,6 +618,29 @@ mod tests {
                 span(right, 420.0, y + 1.5, 115.0, SIZE),
             ]);
         }
+        assert_eq!(select_reading_order(&spans, 612.0, 792.0), ReadingOrder::ColumnAware);
+    }
+
+    /// The first cell runs on below itself, so its second line must not be read behind the second cell.
+    #[test]
+    fn a_labeled_cell_of_two_lines_beside_another_cell_stays_apart() {
+        let mut spans = formula_lines(8);
+        spans.extend([
+            span("Example:", 72.0, 500.0, 40.0, SIZE),
+            span("pressure is force divided by area", 126.0, 500.0, 130.0, SIZE),
+            span("but not:", 288.0, 500.0, 34.0, SIZE),
+            span("pressure is force per unit area", 334.0, 500.0, 120.0, SIZE),
+            span("or pressure is force per area", 126.0, 488.0, 110.0, SIZE),
+        ]);
+        assert_eq!(select_reading_order(&spans, 612.0, 792.0), ReadingOrder::ColumnAware);
+    }
+
+    /// Six full-width lines do not show how the many shorter lines of the page are set.
+    #[test]
+    fn a_few_full_width_lines_do_not_decide_the_page() {
+        let mut spans = formula_lines(6);
+        let short = |x: f32, y: f32| span("A line of four words", x, y, 120.0, SIZE);
+        spans.extend((0..7).map(|index| short(72.0, 560.0 - index as f32 * 20.0)));
         assert_eq!(select_reading_order(&spans, 612.0, 792.0), ReadingOrder::ColumnAware);
     }
 

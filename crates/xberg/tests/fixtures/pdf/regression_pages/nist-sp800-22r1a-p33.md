@@ -2,11 +2,7 @@ For example, if $n = 20, M = Q = 3$, and $ε = 01011001001010101101$, then parti
 
 ⎢ *n* ⎥
 
-into *N =*<sub>⎢</sub>
-
-⎥
-
-*= 2* matrices of cardinality *M* · *Q* (3·3 = 9). Note that the last two bits (0 and 1)
+into *N =*<sub>⎢</sub> ⎥ *= 2* matrices of cardinality *M* · *Q* (3·3 = 9). Note that the last two bits (0 and 1)
 
 ⎣ *3* · *3* ⎦
 
@@ -26,7 +22,9 @@ For the example in this section, *F*<sub>*M*</sub> *= F*<sub>*3*</sub> *= 1* (*R
 
 2 2
 
-( *F*<sub>*M*</sub> − 0.2888 *N* ) ( *F*<sub>*M*</sub> <sub>−1</sub> − 0.5776 *N* ) ( *N* − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub> − 0.1336 *N* )<sup>2</sup> χ<sup>2</sup> (*obs* ) = + + .
+( *F*<sub>*M*</sub> − 0.2888 *N* ) ( *F*<sub>*M*</sub> <sub>−1</sub> − 0.5776 *N* ) ( *N* − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub> − 0.1336 *N* )<sup>2</sup>
+
+χ<sup>2</sup> (*obs* ) = + + .
 
 0.2888 *N* 0.5776 *N* 0.1336 *N*
 
@@ -34,7 +32,9 @@ For the example in this section,
 
 2 2 2
 
-(1− 0.2888· 2) (1− 0.5776 · 2) (2 −1−1− 0.1336 · 2) χ<sup>2</sup>(*obs* ) = + + *= 0.596953.*
+(1− 0.2888· 2) (1− 0.5776 · 2) (2 −1−1− 0.1336 · 2)
+
+χ<sup>2</sup>(*obs* ) = + + *= 0.596953.*
 
 0.2888· 2 0.5776 · 2 0.1336 · 2
 
@@ -46,10 +46,14 @@ For the example in this section,
 
 ⎛ χ<sup>2</sup>(*obs* ) ⎞ example is equal to *igamc* ⎜1, ⎟ . ⎜ ⎝ 2 ⎠
 
-*0.596953 2*
-
-For the example in this section, *P-value = e* = 0.741948.
+For the example in this section, *P-value = e*
 
 **2.5.5 Decision Rule (at the 1% Level)**
 
-If the computed *P-value* is \< 0.01, then conclude that the sequence is non-random. Otherwise, conclude that the sequence is random.
+that the sequence is random.
+
+*0.596953 2*
+
+= 0.741948.
+
+If the computed *P-value* is \< 0.01, then conclude that the sequence is non-random. Otherwise, conclude
