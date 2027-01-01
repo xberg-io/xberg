@@ -1,59 +1,110 @@
-name: CI Rust
+name: Exact reduced AVC native unit qualification
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      product_head:
+        description: Signed reconciled product commit
+        required: true
+        type: string
+      product_tree:
+        description: Exact reconciled product tree
+        required: true
+        type: string
+      proof_tree:
+        description: Exact signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  native:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6086-avc-strict-current' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the exact reconciled product, narrowed warning fix and proof overlay
+        shell: bash
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+          PRODUCT_TREE: ${{ inputs.product_tree }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          sha_pattern='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha_pattern && "$PRODUCT_TREE" =~ $sha_pattern && "$PROOF_TREE" =~ $sha_pattern ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test "$PRODUCT_TREE" = d4ba62563d830fdc206b97803d1415ce1afdbf8e
+          git merge-base --is-ancestor 52a73354d2182c86d86faeca014b46a9fad6c1ad "$PRODUCT_HEAD"
+          expected=$'.github/workflows/ci-rust.yaml\nscripts/ci/probe-6086-strict/registry.py\nscripts/ci/probe-6086-strict/strict.py'
+          diff -u <(printf '%s\n' "$expected") <(git diff --name-only "$PRODUCT_HEAD" HEAD)
+          while read -r path expected_blob; do
+            test "$(git rev-parse "HEAD:$path")" = "$expected_blob"
+          done <<'BLOBS'
+          Cargo.lock 2c1d1332b69a6a6b7a3ca50efabc545817da9b07
+          crates/xberg/Cargo.toml 4ab6be29e8b8d164f3482b291f6975a1e8610686
+          crates/xberg/fuzz/Cargo.lock f047419162d1f1a78e04cfc3ab2c1b9fa2c3b4fd
+          e2e/rust/Cargo.lock 654b629cb757a32362e84fc0c19d280b4e50ba2e
+          packages/elixir/native/xberg_nif/Cargo.lock 8328365d147ff405944d0f28428912051d9c410c
+          packages/ruby/ext/xberg_rb/native/Cargo.lock f442f426478a2a42b89d843a7313c3f1bbdb4997
+          crates/xberg/src/extraction/heif.rs 827d5c1b0d7ce60092159ed522f2095787bef452
+          crates/xberg/src/extraction/heif/avc.rs 285d41b7193d28e3bb41329f140f1c37a41647e5
+          crates/xberg/src/extraction/heif/avc/tests.rs b27015f3a5741a93692dbbeb9f1de81762bdeffd
+          crates/xberg/src/core/image_encode.rs 82484c66d642443bb8affdab8824091e4187fc24
+          crates/xberg/src/core/image_encode/tests.rs 0080e938a26851ba6e6b57b5e5f881b50e810627
+          crates/xberg/src/extraction/image_decode/tests.rs e3c9b604f2fc07d87f886bcf5edb151cc9100061
+          crates/xberg/src/core/mime.rs e7a9ecfcc72194424d6f2201ca4f73c2d271507c
+          crates/xberg/src/core/config/extraction/mod.rs 58c433557070d450afaf26f7364be7c6a766bbd5
+          crates/xberg/src/ocr/processor/execution/table_text_mark_tests.rs ef849a4822ae9d13d4d250af369d4fd6b3394c6f
+          BLOBS
+          test -z "$(git status --porcelain)"
+          sha256sum --check --status <<'PINNED'
+          75e77d3986a42ba70b5b85df95f9dc4ef35e1048c10c80f146e59ce87ceb6fd3  crates/xberg/tests/fixtures/heif_sequence/grayscale.avcs
+          19155458d6f7d2b2322c588b5ae1ae59fd13cd87d05d7f7f2cf0b0c856656970  crates/xberg/tests/fixtures/heif_sequence/color.avcs
+          fd0ef790c7458b76406a184a27f2871a8206473be5eba901ca76f6e7dd95cc2f  crates/xberg/tests/fixtures/heif_sequence/page.png
+          PINNED
+          printf 'CARGO_TARGET_DIR=%s/6086-strict-current\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'proof6086 product=%s product_tree=%s proof_tree=%s fixtures=3 exact_scope=1\n' \
+            "$PRODUCT_HEAD" "$PRODUCT_TREE" "$PROOF_TREE"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6086-avc-strict-current
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Compile once with warnings denied and execute all eleven exact selectors
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export CARGO_BUILD_WARNINGS=deny
+          export RUSTFLAGS="${RUSTFLAGS:-} -D warnings"
+          export PYTHONDONTWRITEBYTECODE=1
+          rc=0
+          python3 scripts/ci/probe-6086-strict/strict.py || rc=$?
+          git diff --quiet && test -z "$(git status --porcelain)"
+          exit "$rc"
