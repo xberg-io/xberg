@@ -798,10 +798,11 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
-- **formats:** the `iwork` Cargo feature builds without other format features. It did not select a compression backend for `flate2`, so the build failed. (#5787)
+- **ocr:** a photo keeps the text that its second, enlarged read finds. In native builds with the `ocr` feature, a few marks misread from the background no longer discard that read when the first one found next to no words, so for example a photographed package or receipt returns its printed words instead of noise (#5204).
 - **pdf:** a page drawn for OCR keeps the characters that the font of the machine does not have. When a PDF names a font without embedding it, a character missing from the substitute font is drawn with the bundled DejaVu Sans; it used to be left blank, so OCR lost it without a warning. (#5998)
 - **pptx:** numeric chart value caches with no point records contribute no separators to slide text. Category slots and blank positions in populated series are preserved.
 - **ocr:** Healthy scan retries attach list markers without reordering body words. Cached Tesseract reads use a new schema so earlier retries do not hide the fix. (#5740)
+- **formats:** the `iwork` Cargo feature builds without other format features. It did not select a compression backend for `flate2`, so the build failed. (#5787)
 - **formats:** prefer detected plain text when a binary filename extension is misleading. Keep filename hints for text formats such as CSV and Markdown. (#5731)
 - **python:** the Linux wheels carry each bundled native library once. They also shipped ONNX Runtime and the other
   bundled libraries a second time in a `xberg.libs/` directory that nothing loaded, 47 MB of the unpacked 1.5.5
