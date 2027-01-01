@@ -71,6 +71,8 @@ user_owned = [
   "e2e/kotlin_android/build.gradle.kts",
   "e2e/node/package.json",
   "e2e/php/composer.json",
+  # The Ruby lint dependencies are maintained in this Gemfile and its lockfile. ~keep
+  "e2e/ruby/Gemfile",
   "e2e/swift_e2e/Package.swift",
   "e2e/wasm/package.json",
   "e2e/zig/build.zig",
