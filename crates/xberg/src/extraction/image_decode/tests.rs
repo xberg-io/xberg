@@ -358,6 +358,7 @@ fn is_direct_decoder_path(path: &str) -> bool {
             | "sceptre::Image::from_bytes"
             | "heifer::decode_rgba8"
             | "heifer::decode_srgb_rgba8"
+            | "rust_h264::decoder::Decoder::new"
     ) || (path.starts_with("image::codecs::")
         && (path.ends_with("Decoder::new") || path.ends_with("Decoder::new_without_file_header")))
 }
@@ -610,6 +611,7 @@ fn approved_decoder_guard(relative: &str, function: &str, path: &str) -> Option<
         ("extraction/heif.rs", "decode_heic_to_png", "heifer::decode_srgb_rgba8") => {
             Some("validate_heif_decode_budget")
         }
+        ("extraction/heif/avc.rs", "decode_picture", "rust_h264::decoder::Decoder::new") => Some("validate_coded_size"),
         ("core/image_encode.rs", "decode_heic", "heifer::decode_srgb_rgba8") => Some("validate_heic_decode_budget"),
         ("ocr/tesseract_wasm_backend.rs", "decode_wasm_ocr_image", "image::ImageReader::new") => {
             Some("wasm_ocr_decode_limits")
