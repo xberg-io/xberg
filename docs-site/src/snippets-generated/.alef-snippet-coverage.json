@@ -1541,6 +1541,7 @@
     "rust/format_specific/format_odg.md",
     "rust/format_specific/format_ogg.md",
     "rust/format_specific/format_ott.md",
+    "rust/format_specific/format_oxps.md",
     "rust/format_specific/format_pages_embedded_file.md",
     "rust/format_specific/format_parquet.md",
     "rust/format_specific/format_pdf_text.md",
@@ -1553,6 +1554,7 @@
     "rust/format_specific/format_vcf.md",
     "rust/format_specific/format_works2000.md",
     "rust/format_specific/format_xlsx.md",
+    "rust/format_specific/format_xps.md",
     "rust/language-detection/language_detection_config.md",
     "rust/language-detection/language_detection_multilingual.md",
     "rust/ocr/ocr_elements_opt_in.md",
@@ -20910,6 +20912,21 @@
     },
     {
       "key": {
+        "fixture_id": "format_oxps",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_oxps.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_pages_embedded_file",
         "language": "rust"
       },
@@ -21087,6 +21104,21 @@
         "crate:tokio"
       ],
       "side_effect": "server"
+    },
+    {
+      "key": {
+        "fixture_id": "format_xps",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_xps.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -33463,6 +33495,10 @@
       "language": "zig"
     },
     {
+      "fixture_id": "format_oxps",
+      "language": "rust"
+    },
+    {
       "fixture_id": "format_pages_embedded_file",
       "language": "c"
     },
@@ -34181,6 +34217,10 @@
     {
       "fixture_id": "format_xlsx",
       "language": "zig"
+    },
+    {
+      "fixture_id": "format_xps",
+      "language": "rust"
     },
     {
       "fixture_id": "language_detection_config",
@@ -42209,6 +42249,10 @@
       "language": "zig"
     },
     {
+      "fixture_id": "format_oxps",
+      "language": "rust"
+    },
+    {
       "fixture_id": "format_pages_embedded_file",
       "language": "c"
     },
@@ -42927,6 +42971,10 @@
     {
       "fixture_id": "format_xlsx",
       "language": "zig"
+    },
+    {
+      "fixture_id": "format_xps",
+      "language": "rust"
     },
     {
       "fixture_id": "language_detection_config",

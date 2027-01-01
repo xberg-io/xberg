@@ -152,6 +152,16 @@ mod tests {
     }
 
     #[test]
+    fn compound_wrapped_at_a_soft_hyphen_keeps_an_ascii_hyphen() {
+        assert_eq!(rejoin("a long\u{00ad}\nterm plan"), "a long-term plan");
+        assert_eq!(
+            rejoin("Each self-insured owner and a self\u{00ad}\ninsured tenant"),
+            "Each self-insured owner and a self-insured tenant"
+        );
+        assert_eq!(rejoin("a self\u{00ad}\ninsured tenant"), "a selfinsured tenant");
+    }
+
+    #[test]
     fn uppercase_continuation_keeps_the_break() {
         assert_eq!(rejoin("co-\nWorker"), "co-\nWorker");
     }
