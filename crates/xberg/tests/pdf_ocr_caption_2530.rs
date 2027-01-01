@@ -165,6 +165,14 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
             .expect("extract the pinned scan");
         assert!(output.errors.is_empty(), "{:?}", output.errors);
         let [document] = <[_; 1]>::try_from(output.results).unwrap();
+        if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+            let payload = serde_json::to_vec(&(
+                &document.content, &document.tables, &document.pages, &document.document,
+            )).unwrap();
+            eprintln!("proof5725 payload bytes={} sha256={} suffix={}",
+                payload.len(), hex::encode(Sha256::digest(&payload)),
+                u8::from(document.content.ends_with(&caption)));
+        }
         assert!(
             document.content.ends_with(&caption),
             "the caption is one prose block: {:?}",

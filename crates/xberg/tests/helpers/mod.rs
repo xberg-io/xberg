@@ -524,6 +524,13 @@ pub fn run_with_private_cache(test: &str) {
         .env("XBERG_CACHE_DIR", cache.path())
         .output()
         .expect("run isolated cache test");
+    if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+        for line in String::from_utf8_lossy(&output.stderr).lines() {
+            if line.starts_with("proof5725 ") {
+                eprintln!("{line}");
+            }
+        }
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success()
@@ -570,17 +577,37 @@ impl OcrCacheTrace {
         T: PartialEq + std::fmt::Debug,
     {
         self.take_lookups();
+        let proof = std::env::var_os("XBERG_PROOF_5725_CACHE").is_some();
+        let observe = |phase: &str, hits: &[bool]| {
+            if proof {
+                eprintln!("proof5725 lookups round={phase} total={} hits={}", hits.len(),
+                    hits.iter().filter(|&&hit| hit).count());
+            }
+        };
+        if proof {
+            eprintln!("proof5725 round=off");
+        }
         let uncached = read(false).await;
+        let off = self.take_lookups();
+        observe("off", &off);
         assert_eq!(
-            self.take_lookups(),
+            off,
             Vec::<bool>::new(),
             "a read with the cache off looked it up"
         );
+        if proof {
+            eprintln!("proof5725 round=cold");
+        }
         assert_eq!(read(true).await, uncached, "cold");
         let cold = self.take_lookups();
+        observe("cold", &cold);
         assert!(cold.contains(&false), "the cold read missed nothing: {cold:?}");
+        if proof {
+            eprintln!("proof5725 round=warm");
+        }
         assert_eq!(read(true).await, uncached, "warm");
         let warm = self.take_lookups();
+        observe("warm", &warm);
         assert!(
             !warm.is_empty() && warm.iter().all(|&hit| hit),
             "the warm read was not answered by the OCR cache: {warm:?}"
