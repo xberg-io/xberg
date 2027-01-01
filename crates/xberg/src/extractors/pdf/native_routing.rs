@@ -347,6 +347,49 @@ async fn read_symbol_layer_pages(
     }
 }
 
+#[allow(clippy::print_stderr)]
+pub(in crate::extractors::pdf) fn proof_5991_numeric_read(
+    config: &ExtractionConfig,
+    stage: &str,
+    page: u32,
+    text: &str,
+) {
+    if std::env::var_os("XBERG_PROOF_5991_OWNERSHIP").is_none() {
+        return;
+    }
+    use sha2::{Digest, Sha256};
+
+    let mode = if config.ocr_mode.forces_all() {
+        "force"
+    } else if config.requests_scanned_pages() {
+        "scanned"
+    } else {
+        "other"
+    };
+    let format = match config.output_format {
+        crate::core::config::OutputFormat::Plain => "plain",
+        crate::core::config::OutputFormat::Markdown => "markdown",
+        _ => "other",
+    };
+    let explicit_thresholds = config.ocr.as_ref().is_some_and(|ocr| ocr.quality_thresholds.is_some());
+    let mut digest = Sha256::new();
+    let mut count = 0;
+    for word in text.split_whitespace() {
+        let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-' | '+'));
+        if word.bytes().any(|byte| byte.is_ascii_digit()) {
+            if count > 0 {
+                digest.update(b"\0");
+            }
+            digest.update(word.as_bytes());
+            count += 1;
+        }
+    }
+    eprintln!(
+        "proof5991_ownership mode={mode} format={format} stage={stage} page={page} explicit_thresholds={explicit_thresholds} numbers={count} order_sha={:x}",
+        digest.finalize()
+    );
+}
+
 async fn route_force_ocr(
     route: &mut OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
@@ -422,6 +465,10 @@ fn adopt_forced_ocr_run(
         layout_render_warnings: layout_glyph_drop_warnings,
         discarded_visible_native_page: _,
     } = run;
+    for (index, text) in ocr_pts.iter().enumerate() {
+        proof_5991_numeric_read(route.config, "whole_read", (index + 1) as u32, text);
+    }
+    proof_5991_numeric_read(route.config, "whole_text", 0, &ocr_text);
     if let Some(warning) = layout_warning {
         crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
     }
@@ -606,7 +653,13 @@ async fn read_scanned_pages(
     )
     .await;
     Ok(match selected_run {
-        Ok(mixed_run) => adopt_scanned_run(routing, mixed_run, scanned_pages),
+        Ok(mixed_run) => {
+            for (&page, text) in &mixed_run.pages.results_map {
+                proof_5991_numeric_read(config, "scanned_selected", page, text);
+            }
+            proof_5991_numeric_read(config, "scanned_joined", 0, &mixed_run.pages.text);
+            adopt_scanned_run(routing, mixed_run, scanned_pages)
+        }
         Err(e @ crate::XbergError::Cancelled) => return Err(e),
         Err(e) => scanned_pages_failed(routing, native_text, bounds, scanned_pages, e)?,
     })
