@@ -1,59 +1,111 @@
-name: CI Rust
-
+name: Verify the public OCR read artifacts phase
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Signed workflow overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Public OCR artifacts (${{ matrix.profile }})
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5790-public-read-artifacts'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [native, layout, wasm]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Require exact staged source and its signed base
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          product=$(git rev-parse HEAD^)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$product" = 50cc2d6e04cf2fc6d66644c2c5d04857533bdeac
+          test "$(git rev-parse "$product^")" = 77f2e089e2a4cb9b400c8362f98b574024783372
+          test "$(git rev-parse "$product^{tree}")" = 2d65f96ea9a7251034defe3c676ffbe726f45593
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          git switch --detach "$product"
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5790-public-artifacts-${{ matrix.profile }}
+          target: ${{ matrix.profile == 'wasm' && 'wasm32-unknown-unknown' || '' }}
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - uses: ./.github/actions/setup-onnx-runtime
+        if: matrix.profile == 'layout'
+        with:
+          dest-dir: ort-libs
+      - name: Verify native public elements, formulas, and embedded fallback
+        if: matrix.profile != 'wasm'
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          features=pdf,ocr,tokio-runtime,bundle-tessdata-eng
+          if [[ "$PROFILE" == layout ]]; then
+            features+=,layout-detection,ort-dynamic
+          fi
+          run_one() {
+            local selector=$1
+            shift
+            local log="$RUNNER_TEMP/5790-$selector.log"
+            cargo test --locked -p xberg --no-default-features --features "$features" "$@" "$selector" -- --test-threads=1 --color never | tee "$log"
+            grep -Fx 'running 1 test' "$log"
+            test "$(grep -Ec "^test ([a-z0-9_]+::)*${selector} \.\.\. ok$" "$log")" = 1
+            grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          }
+          for selector in publishes_selected_artifacts_in_the_processed_page_frame test_formulas_accumulated_and_renumbered_per_page should_filter_public_ocr_elements_by_effective_pdf_margins should_preserve_public_ocr_elements_when_page_height_is_unknown undo_upright_raster_correction_maps_a_formula_bbox_like_its_table_twin; do
+            run_one "$selector" --lib
+          done
+          if [[ "$PROFILE" == layout ]]; then
+            run_one public_ocr_elements_should_preserve_requested_granularity_and_confidence --lib
+          fi
+          run_one the_ocr_elements_of_a_moved_page_keep_their_places_on_the_page --test pdf_picture_beside_page_read_4836
+          fallback="$RUNNER_TEMP/5790-embedded-fallback.log"
+          cargo test --locked -p xberg --no-default-features --features "$features" --test pdf_empty_background_retry -- --test-threads=1 --color never | tee "$fallback"
+          grep -Fx 'running 18 tests' "$fallback"
+          test "$(grep -Ec '^test [a-z0-9_:]+ \.\.\. ok$' "$fallback")" = 18
+          grep -E '^test result: ok\. 18 passed; 0 failed; 0 ignored;' "$fallback"
+          echo "profile=$PROFILE artifact_and_fallback_checks=passed"
+
+      - uses: xberg-io/actions/install-wasi-sdk@v1
+        if: matrix.profile == 'wasm'
+
+      - name: Check the real OCR-WASM target
+        if: matrix.profile == 'wasm'
+        run: |
+          set -euo pipefail
+          test -d "$WASI_SYSROOT"
+          rustup target list --installed | grep -Fx wasm32-unknown-unknown
+          result="$RUNNER_TEMP/5790-public-artifacts-wasm.jsonl"
+          errors="$RUNNER_TEMP/5790-public-artifacts-wasm.stderr"
+          rc=0
+          cargo check --locked -p xberg --no-default-features --features pdf,ocr-wasm --lib --target wasm32-unknown-unknown --message-format=json >"$result" 2>"$errors" || rc=$?
+          if [[ "$rc" != 0 ]]; then
+            jq -r 'select(.reason=="compiler-message" and .message.level=="error") | [.message.code.code,.message.message] | @tsv' "$result" | head -15
+            tail -30 "$errors"
+            exit "$rc"
+          fi
+          jq -se '[.[]|select(.reason=="compiler-artifact" and .target.name=="xberg" and (.target.src_path|endswith("/crates/xberg/src/lib.rs")) and any(.filenames[]; contains("/wasm32-unknown-unknown/")))]|length==1' "$result"
+          echo 'target=wasm32-unknown-unknown exact_xberg_artifact=1'
