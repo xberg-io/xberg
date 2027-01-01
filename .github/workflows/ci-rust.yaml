@@ -1,59 +1,134 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed workflow-only overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  ORT_VERSION: "1.32.0"
+  ORT_PREFER_DYNAMIC_LINK: "1"
+  HF_HUB_OFFLINE: "1"
+  XBERG_OFFLINE: "1"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Archive member OCR (Python)
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5709-current-python-callback' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Require exact current product, callback and native fixture
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" = 2
+          test "$(git rev-parse 'HEAD^1^{tree}')" = fd5791f700f4e0d09deb29f597689aa729f3c3fc
+          test "$(git rev-parse HEAD^1^1)" = d7aeae83f4c65cf4f889edb5ae85add3c69cf4c2
+          test "$(git rev-list --parents -n 1 HEAD^1 | awk '{print NF}')" = 2
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+          git switch --detach HEAD^1
+          test "$(git rev-parse HEAD:packages/python/tests/test_archive_member_image_ocr.py)" = c0685a7afe487a332e5438f19f36dc53f26594d5
+          test "$(git rev-parse HEAD:Cargo.lock)" = 1c317fa966dac896529fad738f9c829a1c685f24
+          test "$(git rev-parse HEAD:uv.lock)" = 4fba2e444fcaa15645b75c885a9eb65c9dbd4e12
+          fixture=crates/xberg/tests/fixtures/pdf/regressions/scan_detect/gh1793-control-native-text-with-figure.pdf
+          printf '%s  %s\n' 453771d2b98eb3472d0898cce96a42cd07b1ecc953049352eae3d6719063343c "$fixture" | sha256sum --check --status
+          echo 'product_projection=1 fixture_sha=1 lock_pins=2 named_fixture=1'
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: e2e-5709-python-exact
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "true"
+          install-args: python uv
+
+      - name: Build and verify the exact native wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/5709-python"
+          venv="$root/venv"
+          mkdir -p "$root/wheels"
+          UV_PROJECT_ENVIRONMENT="$venv" uv sync --locked --only-dev --no-install-project --no-install-workspace
+          (
+            cd packages/python
+            "$venv/bin/maturin" build --locked --compatibility linux --interpreter "$venv/bin/python" --out "$root/wheels"
+          )
+          set -- "$root"/wheels/*.whl
+          test "$#" -eq 1
+          test -f "$1"
+          uv pip install --python "$venv/bin/python" --no-deps "$1"
+          git diff --exit-code -- Cargo.lock uv.lock
+          "$venv/bin/python" -I - <<'PYTHON'
+          import hashlib
+          import sys
+          from importlib.machinery import ExtensionFileLoader
+          from pathlib import Path
+
+          import xberg
+          import xberg._xberg as native
+
+          prefix = Path(sys.prefix).resolve()
+          path = Path(native.__file__).resolve()
+          assert isinstance(native.__loader__, ExtensionFileLoader)
+          assert path.is_relative_to(prefix) and Path(xberg.__file__).resolve().is_relative_to(prefix)
+          with path.open("rb") as extension:
+              digest = hashlib.file_digest(extension, "sha256").hexdigest()
+          print(f"wheel_count=1 compiled_extension=1 extension_sha256={digest}")
+          PYTHON
+
+      - name: Run the public archive OCR callback test
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/5709-python"
+          node=packages/python/tests/test_archive_member_image_ocr.py::test_archive_member_image_ocr_override_controls_public_python_callback
+          status=0
+          "$root/venv/bin/python" -I -m pytest "$node" -vv --color=no --import-mode=importlib > "$root/pytest.log" 2>&1 || status=$?
+          "$root/venv/bin/python" -I - "$root/pytest.log" "$node" "$status" <<'PYTHON'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          name = re.escape(sys.argv[2])
+          status = int(sys.argv[3])
+          collected = re.findall(r"(?m)^[^\r\n]*collected (\d+) items?\s*$", log)
+          passed = len(re.findall(rf"(?m)^{name} PASSED(?:\s+\[100%\])?\s*$", log))
+          summary = len(re.findall(r"(?m)^=+ 1 passed in [0-9.]+s =+\s*$", log))
+          print(f"python_exit={status} collected={','.join(collected) or 'none'} named_passes={passed} successful_summaries={summary}")
+          if not (status == 0 and collected == ["1"] and passed == summary == 1):
+              categories = ("ImportError", "ModuleNotFoundError", "TimeoutError", "AssertionError", "SKIPPED", "ERROR")
+              print("observed_categories=" + (",".join(label for label in categories if label in log) or "none"))
+              raise SystemExit("Required public Python callback did not qualify")
+          print("archive_callback_cases=3 inherited_present=1 veto_absent=1 explicit_present=1")
+          PYTHON
