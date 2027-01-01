@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 141 file formats across 172 unique file extensions and accepts 72 compatibility MIME aliases.
+Xberg supports 142 file formats across 173 unique file extensions and accepts 72 compatibility MIME aliases.
 
 ## Overview
 
@@ -15,6 +15,8 @@ Xberg uses a high-performance Rust core with one registry-backed extraction path
 PDF extraction uses the xberg-native-pdf provider. Legacy `.doc` and `.ppt` extraction no longer requires LibreOffice; those formats are parsed through native OLE/CFB extractors.
 
 Microsoft Publisher (`.pub`, `application/x-mspublisher`) support covers text stored in a single Quill text record in the Publisher 2002-layout variant. Xberg returns paragraphs in stream order. Page layout, pictures, and styling are outside this reader’s scope.
+
+Microsoft Works (`.wps`, `application/vnd.ms-works`) support covers one indexed UTF-16LE text range in a Works 2000 `CHNKINK` compound document. The reader returns plain text. Formatting, additional text zones, and embedded objects are outside its scope.
 
 Call `list_supported_formats()` in SDKs or the REST/API layer to inspect the runtime registry, including extensions and MIME types.
 

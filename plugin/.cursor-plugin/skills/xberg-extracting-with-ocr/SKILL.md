@@ -6,7 +6,7 @@ name: xberg-extracting-with-ocr
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:0318dd4a9cd94b9951db667643af987ea8ab4cc2c697ded106caa7225ce925ef
-Source-Hash: blake3:46e7ce2e837eb634a8f4f2670c2ec7a00fc1da0d6d5fce8dbff4763515b42dbf
+Source-Hash: blake3:1a8ad9599413df8c5dd16be1e623f8382aa352bed7a24073a2a634426fa23a51
 Schema-Version: v1
 -->
 
