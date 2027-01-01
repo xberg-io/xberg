@@ -9,9 +9,7 @@
 
 Approximate entropy characteristics [1] are based on repeating patterns in the string. If *Y*<sub>*i*</sub>( *m*) =( ε<sub>*i*</sub>,…,ε<sub>*i*</sub> <sub>+ *m*</sub> <sub>−1</sub>)<sup>, set</sup>
 
-1 *C*<sub>*i*</sub><sup>*m*</sup> = \#{*j* :1≤ $j < n$ − *m*,*Y*<sub>*j*</sub>( *m* ) = *Y*<sub>*i*</sub>( *m*) }= π<sub>*l*</sub>
-
-*n* +1− *m* and
+1 *C*<sub>*i*</sub><sup>*m*</sup> = \#{*j* :1≤ $j < n$ − *m*,*Y*<sub>*j*</sub>( *m* ) = *Y*<sub>*i*</sub>( *m*) }= π<sub>*l*</sub> *n* +1− *m* and
 
 *n* +1− *m*
 

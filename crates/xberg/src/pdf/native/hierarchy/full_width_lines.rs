@@ -17,8 +17,8 @@ const MAX_MARK_SIZE_RATIO: f32 = 0.8;
 const MAX_MARK_GAP_EM: f32 = 0.15;
 /// An accent stands over a letter that is drawn on its own, not over a longer piece of text.
 const MAX_ACCENTED_LETTERS: usize = 2;
-/// How many spans away the text of a mark is searched. A line with formulas has a few dozen spans.
-const MAX_SPANS_TO_MARK: usize = 64;
+/// How far apart the left edges of one column's lines may stand, in points.
+const COLUMN_EDGE_TOLERANCE_PTS: f32 = 0.5;
 /// Names of variables and functions in formulas are mostly shorter than this.
 const MIN_WORD_LETTERS: usize = 4;
 
@@ -44,65 +44,94 @@ pub(super) fn drop_support(
     right.retain(stands_alone);
 }
 
-/// Put each lowered mark that the rows leave behind a piece of the next line back behind the text it is set at.
+/// Put each mark that the rows part from its letter back: a lowered mark behind the letter it is set at, and an
+/// accent behind the letter it stands over.
 ///
 /// Rows are read from the top down, so a tall sign of the next line, such as a root, can come before the
-/// denominator of a small fraction. The mark then reads as a part of the next line. ~keep
-pub(super) fn keep_lowered_marks_in_their_line(spans: &mut [TextSpan]) {
-    for index in 1..spans.len() {
-        let mark = &spans[index];
-        let follows_next_line = |span: &TextSpan| span.reading_order_y() < mark.reading_order_y();
-        if !is_usable_span(mark) || !is_unrotated(mark) || mark.wmode != 0 || !follows_next_line(&spans[index - 1]) {
+/// denominator of a small fraction. The place of a mark does not show what it belongs to, as small text can stand
+/// beside a letter too. Only a mark that the page draws together with its letter is moved. ~keep
+pub(super) fn keep_marks_at_their_letter(spans: &mut Vec<TextSpan>) {
+    let mut drawn: Vec<usize> = (0..spans.len())
+        .filter(|&index| is_usable_span(&spans[index]) && is_unrotated(&spans[index]) && spans[index].wmode == 0)
+        .collect();
+    drawn.sort_by_key(|&index| spans[index].sequence);
+
+    let mut marks: Vec<Vec<usize>> = vec![Vec::new(); spans.len()];
+    let mut moved = vec![false; spans.len()];
+    for pair in drawn.windows(2) {
+        let (accent, letter) = (pair[0], pair[1]);
+        if accent < letter && stands_over(&spans[accent], &spans[letter]) {
+            marks[letter].push(accent);
+            moved[accent] = true;
+        }
+    }
+    let mut letter: Option<(usize, f32)> = None;
+    for &index in drawn.iter().filter(|&&index| !moved[index]) {
+        let span = &spans[index];
+        // A mark is set at its letter or behind the last mark of it. Any other text is the next letter. ~keep
+        let set_at = letter.filter(|&(base, end)| {
+            let base = &spans[base];
+            let gap = (span.bbox.x - end).abs().min((span.bbox.x - base.bbox.right()).abs());
+            span.font_size < base.font_size * MAX_MARK_SIZE_RATIO
+                && (base.reading_order_y() - span.reading_order_y()).abs() <= base.font_size * MAX_MARK_SHIFT_EM
+                && gap <= base.font_size * MAX_MARK_GAP_EM
+                && !span.text.trim().contains(char::is_whitespace)
+                && !span.text.contains(is_bracket_part)
+        });
+        let Some((base, _)) = set_at else {
+            letter = Some((index, span.bbox.right()));
+            continue;
+        };
+        if span.reading_order_y() < spans[base].reading_order_y() {
+            marks[base].push(index);
+            letter = Some((base, span.bbox.right()));
+        }
+    }
+    for (base, marks) in marks.iter_mut().enumerate() {
+        let lowered: Vec<usize> = marks.iter().copied().filter(|&mark| !moved[mark]).collect();
+        let parted = lowered.iter().any(|&mark| {
+            mark < base
+                || (base + 1..mark).any(|index| !lowered.contains(&index) && !spans[index].text.trim().is_empty())
+        });
+        if parted {
+            for mark in lowered {
+                moved[mark] = true;
+            }
+        } else {
+            marks.retain(|&mark| moved[mark]);
+        }
+    }
+    let mut taken: Vec<Option<TextSpan>> = std::mem::take(spans).into_iter().map(Some).collect();
+    for index in 0..taken.len() {
+        if moved[index] {
             continue;
         }
-        let first = index.saturating_sub(MAX_SPANS_TO_MARK);
-        let base = spans[first..index].iter().rposition(|span| {
-            let size = span.font_size;
-            let drop = span.reading_order_y() - mark.reading_order_y();
-            is_usable_span(span)
-                && is_unrotated(span)
-                && span.wmode == 0
-                && mark.font_size < size * MAX_MARK_SIZE_RATIO
-                && drop > 0.0
-                && drop <= size * MAX_MARK_SHIFT_EM
-                && (mark.bbox.x - span.bbox.right()).abs() <= size * MAX_MARK_GAP_EM
-        });
-        if let Some(base) = base {
-            spans[first + base + 1..=index].rotate_right(1);
+        spans.extend(taken[index].take());
+        for &mark in &marks[index] {
+            spans.extend(taken[mark].take());
         }
     }
 }
 
-/// Put each accent that the rows read before its line behind the letter it stands over.
-///
-/// TeX draws the hat of a letter as a glyph of its own, above the letter's baseline. ~keep
-pub(super) fn keep_accents_at_their_letter(spans: &mut [TextSpan]) {
-    for index in (0..spans.len()).rev() {
-        let accent = &spans[index];
-        let mut glyphs = accent.text.trim().chars();
-        let is_accent = matches!(
-            (glyphs.next(), glyphs.next()),
-            (Some(glyph), None) if xberg_native_pdf::text::spacing_accent_combining_mark(glyph).is_some()
-        );
-        if !is_accent || !is_unrotated(accent) || accent.wmode != 0 {
-            continue;
-        }
-        let center = (accent.bbox.x + accent.bbox.right()) * 0.5;
-        let end = (index + 1 + MAX_SPANS_TO_MARK).min(spans.len());
-        let letter = spans[index + 1..end].iter().position(|span| {
-            let rise = accent.reading_order_y() - span.reading_order_y();
-            is_unrotated(span)
-                && span.wmode == 0
-                && span.font_size >= accent.font_size * MAX_MARK_SIZE_RATIO
-                && rise > 0.0
-                && rise <= accent.font_size * MAX_MARK_SHIFT_EM
-                && (span.bbox.x..=span.bbox.right()).contains(&center)
-                && span.text.trim().chars().count() <= MAX_ACCENTED_LETTERS
-        });
-        if let Some(letter) = letter {
-            spans[index..=index + 1 + letter].rotate_left(1);
-        }
-    }
+/// A tall bracket is drawn in parts, in any size. Its parts stand beside a sum but are not its limits.
+fn is_bracket_part(character: char) -> bool {
+    ('\u{239b}'..='\u{23b3}').contains(&character)
+}
+
+/// Whether `accent` is a spacing accent set over `letter`, as TeX draws the hat of a letter.
+fn stands_over(accent: &TextSpan, letter: &TextSpan) -> bool {
+    let mut glyphs = accent.text.trim().chars();
+    let is_accent = matches!(
+        (glyphs.next(), glyphs.next()),
+        (Some(glyph), None) if xberg_native_pdf::text::spacing_accent_combining_mark(glyph).is_some()
+    );
+    let center = (accent.bbox.x + accent.bbox.right()) * 0.5;
+    let rise = accent.reading_order_y() - letter.reading_order_y();
+    is_accent
+        && rise > 0.0
+        && rise <= accent.font_size * MAX_MARK_SHIFT_EM
+        && (letter.bbox.x..=letter.bbox.right()).contains(&center)
+        && letter.text.trim().chars().count() <= MAX_ACCENTED_LETTERS
 }
 
 /// Whether the text outside the full-width lines holds two blocks set side by side.
@@ -174,6 +203,7 @@ pub(super) fn full_width_lines(spans: &[&TextSpan]) -> Vec<Vec<usize>> {
             .total_cmp(&spans[second].reading_order_y())
     });
 
+    let edges = column_edges(&usable);
     let mut taken = vec![false; spans.len()];
     let mut lines = Vec::new();
     for &seed in &by_y {
@@ -183,7 +213,7 @@ pub(super) fn full_width_lines(spans: &[&TextSpan]) -> Vec<Vec<usize>> {
         if taken[seed] || !crosses || !span.text.chars().any(char::is_alphanumeric) {
             continue;
         }
-        let run = unbroken_run(spans, &by_y, &taken, seed);
+        let run = unbroken_run(spans, &by_y, &taken, &edges, seed);
         let start = run
             .iter()
             .map(|&piece| spans[piece].bbox.x)
@@ -202,9 +232,63 @@ pub(super) fn full_width_lines(spans: &[&TextSpan]) -> Vec<Vec<usize>> {
     lines
 }
 
+/// The left edge of a column that stands inside the text, and the baselines of its first and last line.
+struct ColumnEdge {
+    x: f32,
+    low: f32,
+    high: f32,
+}
+
+/// The places where a piece of text starts anew in `MIN_PROSE_LINES_PER_SIDE` rows one after the other.
+///
+/// The middle of the text lies inside the wider of two unequal columns, and their gutter can be as narrow as a word
+/// space. The words of a single column start at other places in every line. ~keep
+fn column_edges(spans: &[&TextSpan]) -> Vec<ColumnEdge> {
+    let rows: Vec<(f32, Vec<f32>)> = group_spans_into_lines(spans)
+        .iter()
+        .map(|row| {
+            let mut end = f32::INFINITY;
+            let mut starts = Vec::new();
+            for span in row {
+                if span.bbox.x > end {
+                    starts.push(span.bbox.x);
+                }
+                end = if end.is_finite() {
+                    end.max(span.bbox.right())
+                } else {
+                    span.bbox.right()
+                };
+            }
+            (row[0].reading_order_y(), starts)
+        })
+        .collect();
+    rows.windows(MIN_PROSE_LINES_PER_SIDE)
+        .flat_map(|rows| {
+            let baselines = rows.iter().map(|(baseline, _)| *baseline);
+            let (low, high) = baselines.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), baseline| {
+                (low.min(baseline), high.max(baseline))
+            });
+            let repeats = |x: f32| {
+                rows.iter().all(|(_, starts)| {
+                    starts
+                        .iter()
+                        .any(|start| (start - x).abs() <= COLUMN_EDGE_TOLERANCE_PTS)
+                })
+            };
+            rows[0]
+                .1
+                .iter()
+                .copied()
+                .filter(|&x| repeats(x))
+                .map(|x| ColumnEdge { x, low, high })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// The unbroken run of pieces on the baseline of `seed` that holds `seed`. `by_y` holds the indices of the
 /// page's spans in the order of their baselines. Raised and lowered marks fill the space between the pieces.
-fn unbroken_run(spans: &[&TextSpan], by_y: &[usize], taken: &[bool], seed: usize) -> Vec<usize> {
+fn unbroken_run(spans: &[&TextSpan], by_y: &[usize], taken: &[bool], edges: &[ColumnEdge], seed: usize) -> Vec<usize> {
     let (baseline, size) = (spans[seed].reading_order_y(), spans[seed].font_size);
     let (drift, shift) = (size * MAX_BASELINE_DRIFT_EM, size * MAX_MARK_SHIFT_EM);
     let low = by_y.partition_point(|&index| spans[index].reading_order_y() < baseline - shift);
@@ -226,9 +310,20 @@ fn unbroken_run(spans: &[&TextSpan], by_y: &[usize], taken: &[bool], seed: usize
     let max_gap = (size * MAX_LINE_PIECE_GAP_EM).min(MIN_COLUMN_GUTTER_PTS);
     let mut run = Vec::new();
     let mut end = f32::NEG_INFINITY;
+    let opens_column = |x: f32| {
+        edges.iter().any(|edge| {
+            (edge.x - x).abs() <= COLUMN_EDGE_TOLERANCE_PTS
+                && (edge.low - drift..=edge.high + drift).contains(&baseline)
+        })
+    };
     for piece in pieces {
-        if spans[piece].bbox.x - end >= max_gap {
+        let at_edge = opens_column(spans[piece].bbox.x);
+        if spans[piece].bbox.x - end >= max_gap || at_edge {
             if run.contains(&seed) {
+                // A line of the wider column ends here, however wide that column is. ~keep
+                if at_edge {
+                    run.clear();
+                }
                 break;
             }
             run.clear();
@@ -246,15 +341,23 @@ mod tests {
 
     use super::super::select_reading_order;
     use super::super::test_spans::{span, texts};
-    use super::{full_width_lines, keep_accents_at_their_letter, keep_lowered_marks_in_their_line};
+    use super::{full_width_lines, keep_marks_at_their_letter};
 
     const SIZE: f32 = 12.0;
 
     /// A 468pt line of prose around a formula of twelve spans, one of which crosses the page's midpoint.
+    /// The formula starts at another place in each of four successive lines.
     fn formula_line(y: f32) -> Vec<TextSpan> {
-        let mut spans = vec![span("Consequently, if the matrices", 72.0, y, 170.0, SIZE)];
-        spans.extend((0..12).map(|index| span("x", 245.0 + index as f32 * 9.0, y, 8.0, SIZE)));
-        spans.push(span("are available, then the product", 356.0, y, 184.0, SIZE));
+        let shift = (y / 14.0).round() % 4.0 * 3.0;
+        let mut spans = vec![span("Consequently, if the matrices", 72.0, y, 170.0 + shift, SIZE)];
+        spans.extend((0..12).map(|index| span("x", 245.0 + shift + index as f32 * 9.0, y, 8.0, SIZE)));
+        spans.push(span(
+            "are available, then the product",
+            356.0 + shift,
+            y,
+            184.0 - shift,
+            SIZE,
+        ));
         spans
     }
 
@@ -288,17 +391,25 @@ mod tests {
         assert_eq!(order, ReadingOrder::TopToBottom);
     }
 
+    /// `spans` in the order of the rows, each with its place in the order in which the page draws them.
+    fn drawn(spans: Vec<(usize, TextSpan)>) -> Vec<TextSpan> {
+        spans
+            .into_iter()
+            .map(|(sequence, span)| TextSpan { sequence, ..span })
+            .collect()
+    }
+
     /// The denominator of a small fraction stands below its line, and the root of the next line stands above its own.
     #[test]
     fn a_lowered_mark_comes_before_the_tall_sign_of_the_next_line() {
-        let mut spans = vec![
-            span("Determine which of (", 46.0, 303.0, 100.0, SIZE),
-            span("is the greater", 237.0, 303.0, 150.0, SIZE),
-            span("\u{221a}", 92.0, 297.3, 9.0, SIZE),
-            span("2", 147.0, 299.2, 4.0, 8.0),
-            span("and observe that", 9.0, 288.3, 80.0, SIZE),
-        ];
-        keep_lowered_marks_in_their_line(&mut spans);
+        let mut spans = drawn(vec![
+            (1, span("Determine which of (", 46.0, 303.0, 100.0, SIZE)),
+            (3, span("is the greater", 237.0, 303.0, 150.0, SIZE)),
+            (5, span("\u{221a}", 92.0, 297.3, 9.0, SIZE)),
+            (2, span("2", 147.0, 299.2, 4.0, 8.0)),
+            (4, span("and observe that", 9.0, 288.3, 80.0, SIZE)),
+        ]);
+        keep_marks_at_their_letter(&mut spans);
         assert_eq!(
             texts(&spans),
             [
@@ -312,19 +423,64 @@ mod tests {
     }
 
     #[test]
+    fn an_index_of_several_marks_follows_its_letter() {
+        let mut spans = drawn(vec![
+            (1, span("v", 327.0, 373.1, 5.3, SIZE)),
+            (6, span("\u{2212} n", 351.0, 375.1, 12.0, SIZE)),
+            (2, span("i", 332.4, 370.8, 2.2, 8.0)),
+            (4, span("...i", 337.0, 370.8, 8.0, 8.0)),
+            (3, span("1", 334.5, 368.8, 2.5, 5.0)),
+            (5, span("m", 345.0, 368.8, 3.6, 5.0)),
+        ]);
+        keep_marks_at_their_letter(&mut spans);
+        assert_eq!(texts(&spans), ["v", "i", "1", "...i", "m", "\u{2212} n"]);
+    }
+
+    /// A note in small type beside a word is drawn on its own, after the text. It stays where the rows read it.
+    #[test]
+    fn small_prose_beside_a_word_stays_in_place() {
+        let mut spans = drawn(vec![
+            (1, span("The end of a line", 72.0, 700.0, 100.0, SIZE)),
+            (2, span("The next line", 72.0, 698.0, 60.0, SIZE)),
+            (3, span("note", 173.0, 697.0, 16.0, 8.0)),
+            (4, span("beside", 190.0, 697.0, 22.0, 8.0)),
+        ]);
+        let before = texts(&spans).iter().map(ToString::to_string).collect::<Vec<_>>();
+        keep_marks_at_their_letter(&mut spans);
+        assert_eq!(texts(&spans), before);
+    }
+
+    #[test]
     fn a_hat_follows_the_letter_it_stands_over() {
-        let mut spans = vec![
-            span("be expressed as", 72.0, 714.0, 100.0, SIZE),
-            span("\u{2c6}", 201.0, 703.0, 5.0, SIZE),
-            span("where", 72.0, 700.0, 30.0, SIZE),
-            span("f", 200.0, 700.0, 6.0, SIZE),
-            span("denotes the value", 210.0, 700.0, 90.0, SIZE),
-        ];
-        keep_accents_at_their_letter(&mut spans);
+        let mut spans = drawn(vec![
+            (1, span("be expressed as", 72.0, 714.0, 100.0, SIZE)),
+            (3, span("\u{2c6}", 201.0, 703.0, 5.0, SIZE)),
+            (2, span("where", 72.0, 700.0, 30.0, SIZE)),
+            (4, span("f", 200.0, 700.0, 6.0, SIZE)),
+            (5, span("denotes the value", 210.0, 700.0, 90.0, SIZE)),
+        ]);
+        keep_marks_at_their_letter(&mut spans);
         assert_eq!(
             texts(&spans),
             ["be expressed as", "where", "f", "\u{2c6}", "denotes the value"]
         );
+    }
+
+    /// The middle of the text lies inside the left column, whose lines are in two pieces. The gutter is a word space.
+    #[test]
+    fn columns_of_unequal_width_with_a_narrow_gutter_stay_columns() {
+        let spans: Vec<_> = (0..8)
+            .flat_map(|index| {
+                let y = 700.0 - index as f32 * 14.0;
+                let cut = 232.0 + (index * 5 % 7) as f32 * 4.0;
+                [
+                    span("The left column line carries", 72.0, y, cut - 75.0, SIZE),
+                    span("more of its prose here", cut, y, 362.0 - cut, SIZE),
+                    span("The right column line carries prose", 366.0, y, 174.0, SIZE),
+                ]
+            })
+            .collect();
+        assert_eq!(select_reading_order(&spans, 612.0, 792.0), ReadingOrder::ColumnAware);
     }
 
     /// A formula in larger type reaches over the row of prose above it. The row keeps its place as column text.

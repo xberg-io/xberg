@@ -1,4 +1,4 @@
-"""Write the page of issue #5818: one column of sentences cut into pieces by inline formulas."""
+"""Write the pages of issue #5818: one column of sentences cut into pieces by inline formulas, and two uneven columns."""
 
 import re
 import sys
@@ -8,6 +8,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 LEFT, RIGHT, SIZE, LEADING, MIN_SPACE = 72.0, 540.0, 12.0, 14.5, 4.2
+COLUMN_WIDTHS = (290.0, 171.0)
 MARKS = {"^": (8.0, 4.3), "_": (8.0, -1.8)}
 
 # Each `^{}` or `_{}` is a raised or a lowered mark.
@@ -97,6 +98,69 @@ def formula(page, y):
         x += MIN_SPACE
 
 
+LEFT_COLUMN = (
+    "The ferry leaves the harbor at six and carries the mail to the outer islands. In winter the crossing "
+    "takes two hours, because the channel fills with ice and the pilot keeps to the deeper eastern side. "
+    "Travelers bring their own bread, since the small kitchen on board opens only in the long days of summer. "
+    "The captain knows most of them by name and lets the children sound the horn when the lighthouse comes "
+    "into view. On the last island a cart waits at the pier, and its driver sorts the letters while the crew "
+    "unloads flour, lamp oil and the parcels for the weather station. By noon the boat is empty again and the crew "
+    "eats soup in the warm room above the store. A boy brings them the news of the week, and the oldest sailor "
+    "answers with a story that nobody believes. At two the wind turns, so the pilot calls everyone back on deck. "
+    "The return trip is shorter, since the tide runs with the ship and no ice has formed behind it. Before dark the "
+    "mail for the mainland lies sorted on the counter, and the harbor master signs the book and puts out the lamp."
+)
+RIGHT_COLUMN = (
+    "The school closed in May. Its bell now hangs in the town hall, where children ring it on the first day "
+    "of each year. Nobody can say who cast it, and the maker left no name on the bronze rim. An old teacher "
+    "still keeps the key to the tower and climbs the stairs every spring to oil the wheel. Last year two former pupils painted the front door green and planted a "
+    "pear tree beside the steps. The classroom itself stands empty, but its maps are still on the wall and the stove "
+    "works. In summer the choir meets there, because the room is cool and the floor carries the sound."
+)
+
+
+def wrapped(text, width):
+    """The lines of `text` in a column of `width` points."""
+    lines = [""]
+    for word in text.split():
+        longer = f"{lines[-1]} {word}".strip()
+        if stringWidth(longer, "Times-Roman", SIZE) <= width:
+            lines[-1] = longer
+        else:
+            lines.append(word)
+    return lines
+
+
+def columns(folder):
+    """Two columns of unequal width. Their narrow gutter stands right of the middle of the page.
+
+    Every second word of the left column is set in italic type, so a word of its own crosses the middle.
+    The short title stands across the gutter.
+    """
+    page = canvas.Canvas(str(Path(folder) / "uneven_columns.pdf"), pagesize=(612, 792), invariant=1)
+    right_start = RIGHT - COLUMN_WIDTHS[1]
+    plain(page, "Notes", right_start - 16, 736)
+    for index, line in enumerate(wrapped(LEFT_COLUMN, COLUMN_WIDTHS[0])[:-1]):
+        fonts = ("Times-Roman", "Times-Italic")
+        words = line.split()
+        parts = [(word + " " * (place < len(words) - 1), fonts[place % 2]) for place, word in enumerate(words)]
+        set_to_width(page, parts, LEFT, COLUMN_WIDTHS[0], 700 - index * LEADING)
+    for index, line in enumerate(wrapped(RIGHT_COLUMN, COLUMN_WIDTHS[1])[:-1]):
+        set_to_width(page, ((line, "Times-Roman"),), right_start, COLUMN_WIDTHS[1], 700 - index * LEADING)
+    page.showPage()
+    page.save()
+
+
+def set_to_width(page, parts, x, column_width, y):
+    """Draw `parts` one after the other, spaced out to fill `column_width`."""
+    letters = sum(len(text) for text, _ in parts) - 1
+    space = (column_width - sum(stringWidth(text, font, SIZE) for text, font in parts)) / letters
+    for text, font in parts:
+        page.setFont(font, SIZE)
+        page.drawString(x, y, text, charSpace=space)
+        x += stringWidth(text, font, SIZE) + space * len(text)
+
+
 def main(folder):
     page = canvas.Canvas(str(Path(folder) / "formula_lines.pdf"), pagesize=(612, 792), invariant=1)
     plain(page, "42", LEFT, 736)
@@ -112,4 +176,6 @@ def main(folder):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else ".")
+    target = sys.argv[1] if len(sys.argv) > 1 else "."
+    main(target)
+    columns(target)

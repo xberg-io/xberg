@@ -4,7 +4,7 @@
 
 ⎥ ⎣ 2<sup>*j*</sup> ⎦ $j =1$
 
-*p*<sub>*M*</sub> <sub>−1</sub> ≈ 2 *p*<sub>*M*</sub> ≈ 0.5776..., 4 *p*<sub>*M*</sub> *p*<sub>*M*</sub> ≈ ≈ 0.1284... −2 9 and all other probabilities are very small (≤ 0.005) when $M ≥ 10$.
+*p*<sub>*M*</sub> <sub>−1</sub> ≈ 2 *p*<sub>*M*</sub> ≈ 0.5776..., 4 *p*<sub>*M*</sub> *p*<sub>*M*</sub> <sub>−2</sub> ≈ ≈ 0.1284... 9 and all other probabilities are very small (≤ 0.005) when $M ≥ 10$.
 
 For the *N* square matrices obtained, their ranks *R*<sub>*l*</sub>, *l* = 1,…, *N* are evaluated, and the frequencies *F*<sub>*M*</sub>, *F*<sub>*M*</sub> <sub>−1</sub>, and *N* − *F*<sub>*M*</sub> − *F*<sub>*M*</sub> <sub>−1</sub> of the values *M*, *M*-1 and of ranks not exceeding *M*-2 are determined:
 
