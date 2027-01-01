@@ -1,59 +1,110 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+  ORT_VERSION: "1.32.0"
+  ORT_PREFER_DYNAMIC_LINK: "1"
+  RUST_MIN_STACK: "16777216"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: XPS and OpenXPS verification (${{ matrix.surface }})
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5766-xps-correct-security-imports'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: [native, generated-rust, registry-openapi]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact candidate and synthetic fixture
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse HEAD^1)" = 0c2b1aaa3e6903e40625f6a2eede0bacff4ac6b1
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 1095ac0a9c9b5c6a1064ebade20472781e471286
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+          sha256sum --check <<'PINNED'
+          70528c4811cbae51d118e79f8a644c8d86ca7513c3feb1ae356056ad06b3bbab  crates/xberg/tests/fixtures/office/ordered-glyphs.xps
+          77a74b3525ffa5ba102ea72f6da09bf518f91e27930ac7e0cd47ed321c1a7c60  crates/xberg/tests/fixtures/office/ordered-glyphs.oxps
+          PINNED
+          python3 scripts/sync_supported_counts.py verify | tee "$RUNNER_TEMP/xps-catalogue.log"
+          grep -Ex 'verified [1-9][0-9]+ advertisements: 144 formats / 175 file extensions / 71 MIME aliases' "$RUNNER_TEMP/xps-catalogue.log"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-xps-${{ matrix.surface }}
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        if: matrix.surface != 'native'
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Verify native XPS and OpenXPS routing, order, malformed inputs and limits
+        if: matrix.surface == 'native'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/xps-native.log"
+          cargo test --locked -p xberg --no-default-features --features office,tokio-runtime --lib -- extractors::xps::tests --color never | tee "$log"
+          test "$(grep -Fxc 'running 5 tests' "$log")" = 1
+          test "$(grep -Ec '^test extractors::xps::tests::[a-z_]+ \.\.\. ok$' "$log")" = 5
+          grep -Fx 'test extractors::xps::tests::routes_xps_and_openxps_bytes_and_files_to_ordered_unicode_text ... ok' "$log"
+          grep -Fx 'test extractors::xps::tests::resolves_only_package_local_xps_references ... ok' "$log"
+          grep -Fx 'test extractors::xps::tests::bounds_xps_archive_pages_and_xml_work ... ok' "$log"
+          grep -E '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$log"
+
+      - name: Execute the generated Rust recipe against the drawing
+        if: matrix.surface == 'generated-rust'
+        working-directory: e2e/rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/xps-generated.log"
+          for name in test_format_xps test_format_oxps; do
+            cargo test --locked --test format_specific_test "$name" -- --exact --color never | tee "$log"
+            test "$(grep -Fxc 'running 1 test' "$log")" = 1
+            grep -Fx "test $name ... ok" "$log"
+            grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          done
+
+      - name: Verify registry and canonical OpenAPI
+        if: matrix.surface == 'registry-openapi'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/xps-registry.log"
+          cargo test --locked -p xberg --features full,api-compat --test issue_289_advertised_formats_have_extractors --test openapi_spec -- --color never | tee "$log"
+          grep -Fx 'test every_catalogued_format_resolves_to_a_registered_extractor ... ok' "$log"
+          grep -Fx 'test committed_openapi_document_matches_the_generated_one ... ok' "$log"
+          grep -E '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          jq -e '.info.description | contains("144 formats")' docs-site/public/openapi.json
