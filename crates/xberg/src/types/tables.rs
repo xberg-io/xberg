@@ -206,7 +206,7 @@ pub(crate) fn forget_ocr_cell_words(tables: &mut [Arc<Table>]) {
             tables.len()
         );
     }
-    for table in tables {
+    for table in tables.iter_mut() {
         let has_words = |read: &Arc<OcrTableRead>| !read.cell_words.is_empty() || read.cell_words_complete;
         if table.ocr_read.0.as_ref().is_some_and(has_words)
             && let Some(read) = Arc::make_mut(table).ocr_read.0.as_mut()
