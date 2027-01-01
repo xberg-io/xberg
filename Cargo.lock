@@ -10128,9 +10128,9 @@ dependencies = [
 
 [[package]]
 name = "unhwp"
-version = "0.29.1"
+version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b68c8625b1965ea49957c40826263c17aad77a34b0948103bb823e407ed7f93"
+checksum = "f82140405d3095acc2b49e8e797061008ac5ed559b1fd9d5df607f640ed42dfb"
 dependencies = [
  "cfb 0.17.0",
  "flate2",
