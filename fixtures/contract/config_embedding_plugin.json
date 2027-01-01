@@ -1,66 +1,77 @@
 {
-	"id": "config_embedding_plugin",
-	"description": "Tests EmbeddingModelType::Plugin variant deserialization in ChunkingConfig \u2014 config accepts the plugin variant shape; actual dispatch requires a host-language backend registered via register_embedding_backend at runtime",
-	"docs": {
-		"topic": "contract",
-		"title": "Tests EmbeddingModelType::Plugin variant deserialization in ChunkingConfig — config accepts the plugin variant shape; actual dispatch requires a host-language backend registered via register_embedding_backend at runtime",
-		"description": "Tests EmbeddingModelType::Plugin variant deserialization in ChunkingConfig — config accepts the plugin variant shape; actual dispatch requires a host-language backend registered via register_embedding_backend at runtime",
-		"side_effects": "server"
-	},
-	"tags": ["contract", "config", "embeddings", "plugin"],
-	"call": "extract",
-	"input": {
-		"mock_responses": [
-			{
-				"path": "/pdf/fake_memo.pdf",
-				"status_code": 200,
-				"headers": {
-					"content-type": "application/octet-stream"
-				},
-				"body_file": "../test_documents/pdf/fake_memo.pdf"
-			}
-		],
-		"extract_input": {
-			"kind": "uri",
-			"uri": "$mock_url/pdf/fake_memo.pdf"
-		}
-	},
-	"assertions": [
-		{
-			"type": "not_error"
-		}
-	],
-	"skip": {
-		"languages": [
-			"python",
-			"rust",
-			"node",
-			"go",
-			"ruby",
-			"elixir",
-			"wasm",
-			"java",
-			"csharp",
-			"php",
-			"dart",
-			"kotlin_android",
-			"swift",
-			"zig"
-		],
-		"reason": "EmbeddingModelType::Plugin requires a host-language backend registered via register_embedding_backend before dispatch; the e2e harness cannot register one. This fixture validates config round-trip (the {\"type\":\"plugin\",\"name\":...} shape is accepted by every binding's EmbeddingConfig)."
-	},
-	"config": {
-		"chunking": {
-			"max_size": 500,
-			"overlap": 50,
-			"embedding": {
-				"model": {
-					"type": "plugin",
-					"name": "test-plugin-backend"
-				},
-				"normalize": true,
-				"embed_timeout_secs": 30
-			}
-		}
-	}
+  "id": "config_embedding_plugin",
+  "description": "Keep text chunks and report the requested embedding plugin when it is not registered",
+  "docs": {
+    "topic": "contract",
+    "title": "Handle a missing embedding plugin without losing chunks",
+    "description": "A missing embedding plugin produces a warning while extraction keeps the text chunks. In Rust, install Xberg with `cargo add xberg --features chunking,embeddings`.",
+    "presentation": {
+      "operations": [
+        {
+          "op": "show",
+          "path": "results[0].chunks[0].content"
+        },
+        {
+          "op": "show",
+          "path": "results[0].processing_warnings[0].source"
+        },
+        {
+          "op": "show",
+          "path": "results[0].processing_warnings[0].message"
+        }
+      ]
+    },
+    "side_effects": "safe"
+  },
+  "tags": ["contract", "config", "embeddings", "plugin"],
+  "call": "extract",
+  "input": {
+    "kind": "bytes",
+    "bytes": [
+      82, 101, 116, 97, 105, 110, 32, 116, 104, 105, 115, 32, 116, 101, 120, 116, 32, 119, 104, 101, 110, 32, 116, 104,
+      101, 32, 101, 109, 98, 101, 100, 100, 105, 110, 103, 32, 112, 108, 117, 103, 105, 110, 32, 105, 115, 32, 109, 105,
+      115, 115, 105, 110, 103, 46
+    ],
+    "mime_type": "text/plain",
+    "filename": "missing-embedding-plugin.txt"
+  },
+  "assertions": [
+    {
+      "type": "count_equals",
+      "field": "results[0].chunks",
+      "value": 1
+    },
+    {
+      "type": "contains",
+      "field": "results[0].chunks[0].content",
+      "value": "Retain this text when the embedding plugin is missing."
+    },
+    {
+      "type": "equals",
+      "field": "results[0].processing_warnings[0].source",
+      "value": "embedding"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].processing_warnings[0].message",
+      "value": "Embedding backend 'fixture-unregistered-embedding-5870' not registered"
+    }
+  ],
+  "skip": {
+    "languages": ["dart", "java", "kotlin_android", "wasm"],
+    "reason": "These generated E2E targets omit the native dense chunk embeddings feature and cannot perform the embedding registry lookup."
+  },
+  "config": {
+    "use_cache": false,
+    "chunking": {
+      "max_size": 500,
+      "overlap": 50,
+      "embedding": {
+        "model": {
+          "type": "plugin",
+          "name": "fixture-unregistered-embedding-5870"
+        }
+      }
+    }
+  }
 }

@@ -193,9 +193,9 @@ async fn read(backend: ByBackground, pictures: Vec<Vec<u8>>) -> (Vec<String>, Ve
     let name = backend.name;
     let backend = Arc::new(backend);
     let config = config(name).with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend.clone()));
-    let images = pictures.into_iter().map(picture).collect();
+    let images = pictures.into_iter().map(picture).collect::<Vec<_>>();
     let images = process_images_with_ocr(
-        images,
+        images.into(),
         &config,
         &Default::default(),
         &mut Vec::new(),

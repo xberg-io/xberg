@@ -218,9 +218,10 @@ pub(super) fn restructured_sideways_upright(
     Some(doc)
 }
 
-/// Correct a table emitted before adjacent text that is entirely above it in the
-/// upright reading frame. Only the ordering changes: table boxes remain media-relative
-/// and text stays in the source raster for the caller's normal geometry publication.
+/// Correct a sideways table placed on the wrong side of adjacent text in the upright reading
+/// frame. A table moves past following leaves wholly above it; at 270 degrees it can also move
+/// before its immediately preceding leaf when that leaf lies wholly below it. Only ordering
+/// changes: tables keep MediaBox boxes and text keeps its source-raster geometry.
 pub(super) fn order_sideways_tables(
     doc: &mut InternalDocument,
     frame: impl Fn(u32) -> Option<(QuarterTurn, super::rendering::PageBoxPt)>,
@@ -293,7 +294,7 @@ fn order_sideways_tables_in_frame(
         {
             continue;
         }
-        let (table_left, _, table_right, table_top) = turn.map((left, bottom, right, top));
+        let (table_left, table_bottom, table_right, table_top) = turn.map((left, bottom, right, top));
         while let Some(text) = doc.elements.get(index) {
             if text.page != Some(page)
                 || text.depth != 0
@@ -324,7 +325,32 @@ fn order_sideways_tables_in_frame(
             }
             index += 1;
         }
-        doc.elements[start..index].rotate_left(1);
+        if index > start + 1 {
+            doc.elements[start..index].rotate_left(1);
+        } else if turn.correction == 270
+            && let Some(text) = start.checked_sub(1).and_then(|preceding| doc.elements.get(preceding))
+            && text.page == Some(page)
+            && text.depth == 0
+            && matches!(
+                text.kind,
+                ElementKind::Title | ElementKind::Heading { .. } | ElementKind::Paragraph
+            )
+            && !doc.elements.get(start + 1).is_some_and(|next| next.depth > 0)
+            && let Some(bbox) = text.bbox
+        {
+            let bounds = if text_in_points {
+                let text_x = |points: f64| (points * f64::from(turn.frame.0 / width)) as f32;
+                let text_y = |points: f64| (points * f64::from(turn.frame.1 / height)) as f32;
+                (text_x(bbox.x0), text_y(bbox.y0), text_x(bbox.x1), text_y(bbox.y1))
+            } else {
+                (bbox.x0 as f32, bbox.y0 as f32, bbox.x1 as f32, bbox.y1 as f32)
+            };
+            let (left, bottom, right, top) = turn.map(bounds);
+            let center = f32::midpoint(left, right);
+            if left < right && bottom < top && top <= table_bottom && table_left <= center && center <= table_right {
+                doc.elements[start - 1..=start].rotate_right(1);
+            }
+        }
     }
 }
 
@@ -557,6 +583,56 @@ mod tests {
         }
     }
 
+    fn turned_table_doc(note_box: crate::types::BoundingBox, table_depth: u16) -> InternalDocument {
+        use crate::types::{BoundingBox, Table, internal::ElementKind};
+
+        let table_box = BoundingBox {
+            x0: 100.0,
+            y0: 100.0,
+            x1: 500.0,
+            y1: 400.0,
+        };
+        let mut doc = InternalDocument::new("pdf");
+        let table_index = doc.push_table(Table {
+            page_number: 1,
+            bounding_box: Some(table_box),
+            cells: vec![vec!["Cell".into()]],
+            ..Default::default()
+        });
+        for (text, bbox) in [
+            (
+                "title",
+                BoundingBox {
+                    x0: 520.0,
+                    y0: 240.0,
+                    x1: 550.0,
+                    y1: 260.0,
+                },
+            ),
+            ("note", note_box),
+        ] {
+            let mut element = InternalElement::text(ElementKind::Paragraph, text, 0);
+            element.page = Some(1);
+            element.bbox = Some(bbox);
+            doc.push_element(element);
+        }
+        let mut table = InternalElement::text(ElementKind::Table { table_index }, "", table_depth);
+        table.page = Some(1);
+        table.bbox = Some(table_box);
+        doc.push_element(table);
+        doc
+    }
+
+    fn element_order(doc: &InternalDocument) -> Vec<&str> {
+        doc.elements
+            .iter()
+            .map(|element| match element.kind {
+                crate::types::internal::ElementKind::Table { .. } => "table",
+                _ => element.text.as_str(),
+            })
+            .collect()
+    }
+
     type SegmentBox = (f32, f32, f32, f32, f32);
     type Geometry = (Option<(f32, f32, f32, f32)>, Vec<SegmentBox>);
 
@@ -775,6 +851,80 @@ mod tests {
                 .is_some_and(|(title, table)| title < table),
             "the plain renderer must follow the corrected element order"
         );
+    }
+
+    #[test]
+    fn a_270_degree_table_moves_before_only_its_adjacent_leaf_below_it() {
+        use crate::types::BoundingBox;
+
+        let turn = QuarterTurn::new(270, (600, 800)).expect("a quarter turn");
+        let page_box = super::super::rendering::PageBoxPt {
+            llx: 0.0,
+            lly: 0.0,
+            urx: 600.0,
+            ury: 800.0,
+        };
+        let below = BoundingBox {
+            x0: 20.0,
+            y0: 240.0,
+            x1: 40.0,
+            y1: 260.0,
+        };
+        let mut doc = turned_table_doc(below, 0);
+        let table_box = doc.tables[0].bounding_box;
+
+        order_sideways_tables(&mut doc, |_| Some((turn, page_box)));
+
+        assert_eq!(element_order(&doc), ["title", "table", "note"]);
+        assert_eq!(doc.tables[0].bounding_box, table_box);
+
+        let overlapping_note = BoundingBox {
+            x0: 80.0,
+            y0: 240.0,
+            x1: 120.0,
+            y1: 260.0,
+        };
+        let mut overlap = turned_table_doc(overlapping_note, 0);
+        order_sideways_tables(&mut overlap, |_| Some((turn, page_box)));
+        assert_eq!(element_order(&overlap), ["title", "note", "table"]);
+
+        let mut nested = turned_table_doc(below, 1);
+        order_sideways_tables(&mut nested, |_| Some((turn, page_box)));
+        assert_eq!(element_order(&nested), ["title", "note", "table"]);
+
+        let mut table_with_child = turned_table_doc(below, 0);
+        let mut child =
+            crate::types::internal::InternalElement::text(crate::types::internal::ElementKind::Paragraph, "child", 1);
+        child.page = Some(1);
+        table_with_child.push_element(child);
+        order_sideways_tables(&mut table_with_child, |_| Some((turn, page_box)));
+        assert_eq!(element_order(&table_with_child), ["title", "note", "table", "child"]);
+
+        let mut owned = turned_table_doc(below, 0);
+        owned.relationships.push(crate::types::internal::Relationship {
+            source: 0,
+            target: crate::types::internal::RelationshipTarget::Index(2),
+            kind: crate::types::internal::RelationshipKind::Caption,
+        });
+        order_sideways_tables(&mut owned, |_| Some((turn, page_box)));
+        assert_eq!(element_order(&owned), ["title", "note", "table"]);
+
+        let quarter_turn = QuarterTurn::new(90, (600, 800)).expect("a quarter turn");
+        let mut ninety = turned_table_doc(
+            BoundingBox {
+                x0: 520.0,
+                y0: 240.0,
+                x1: 550.0,
+                y1: 260.0,
+            },
+            0,
+        );
+        order_sideways_tables(&mut ninety, |_| Some((quarter_turn, page_box)));
+        assert_eq!(element_order(&ninety), ["title", "note", "table"]);
+
+        let mut no_frame = turned_table_doc(below, 0);
+        order_sideways_tables(&mut no_frame, |_| None);
+        assert_eq!(element_order(&no_frame), ["title", "note", "table"]);
     }
 
     #[test]

@@ -1050,7 +1050,10 @@ async fn run_pipeline_impl(
             #[cfg(feature = "pdf")]
             let image_config: &ExtractionConfig = &pinned_image_config;
             match crate::extraction::image_ocr::process_images_with_ocr(
-                images_to_process,
+                crate::extraction::image_ocr::EmbeddedImageBatch {
+                    images: images_to_process,
+                    notebook_images: doc.source_format == "jupyter",
+                },
                 image_config,
                 #[cfg(all(
                     feature = "pdf",

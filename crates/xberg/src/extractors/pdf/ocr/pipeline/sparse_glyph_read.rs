@@ -1,4 +1,4 @@
-use super::super::document::{LineBox, processed_ocr_layout_dimensions};
+use super::super::document::{LineBox, page_read_dimensions};
 use super::super::native_word_coverage::{is_iterator_word, native_box, ocr_word_in_page_points, upright_media_box};
 use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrConfig};
 use crate::extractors::pdf::unmapped_glyphs::{LOST_GLYPH_MARKER, is_lost_glyph};
@@ -352,7 +352,7 @@ fn readable_glyph_geometry(glyph: &xberg_native_pdf::layout::TextChar) -> bool {
 impl MarkedWords {
     pub(super) fn accounted_for(&self, read: &ExtractedDocument) -> bool {
         let (Some(raster), Some(elements)) = (
-            processed_ocr_layout_dimensions(&read.metadata),
+            page_read_dimensions(read),
             Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()),
         ) else {
             return false;
@@ -526,7 +526,87 @@ pub(super) fn ocr_config(mut config: OcrConfig, eligible: bool) -> OcrConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::matches_marked_word;
+    use super::{LineBox, MarkedWords, matches_marked_word};
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    use crate::ocr_receipt::{OcrReadReceipt, set_processed_size};
+    use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel};
+    use xberg_native_pdf::geometry::Rect;
+
+    fn positioned_marked_word() -> (MarkedWords, ExtractedDocument) {
+        let words = MarkedWords {
+            media: Rect::new(0.0, 0.0, 100.0, 100.0),
+            words: vec![(
+                "�uiet".to_owned(),
+                LineBox {
+                    left: 20.0,
+                    top: 40.0,
+                    right: 40.0,
+                    bottom: 60.0,
+                },
+            )],
+        };
+        let read = ExtractedDocument {
+            ocr_elements: vec![OcrElement {
+                text: "quiet".to_owned(),
+                level: OcrElementLevel::Word,
+                geometry: OcrBoundingGeometry::Rectangle {
+                    left: 40,
+                    top: 80,
+                    width: 40,
+                    height: 40,
+                },
+                backend_metadata: [("backend".into(), "tesseract-iterator".into())].into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        (words, read)
+    }
+
+    #[test]
+    fn marked_word_uses_the_selected_native_raster_over_stale_dimensions() {
+        let (words, mut read) = positioned_marked_word();
+        set_processed_size(&mut read.metadata.additional, 400, 400);
+        assert!(!words.accounted_for(&read), "the old raster does not own this word");
+
+        read.ocr_read_receipt = Some(OcrReadReceipt {
+            processed_size: Some((200, 200)),
+            ..Default::default()
+        });
+        assert!(words.accounted_for(&read), "the selected raster owns this word");
+        read.ocr_elements.push(read.ocr_elements[0].clone());
+        assert!(
+            !words.accounted_for(&read),
+            "the selected raster does not resolve a duplicate word"
+        );
+    }
+
+    #[test]
+    fn marked_word_legacy_dimensions_never_replace_a_missing_native_raster() {
+        let (words, mut read) = positioned_marked_word();
+        for key in [
+            OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+            OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
+        ] {
+            read.metadata.additional.insert(key.into(), 200.0.into());
+        }
+        assert!(words.accounted_for(&read), "legacy integer-valued floats are valid");
+        read.metadata
+            .additional
+            .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 200.5.into());
+        assert!(!words.accounted_for(&read), "fractional legacy dimensions are invalid");
+        read.metadata
+            .additional
+            .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 200.0.into());
+
+        for processed_size in [None, Some((0, 200))] {
+            read.ocr_read_receipt = Some(OcrReadReceipt {
+                processed_size,
+                ..Default::default()
+            });
+            assert!(!words.accounted_for(&read), "an invalid native frame is authoritative");
+        }
+    }
 
     #[cfg(paddle_ocr)]
     #[test]
@@ -725,7 +805,7 @@ pub(super) fn test_attempt(
 
 #[cfg(all(test, feature = "bundle-tessdata-eng"))]
 fn remove_marked_word(read: &mut ExtractedDocument, words: &MarkedWords) {
-    let raster = processed_ocr_layout_dimensions(&read.metadata).unwrap();
+    let raster = page_read_dimensions(read).unwrap();
     let (native, bounds) = &words.words[0];
     let elements = &mut read.ocr_elements;
     let index = elements
