@@ -1,83 +1,63 @@
-name: CI Corpus Baseline
+name: Count-only MSG corpus comparison after pale OCR recovery
 
-# Reads every test document whole with the release CLI and writes its words to lists. Each run compares the new
-# lists with the newest published lists on main, so a lost word in any document fails the run. The nightly run
-# on main and a manual run with `rebaseline` upload their lists as the artifact corpus-words, which expires after
-# 90 days. A red nightly run uploads the old lists again, once, when they lack the lists of the newer rules. A
-# rebaseline run compares nothing, so a lost or unwanted reference is replaced. ~keep
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
-    inputs:
-      rebaseline:
-        description: Skip the comparison and publish this run's lists as the new reference
-        type: boolean
-        default: false
 
 permissions:
   actions: read
   contents: read
 
-# A manual run waits for a running or a waiting nightly run, so no later run cancels the one that publishes the
-# reference. `queue: max` keeps up to 100 waiting runs; with the default, a new run cancels the one that waits. ~keep
-concurrency:
-  group: ci-corpus-baseline-${{ github.ref }}
-  cancel-in-progress: false
-  queue: max
-
 env:
+  SOURCE_SHA: 841d4b2b7df96e2e67106da84670813e3dacd496
+  SOURCE_TREE: d006fcf05d70d05d2b8dc34b72c31880aa702f36
+  CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
   CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
-  # LTO off and 16 codegen units cut the build time; the output text does not depend on either. ~keep
   CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-  RUST_BACKTRACE: short
+  RUST_BACKTRACE: "0"
   RUST_MIN_STACK: "16777216"
   OMP_THREAD_LIMIT: "1"
   HF_HUB_OFFLINE: "1"
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
-  test:
-    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
-    name: Test the word check
+  compare:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5203-after-6237-corpus' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          submodules: false
+          fetch-depth: 2
+          submodules: recursive
 
-      - name: Install pdftotext and the encoding detector
+      - name: Verify the exact stock source and proof scope
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends poppler-utils
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
-            -r scripts/ci/corpus-baseline/python-requirements.txt
-          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse "$SOURCE_SHA^{tree}")" = "$SOURCE_TREE"
+          expected=$'.github/workflows/ci-corpus-baseline.yaml\nscripts/ci/verify_5203_after_6237.py'
+          test "$(git diff --name-only "$SOURCE_SHA" HEAD)" = "$expected"
+          proof=$(mktemp -d "$RUNNER_TEMP/5203-proof.XXXXXX")
+          git show HEAD:scripts/ci/verify_5203_after_6237.py >"$proof/selector.py"
+          git checkout --detach "$SOURCE_SHA"
+          git diff --quiet "$SOURCE_SHA"
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          echo "PROOF_DIR=$proof" >>"$GITHUB_ENV"
+          echo 'proof5203 source_projection=1'
 
-      - name: Test the baseline script
-        run: >-
-          python3 -m unittest -v scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
-          scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py scripts/ci/test_corpus_report_flow.py
-          scripts/ci/test_corpus_baseline_retry.py scripts/ci/test_corpus_grading.py
-          scripts/ci/test_corpus_grading_inputs.py scripts/ci/test_corpus_blind_spots.py scripts/ci/test_corpus_readings.py
-          scripts/ci/test_corpus_office.py scripts/ci/test_corpus_structure.py
-
-  build-cli:
-    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
-    name: Build the CLI
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
       - uses: actions/checkout@v7
         with:
+          repository: xberg-io/actions
+          ref: v1
+          path: fetch-tools
           persist-credentials: false
-          submodules: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: fetch-test-documents/scripts
 
       - uses: xberg-io/actions/setup-rust@v1
         with:
@@ -86,387 +66,87 @@ jobs:
           install-llvm-cov: "false"
 
       - uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: "false"
 
-      - name: Setup ONNX Runtime
+      - name: Set up ONNX Runtime
         uses: ./.github/actions/setup-onnx-runtime
         with:
           dest-dir: ort-libs
 
-      - name: Build the release CLI
-        run: cargo build --locked --release -p xberg-cli
-
-      # The binary finds its ONNX Runtime beside itself, so both travel in one folder. ~keep
-      - name: Stage the CLI
+      - name: Build stock release CLI
         run: |
-          mkdir cli
-          cp target/release/xberg cli/
-          cp ort-libs/libonnxruntime*.so* cli/
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --quiet "$SOURCE_SHA"
+          cargo build --locked --release -p xberg-cli --bin xberg
+          mkdir "$PROOF_DIR/cli"
+          cp target/release/xberg ort-libs/libonnxruntime*.so* "$PROOF_DIR/cli/"
+          ldd "$PROOF_DIR/cli/xberg" >"$PROOF_DIR/ldd"
+          if grep -q 'not found' "$PROOF_DIR/ldd"; then exit 1; fi
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: corpus-baseline-cli
-          path: cli
-          retention-days: 1
-          if-no-files-found: error
-
-  check:
-    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
-    needs: [test, build-cli]
-    name: Check shard ${{ matrix.shard }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["0/2", "1/2"]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          submodules: recursive
-
-      # The run reads the text layer of a PDF with pdftotext and detects the encoding of a text file with the pinned
-      # charset-normalizer, to grade a lost word against them. A scan with no other reading is read with the Tesseract
-      # of the system dependencies below. ~keep
-      - name: Install pdftotext and the encoding detector
+      - name: Install stock scorer dependencies and pinned tessdata
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends poppler-utils
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
-            -r scripts/ci/corpus-baseline/python-requirements.txt
-          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$PROOF_DIR/venv"
+          "$PROOF_DIR/venv/bin/python" -m pip install --disable-pip-version-check             -r scripts/ci/corpus-baseline/python-requirements.txt
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$PROOF_DIR/tessdata")"
+          echo "TESSDATA_PREFIX=$tessdata" >>"$GITHUB_ENV"
 
-      # The lists cover every file of the corpus, so the whole corpus is fetched. ~keep
-      - name: Fetch the test documents
-        uses: xberg-io/actions/fetch-test-documents@v1
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: corpus-baseline-cli
-          path: cli
-
-      - uses: ./.github/actions/install-system-deps
-
-      # The libraries are checked on the runner that runs the CLI. ~keep
-      - name: Check the libraries of the CLI
-        run: |
-          chmod +x cli/xberg
-          ldd cli/xberg | tee ldd.log
-          if grep -qF 'not found' ldd.log; then exit 1; fi
-
-      # The code extractor refuses an uncached grammar in offline mode, and the corpus holds source files. The grammar
-      # downloader needs the network and keeps its cache for the read step below. ~keep
-      - name: Warm the tree-sitter grammars
-        env:
-          HF_HUB_OFFLINE: ""
-        run: cli/xberg tree-sitter download --all
-
-      - name: Stage the pinned Tesseract data
-        run: |
-          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
-          echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
-
-      # The reference is the newest live artifact corpus-words from main of this repository; the jobs `complete` and
-      # corpus-words (ci-focused-pr.yaml) use the same query. It reads every page of the list and chooses once over
-      # all of them, and it fails when live artifacts exist and none passes. Only a nightly run and a rebaseline run
-      # publish it, so a manual check run that published nothing is never the reference. A rebaseline run, or no live
-      # artifact, means no reference: the run judges its lists against the floors alone. A download that fails while
-      # the artifact is listed fails here, so it never passes in silence. ~keep
-      - name: Download the reference lists
+      - name: Verify frozen reference identity
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          REBASELINE: ${{ inputs.rebaseline }}
         run: |
-          if [ "$REBASELINE" = true ]; then
-            echo "A rebaseline run compares nothing, so there is no reference."
-            exit 0
-          fi
-          pages="$(gh api --paginate --slurp "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100")"
-          run_id="$(jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
-            and .head_repository_id != null and .head_repository_id == .repository_id))]
-            | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty' <<<"$pages")"
-          if [ -z "$run_id" ] && jq -e 'any(.[].artifacts[]; .expired | not)' <<<"$pages" >/dev/null; then
-            echo "::error::Live corpus-words artifacts exist, but none is from main of this repository."
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17958015121" |
+            jq -e '.expired == false and .name == "corpus-words" and .workflow_run.id == 52050433893 and
+                   .digest == "sha256:86e1d7b1e33c8b32cbbd37dc1ac295b8fb397d1205d92d00ace35209f8e8b746"' >/dev/null
+
+      - name: Download frozen reference
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: "17958015121"
+          merge-multiple: true
+          run-id: "52050433893"
+          github-token: ${{ github.token }}
+          path: ${{ env.PROOF_DIR }}/reference
+
+      - name: Materialize only the selected inputs privately
+        env:
+          BUCKET: xberg-test-documents
+          CONCURRENCY: "4"
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 "$PROOF_DIR/selector.py" --list-paths >"$PROOF_DIR/selection"
+          test "$(wc -l <"$PROOF_DIR/selection")" -eq 3
+          INCLUDE_PATTERNS="$(cat "$PROOF_DIR/selection")"
+          export INCLUDE_PATTERNS
+          export CACHE_DIR="$PROOF_DIR/cache"
+          export GITHUB_OUTPUT="$PROOF_DIR/fetch-counts"
+          if ! bash fetch-tools/fetch-test-documents/scripts/fetch.sh             test_documents/corpus.lock.json test_documents >"$PROOF_DIR/fetch-log" 2>&1; then
+            echo 'proof5203 qualified=0 stage=fixture_fetch'
             exit 1
           fi
-          if [ -z "$run_id" ]; then
-            echo "No run on main holds a live corpus-words artifact, so there is no reference."
-            exit 0
-          fi
-          gh run download "$run_id" --name corpus-words --dir reference
-          test -s reference/manifest.tsv
-          test -s reference/commit.txt
-          echo "Reference: run $run_id, commit $(cat reference/commit.txt)"
 
-      # What Tesseract read on the scans in the runs before, so that a run goes on where the one before stopped. Each
-      # shard keeps its own artifact, also after a red run, and a document can change its shard. So the step takes the
-      # newest live one of each shard from main of this repository, and the newer one wins. None is no error, and
-      # neither is one that cannot be listed or downloaded: the run then reads the scans itself. Such a run keeps no
-      # readings (`whole` is not set): they can hold fewer pages than the ones that it did not get, and the next run
-      # takes only the newest. ~keep
-      - name: Download the readings of the scans
-        id: readings
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      - name: Score and relay only qualified scalar receipts
+        shell: bash
         run: |
-          mkdir -p readings
-          touch readings.txt
-          whole=true
-          for part in 0 1; do
-            if ! pages="$(gh api --paginate --slurp \
-              "repos/$GH_REPO/actions/artifacts?name=corpus-readings-$part&per_page=100")"; then
-              echo "::warning::The artifacts corpus-readings-$part cannot be listed. The run reads those scans again."
-              whole=false
-              continue
-            fi
-            jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
-              and .head_repository_id != null and .head_repository_id == .repository_id))]
-              | sort_by(.created_at) | .[]
-              | "\(.created_at) \(.workflow_run.id) \(.name)"' <<<"$pages" >> readings.txt
-          done
-          # The newest set of a shard can miss a scan that moved to the other shard, or that was copied before a
-          # cancel. Every live set of both shards is merged oldest first, so the newest reading of each scan wins.
-          sort -o readings.txt readings.txt
-          while read -r _ run_id name; do
-            folder="parts/$name-$run_id"
-            if gh run download "$run_id" --name "$name" --dir "$folder" </dev/null; then
-              cp -R "$folder/." readings/
-            else
-              echo "::warning::$name of run $run_id cannot be downloaded. The run reads those scans again."
-              whole=false
-            fi
-          done < readings.txt
-          echo "whole=$whole" >> "$GITHUB_OUTPUT"
-
-      # Every run reads each document twice (the script default), so a run tells a stable word from a noisy one. The
-      # second reads of failed documents share --time-limit with the main reads: 5400 s leaves 30 minutes of the
-      # 120-minute job limit. The scans have 600 s of them, and the page under way at that limit 630 s at most, so 9
-      # minutes stay for the checkout, the corpus fetch, the downloads and the upload. ~keep
-      - name: Read the documents of shard ${{ matrix.shard }} and compare them with the reference
-        id: read
-        run: |
-          on_disk="$(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
-          echo "documents on disk: $on_disk"
-          test "$on_disk" -gt 0
-          if [ -s reference/manifest.tsv ]; then
-            listed="$(awk -F'\t' 'NF == 6 || NF == 7' reference/manifest.tsv | wc -l)"
-            echo "documents in the reference: $listed"
-            test $((on_disk * 100)) -ge $((listed * 90))
-          fi
-          python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root test_documents \
-            --out "$RUNNER_TEMP/words" --reference reference --shard "${{ matrix.shard }}" --jobs "$(nproc)" \
-            --time-limit 5400 --scan-limit 600 --readings readings
-
-      - name: Upload the lists of this shard
-        if: ${{ github.event_name == 'schedule' || inputs.rebaseline }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: corpus-words-part-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/words
-          retention-days: 1
-          if-no-files-found: error
-
-      # The result of the check job is one value for both shards, so the shard records how its own read step ended:
-      # its name, a space and the outcome. The outcome is skipped when a step before the read step failed. ~keep
-      - name: Record how the read step of this shard ended
-        if: >-
-          ${{ always() &&
-          (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) }}
-        env:
-          SHARD: ${{ matrix.shard }}
-          READ_STEP_OUTCOME: ${{ steps.read.outcome }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/words"
-          echo "$SHARD $READ_STEP_OUTCOME" > "$RUNNER_TEMP/words/read-outcome.txt"
-
-      # A run step that failed on a lost word wrote its findings first, and the report needs those most. A shard whose
-      # read step was skipped or cancelled and that wrote no findings is named from its outcome file; any other shard
-      # with no findings is counted. A re-run of a failed shard replaces the artifact of its first try. The folder
-      # also holds the word lists of the shard: after a rebaseline the report grades the open issues against them. ~keep
-      - name: Upload the findings of this shard
-        if: >-
-          ${{ always() &&
-          (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: corpus-findings-part-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/words
-          retention-days: 1
-          if-no-files-found: ignore
-          overwrite: true
-
-      # A red run uploads them too: at the limit for scans the run is red, and the next one goes on from here. A run
-      # that did not get every earlier reading uploads none, so the next one starts from the earlier ones. ~keep
-      - name: Upload the readings of the scans of this shard
-        if: ${{ always() && steps.readings.outputs.whole == 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: corpus-readings-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/words/readings
-          retention-days: 90
-          if-no-files-found: ignore
-          overwrite: true
-
-  publish:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-      (github.event_name == 'schedule' || inputs.rebaseline) }}
-    needs: [check]
-    name: Publish the lists
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          submodules: false
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: corpus-words-part-*
-          path: parts
-
-      - name: Join the lists of the shards
-        run: python3 scripts/ci/corpus-baseline.py merge --out corpus-words --commit "$GITHUB_SHA" parts/*
-
-      # The newest artifact is the reference, so a re-run of an older run must not write one over the reference of a
-      # later commit. The listing names the commit of the run that wrote each artifact. A new run on main is never
-      # older, so a new rebaseline run always publishes. ~keep
-      - name: Look for a reference of a newer commit
-        id: newer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          pages="$(gh api --paginate --slurp "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100")"
-          newest="$(jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
-            and .head_repository_id != null and .head_repository_id == .repository_id))]
-            | sort_by(.created_at) | reverse | .[0].workflow_run.head_sha // empty' <<<"$pages")"
-          newer=false
-          if [ -n "$newest" ]; then
-            status="$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...$newest" --jq .status)"
-            if [ "$status" = ahead ]; then
-              echo "The reference is of the newer commit $newest, so this run publishes no lists."
-              newer=true
-            fi
-          fi
-          echo "newer=$newer" >> "$GITHUB_OUTPUT"
-
-      # The artifact is the reference of the next run. It carries the commit in commit.txt and in the manifest. It
-      # replaces the one of the job `complete` when a failed shard passes in a re-run of the same run. ~keep
-      - uses: actions/upload-artifact@v7
-        if: ${{ steps.newer.outputs.newer == 'false' }}
-        with:
-          name: corpus-words
-          path: corpus-words
-          retention-days: 90
-          if-no-files-found: error
-          overwrite: true
-
-  # A red run publishes no reference. When the reference is from before the newer rules of the check, this job
-  # publishes it again unchanged, with the lists of this run in the folder `since` for those rules, so they compare from
-  # the next run on. The script writes nothing when the reference has the lists already or the run is not whole. ~keep
-  complete:
-    if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-      github.event_name == 'schedule' && needs.check.result == 'failure' }}
-    needs: [check]
-    name: Complete the lists of the reference
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          submodules: false
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: corpus-findings-part-*
-          path: parts
-
-      # The run that wrote the reference is the one that the check read: the runs of this workflow wait for each
-      # other, and the script compares the commits. ~keep
-      - name: Add the lists of this run to a reference that lacks them
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          shopt -s nullglob
-          parts=(parts/*)
-          pages="$(gh api --paginate --slurp "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100")"
-          run_id="$(jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
-            and .head_repository_id != null and .head_repository_id == .repository_id))]
-            | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty' <<<"$pages")"
-          if [ -z "$run_id" ] && jq -e 'any(.[].artifacts[]; .expired | not)' <<<"$pages" >/dev/null; then
-            echo "::error::Live corpus-words artifacts exist, but none is from main of this repository."
+          set -euo pipefail
+          umask 077
+          export LD_LIBRARY_PATH="$PROOF_DIR/cli:${LD_LIBRARY_PATH:-}"
+          log="$PROOF_DIR/scorer-log"
+          if ! "$PROOF_DIR/venv/bin/python" "$PROOF_DIR/selector.py"             "$PROOF_DIR/cli/xberg" test_documents "$PROOF_DIR/reference" >"$log" 2>&1; then
+            grep -xE 'proof5203 qualified=0 stage=[a-z_]+' "$log" || echo 'proof5203 qualified=0 stage=scorer'
             exit 1
           fi
-          if [ -z "$run_id" ] || [ "${#parts[@]}" -eq 0 ]; then
-            echo "No reference or no lists, so there is nothing to complete."
-            exit 0
-          fi
-          gh run download "$run_id" --name corpus-words --dir reference
-          python3 scripts/ci/corpus-baseline.py since --reference reference --out corpus-words \
-            --commit "$GITHUB_SHA" "${parts[@]}"
+          case_pattern='proof5203 case=[123] read=1 reference_words=[1-9][0-9]* current_words=[1-9][0-9]* raw_word_loss=[0-9]+ raw_number_loss=[0-9]+ reference_numbers=[0-9]+ current_numbers=[0-9]+ prior_word_loss=(8|14|9) prior_number_loss=0 delta_word_loss=-?[0-9]+ graded_word_loss=[0-9]+ graded_number_loss=[0-9]+'
+          total_pattern='proof5203 qualified=1 documents=3 ledger_entries=0 scorer_exit=[01] raw_word_loss=[0-9]+ raw_number_loss=[0-9]+ prior_word_loss=31 prior_number_loss=0 graded_word_loss=[0-9]+ graded_number_loss=[0-9]+'
+          test "$(wc -l <"$log")" -eq 4
+          test "$(grep -xcE "$case_pattern" "$log")" -eq 3
+          test "$(grep -xcE "$total_pattern" "$log")" -eq 1
+          grep -xE "$case_pattern|$total_pattern" "$log"
 
-      - uses: actions/upload-artifact@v7
-        if: ${{ hashFiles('corpus-words/manifest.tsv') != '' }}
-        with:
-          name: corpus-words
-          path: corpus-words
-          retention-days: 90
-          if-no-files-found: error
-          overwrite: true
-
-  # The only job that writes to GitHub. It runs after a red `check` too, because a lost word is what it reports, and
-  # never on a push or a pull request. A manual run without `rebaseline` is a complete run, so it reports like the
-  # nightly run; a rebaseline run compares nothing and reports nothing. A `test` job or a `build-cli` job that failed
-  # leaves the check unrun, and the report names that job. Two reports queue, so a later run reads the issues that the
-  # earlier run wrote. ~keep
-  report:
-    if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) &&
-      (needs.check.result == 'success' || needs.check.result == 'failure' || needs.test.result == 'failure' ||
-      needs.build-cli.result == 'failure') }}
-    needs: [test, build-cli, check]
-    name: File the word regressions
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      actions: read # the report reads the creation time of the run, which names the night
-      contents: read
-      issues: write
-    concurrency:
-      group: corpus-regression-report
-      cancel-in-progress: false
-      queue: max
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          submodules: false
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: corpus-findings-part-*
-          path: parts
-
-      # A shard with no findings file has no folder in parts, so nullglob keeps an empty list from reaching the script
-      # as a literal pattern. The report counts the shards that it received. ~keep
-      - name: File, update and close the issues of the word regressions
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REBASELINE: ${{ inputs.rebaseline }}
-          BUILD_OUTCOME: ${{ needs.build-cli.result }}
-          TEST_OUTCOME: ${{ needs.test.result }}
-        run: |
-          shopt -s nullglob
-          python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
-            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --build-outcome "$BUILD_OUTCOME" --test-outcome "$TEST_OUTCOME" \
-            --checkpoint-issue 5099 --expect 2 parts/*
+      - name: Remove private proof files
+        if: always() && env.PROOF_DIR != ''
+        run: rm -rf -- "$PROOF_DIR"
