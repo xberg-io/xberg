@@ -1,59 +1,198 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact tests-only source tree before the workflow overlay
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-6171-disjoint-forced-tables-red-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
+  reproduce-forced-table-loss:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6171-disjoint-forced-tables-red' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      BASE: 240d6220423874b165d5cf20844456b14da56664
+      BASE_TREE: 0c2c7dfb9db8fd4c4029a59965ccc606ecfca7d9
+      SOURCE_TREE: b6bf856b1e6ba3447518736f81ad6de531649779
+      DISPATCH_TREE: ${{ inputs.proof_tree }}
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      FIXTURE: pdf/regression_pages/irs-p946--2024-p75.pdf
+      FIXTURE_SHA256: 22855e7ea00b250e891f5be02e981671be751cbf1882e255bdecdd471465fae4
+      SHADED_SCAN_SHA256: cf665df67f6da4601f2861bc418a960cd99a86e35c9db50b1c0d195be558bef0
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: "0"
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact base and tests-only source projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$DISPATCH_TREE" = "$SOURCE_TREE"
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          workflow=.github/workflows/ci-rust.yaml
+          test_file=crates/xberg/tests/pdf_all_pages_native_preservation_2768/mixed_tables.rs
+          test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' "$workflow" "$test_file")"
+          test "$(git rev-parse "HEAD:$test_file")" = fc4a7e507ed0b06ee7cd68a068c40ca44213d7f4
+          index_dir="$(mktemp -d "$RUNNER_TEMP/6171-index.XXXXXX")"
+          trap 'rm -rf -- "$index_dir"' EXIT
+          export GIT_INDEX_FILE="$index_dir/index"
+          git read-tree HEAD
+          base_workflow="$(git rev-parse "$BASE:$workflow")"
+          git update-index --cacheinfo "100644,$base_workflow,$workflow"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          printf 'parent=%s source_tree=%s overlay_tree=%s\n' \
+            "$BASE" "$SOURCE_TREE" "$(git rev-parse 'HEAD^{tree}')"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-disjoint-forced-tables-6171
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          verify-linux-archive: "true"
+          dest-dir: ort-libs
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - uses: ./.github/actions/setup-paddle-ocr-models
+        env:
+          HF_HUB_OFFLINE: "0"
+        with:
+          models: det,cls,rec,doc-ori
+
+      - name: Verify the native models
+        env:
+          HF_HUB_OFFLINE: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$ORT_DYLIB_PATH"
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          while read -r digest artifact; do
+            path=$(hf download xberg-io/paddleocr-onnx-models "$artifact" \
+              --revision bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8 --cache-dir "$HF_HUB_CACHE" --quiet)
+            printf '%s  %s\n' "$digest" "$path" | sha256sum --check --status
+          done <<'PINS'
+          b1a4f07289eda88d29239890b94ea2f9e29f5635a33ff6e165bb1b27dcea25fc  v6/det/small/model.onnx
+          0cc734c53747ea66968d286f6e6597fc1c91df121964ab4be5085c156fcac892  v6/rec/small/model.onnx
+          b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  v6/rec/small/dict.txt
+          PINS
+          printf 'layout_models=2 mobile_artifacts=3\n'
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the pinned corpus manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          jq -e --arg fixture "$FIXTURE" --arg digest "$FIXTURE_SHA256" \
+            '.objects[$fixture] == {"sha256": $digest, "size": 106514}' \
+            test_documents/corpus.lock.json >/dev/null
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: test_documents
+          include: ${{ env.FIXTURE }}
+          cache: "false"
+
+      - name: Verify both public fixture payloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$FIXTURE_SHA256" "test_documents/$FIXTURE" \
+            "$SHADED_SCAN_SHA256" crates/xberg/tests/fixtures/ocr/shaded_table_scan.pdf |
+            sha256sum --check --status
+          printf 'public_fixtures_verified=2 corpus=%s\n' "$CORPUS"
+
+      - name: Require the document-only table loss after both page checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          receipt_dir="$(mktemp -d "$RUNNER_TEMP/6171-receipts.XXXXXX")"
+          trap 'rm -rf -- "$receipt_dir"' EXIT
+          selector=mixed_tables::forced_ocr_publishes_native_and_scanned_tables_from_disjoint_pages
+          status=0
+          cargo test --locked -p xberg --no-default-features \
+            --features quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,ort-dynamic,api,paddle-ocr-ort \
+            --test pdf_all_pages_native_preservation_2768 -- \
+            --exact --test-threads=1 --show-output "$selector" > "$receipt_dir/red.log" 2>&1 || status=$?
+          python3 - "$receipt_dir/red.log" "$status" "$selector" <<'PYCODE'
+          import hashlib
+          import re
+          import sys
+          from pathlib import Path
+
+          receipt, status, selector = sys.argv[1:]
+          log = Path(receipt).read_text(errors="replace")
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          outcomes = re.findall(r"^test (\S+) \.\.\. (ok|FAILED|ignored)$", log, re.M)
+          summaries = re.findall(r"^test result: (.+)$", log, re.M)
+          binaries = re.findall(
+              r"^\s*Running tests/pdf_all_pages_native_preservation_2768\.rs \((.+)\)$", log, re.M
+          )
+          codes = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", log, re.M)))
+          intended = bool(re.search(
+              r"^thread '" + re.escape(selector) + r"'(?: \([0-9]+\))? panicked at "
+              r"crates/xberg/tests/pdf_all_pages_native_preservation_2768/mixed_tables\.rs:215:\d+:\n"
+              r"assertion `left == right` failed: both pages' tables must reach the document inventory\n"
+              r"  left: 1\n right: 2$",
+              log, re.M,
+          ))
+          binary_sha = None
+          if len(binaries) == 1 and Path(binaries[0]).is_file():
+              with Path(binaries[0]).open("rb") as binary:
+                  binary_sha = hashlib.file_digest(binary, "sha256").hexdigest()
+          print(f"cargo_status={status} collected={collected} binary_sha256={binary_sha} compiler_codes={codes}")
+          if not (
+              status == "101" and collected == ["1"] and outcomes == [(selector, "FAILED")]
+              and len(summaries) == 1 and summaries[0].startswith("FAILED. 0 passed; 1 failed; 0 ignored;")
+              and binary_sha and not codes and intended
+          ):
+              raise SystemExit("Exact regression did not reach the reviewed document inventory assertion")
+          print("forced_ocr_route=confirmed per_page_table_counts=1,1 document_table_count=1 expected=2")
+          PYCODE
