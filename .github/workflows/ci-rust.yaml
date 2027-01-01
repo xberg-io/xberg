@@ -38,6 +38,11 @@ on:
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      proof_tree:
+        description: Exact tree of the signed proof overlay
+        required: false
+        type: string
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -57,3 +62,206 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  adjacent-table-row-ownership:
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5993-adjacent-table-row-ownership' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      HF_HUB_OFFLINE: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      FIXTURE_SHA256: 420a91c487f745d2b874d405d6140ad4f9f0597d380477f2725bf36d15ec915f
+      ENGLISH_SHA256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Require exact base, tests-only RED, candidate and workflow overlay
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          base=50c076db4c813f17cda87bfb3cff5c94b9958562
+          wf=.github/workflows/ci-rust.yaml
+          unit=crates/xberg/src/pdf/structure/assembly/tests/ocr_table_lines.rs
+          public=crates/xberg/tests/ocr_table_words_printed_once.rs
+          product=crates/xberg/src/pdf/structure/assembly/ocr_table_lines/layout_ownership.rs
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse "$base^{tree}")" = fbc1fff480d2665d4e6486638ee5a3777c9257fa
+          green=$(git rev-parse HEAD^)
+          red=$(git rev-parse "$green^")
+          test "$(git show -s --format=%P HEAD)" = "$green"
+          test "$(git show -s --format=%P "$green")" = "$red"
+          test "$(git show -s --format=%P "$red")" = "$base"
+          test "$(git rev-parse "$red^{tree}")" = 1ec74617aaad616429e2bf2d2d618880ee745965
+          test "$(git rev-parse "$green^{tree}")" = c879fb5488b2abb57c46800345d2427716940044
+          test "$(git diff --name-only "$base" "$red")" = "$(printf '%s\n' "$unit" "$public")"
+          test "$(git diff --name-only "$red" "$green")" = "$product"
+          test "$(git diff --name-only "$green" HEAD)" = "$wf"
+          test "$(git rev-parse "$green:$unit")" = a3caf806b5f6cb2433d59041bb177eb785c6a389
+          test "$(git rev-parse "$green:$public")" = 677f6986594e7ef621cd783ef046af1514474ce0
+          test "$(git rev-parse "$green:$product")" = 59f177bf1a9a3711eb4bebab781ded5c93692858
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          printf 'RED_COMMIT=%s\nGREEN_COMMIT=%s\nPROOF_COMMIT=%s\n' "$red" "$green" "$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5993-adjacent-row-ownership
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Stage and verify the English model
+        shell: bash
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/ownership-tessdata"
+          mkdir -p "$directory"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$directory/eng.traineddata"
+          printf '%s  %s\n' "$ENGLISH_SHA256" "$directory/eng.traineddata" | sha256sum --check --status
+          printf 'TESSDATA_PREFIX=%s\nXBERG_PROOF_TESSDATA=%s\n' "$directory" "$directory" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the public fixture manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          jq -e --arg sha "$FIXTURE_SHA256" \
+            '.objects["pdf/regression_pages/fr-2025-04604-nofa-p5.pdf"] == {"sha256": $sha, "size": 76493}' \
+            test_documents/corpus.lock.json >/dev/null
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: test_documents
+          include: pdf/regression_pages/fr-2025-04604-nofa-p5.pdf
+          cache: "false"
+
+      - name: Verify the public Federal Register page
+        shell: bash
+        run: printf '%s  %s\n' "$FIXTURE_SHA256" "test_documents/pdf/regression_pages/fr-2025-04604-nofa-p5.pdf" | sha256sum --check
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the layout models in the effective cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          echo verified_layout_models=2
+
+      - name: Qualify exact structural RED, controls and public Auto and Force
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5993-rows.XXXXXX")"
+          trap 'git switch --quiet --detach "$PROOF_COMMIT"; rm -rf -- "$dir"' EXIT
+          features=pdf,ocr,tokio-runtime,layout-detection,ort-dynamic,bundle-tessdata-eng
+          unit=pdf::structure::assembly::tests::ocr_table_lines::adjacent_layout_rows_claim_only_the_line_at_their_shared_horizontal_positions
+          public=forced_ocr_keeps_the_borderless_table_words_out_of_prose
+          run_case() {
+            local label="$1" target="$2" rc=0
+            shift 2
+            cargo test --locked -p xberg --no-default-features --features "$features" "$target" \
+              -- --show-output --test-threads=1 "$@" > "$dir/$label.log" 2>&1 || rc=$?
+            printf '%s\n' "$rc" > "$dir/$label.exit"
+          }
+          git switch --quiet --detach "$RED_COMMIT"
+          run_case red --lib --exact "$unit"
+          git switch --quiet --detach "$GREEN_COMMIT"
+          run_case green --lib --exact "$unit"
+          run_case assembly --lib 'pdf::structure::assembly::tests::ocr_table_lines::'
+          run_case layout --lib 'extractors::pdf::ocr::pipeline::recognized_table_ownership_tests::'
+          public_status=0
+          cargo test --locked -p xberg --no-default-features --features "$features" \
+            --test ocr_table_words_printed_once -- --exact "$public" --ignored --show-output --test-threads=1 \
+            > "$dir/public.log" 2>&1 || public_status=$?
+          printf '%s\n' "$public_status" > "$dir/public.exit"
+          python3 - "$dir" "$unit" "$public" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          directory, unit, public = sys.argv[1:]
+          jobs = [("red", unit, 1), ("green", unit, 1),
+                  ("assembly", "pdf::structure::assembly::tests::ocr_table_lines::", 102),
+                  ("layout", "extractors::pdf::ocr::pipeline::recognized_table_ownership_tests::", 22),
+                  ("public", public, 1)]
+          qualified = True
+          for case, selector, count in jobs:
+              log = (Path(directory) / f"{case}.log").read_text(errors="replace")
+              rc = int((Path(directory) / f"{case}.exit").read_text())
+              collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+              want = "FAILED" if case == "red" else "ok"
+              names = [name for name, result in re.findall(r"^test ([\w:]+) \.\.\. (ok|FAILED)$", log, re.M)
+                       if result == want]
+              names_ok = (names == [selector] if case in {"red", "green", "public"}
+                          else len(set(names)) == count and all(name.startswith(selector) for name in names))
+              summary = re.findall(
+                  r"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored;", log, re.M
+              )
+              intended_red = bool(re.search(
+                  r"assertion `left == right` failed: the distant copy stays after the positioned line leaves\n"
+                  r'\s*left: "North 21 South 21 North 21 South 21"\n\s*right: "North 21 South 21"', log
+              ))
+              expected = ("FAILED", "0", "1", "0") if case == "red" else ("ok", str(count), "0", "0")
+              passed = (rc == (101 if case == "red" else 0) and collected == [str(count)] and names_ok
+                        and summary == [expected] and (case != "red" or intended_red))
+              duplicates = re.search(
+                  r"assertion `left == right` failed: Ocr duplicate prose anchors\n"
+                  r"\s*left: \[([0-9]+), ([0-9]+), ([0-9]+), ([0-9]+)\]\n\s*right: \[0, 0, 0, 0\]", log
+              ) if case == "public" else None
+              duplicate_counts = duplicates.groups() if duplicates else ()
+              categories = {
+                  "no_space": r"No space left|not enough space",
+                  "dependency": r"failed to (?:download|get|fetch)",
+                  "link": r"linking with|undefined reference",
+                  "model": r"model .*not (?:available|found)|failed to load.*model",
+                  "killed": r"signal: 9|SIGKILL|killed",
+                  "fixture": r"the pinned public page is required",
+                  "public_extraction": r"(?:Native|Ocr) extraction failed",
+                  "public_grid": r"(?:Native|Ocr) (?:must publish one table|table cell anchors|rendered table anchors)",
+                  "auto_duplicate": r"Native duplicate prose anchors",
+              }
+              reasons = ",".join(key for key, pattern in categories.items() if re.search(pattern, log, re.I)) or "none"
+              codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]", log, re.M)))
+              print(f"case={case} exit={rc} collected={','.join(collected) or 'none'} expected={count} "
+                    f"named={len(names)} intended_red={int(intended_red)} qualified={int(passed)} "
+                    f"force_duplicate_counts={','.join(duplicate_counts) or 'none'} "
+                    f"prior_force_duplicate_signature={int(duplicate_counts == ('1',) * 4)} "
+                    f"compiler_codes={','.join(codes) or 'none'} categories={reasons}")
+              qualified &= passed
+          if not qualified:
+              raise SystemExit("The exact structural and public proof did not qualify; hold the product")
+          print("public_auto_routes=1 public_force_routes=1 public_route_grid_anchor_checks=2")
+          PY
