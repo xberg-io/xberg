@@ -3564,6 +3564,8 @@ raw_c_result_type = "uintptr_t"
 # recipe must not nil-check or dereference the result.
 result_is_pointer = false
 
+# ~keep The four scalar config mappings below keep their type hints in the contract fixtures.
+# Alef 1.2.0 emits duplicate Node imports when a call-level element_type also names options_type.
 [crates.e2e.calls.doctor]
 function = "doctor"
 module = "xberg"
@@ -3571,9 +3573,7 @@ async = false
 returns_result = false
 result_fields = ["checks"]
 fields_array = ["checks"]
-args = [
-  { name = "config", field = "config", type = "json_object", go_type = "ExtractionConfig", element_type = "ExtractionConfig" },
-]
+args = [{ name = "config", field = "config", type = "json_object", go_type = "ExtractionConfig" }]
 
 [crates.e2e.calls.doctor.overrides.zig]
 result_is_json_struct = true
@@ -3598,7 +3598,7 @@ result_fields = ["urls"]
 fields_array = ["urls"]
 args = [
   { name = "uri", field = "input.url", type = "mock_url" },
-  { name = "config", field = "config", type = "json_object", go_type = "UrlExtractionConfig", element_type = "UrlExtractionConfig" },
+  { name = "config", field = "config", type = "json_object", go_type = "UrlExtractionConfig" },
 ]
 
 [crates.e2e.calls.map_url.overrides.zig]
@@ -3608,6 +3608,9 @@ result_is_json_struct = true
 unnamed_arg_indices = [0, 1]
 
 [crates.e2e.calls.map_url.overrides.java]
+options_type = "UrlExtractionConfig"
+
+[crates.e2e.calls.map_url.overrides.wasm]
 options_type = "UrlExtractionConfig"
 
 [crates.e2e.calls.map_url.overrides.node]
@@ -3627,7 +3630,7 @@ result_fields = ["content", "chunks"]
 fields_array = ["chunks", "chunks[0].metadata.classifications"]
 args = [
   { name = "result", field = "input.document", type = "json_object", owned = true, go_type = "ExtractedDocument", element_type = "ExtractedDocument" },
-  { name = "config", field = "input.config", type = "json_object", go_type = "ChunkClassificationConfig", element_type = "ChunkClassificationConfig" },
+  { name = "config", field = "input.config", type = "json_object", go_type = "ChunkClassificationConfig" },
 ]
 
 [crates.e2e.calls.classify_chunks_owned.overrides.rust]
@@ -3658,7 +3661,7 @@ returns_result = true
 result_fields = ["content"]
 args = [
   { name = "document", field = "input.document", type = "json_object", owned = true, go_type = "ExtractedDocument", element_type = "ExtractedDocument" },
-  { name = "config", field = "input.config", type = "json_object", owned = true, go_type = "RedactionConfig", element_type = "RedactionConfig" },
+  { name = "config", field = "input.config", type = "json_object", owned = true, go_type = "RedactionConfig" },
   { name = "findings_json", field = "input.findings_json", type = "string" },
   { name = "offset_encoding", field = "input.offset_encoding", type = "string", optional = true },
   { name = "max_findings", field = "input.max_findings", type = "u32", optional = true },
@@ -3671,6 +3674,9 @@ result_is_json_struct = true
 unnamed_arg_indices = [0, 1, 2, 3, 4]
 
 [crates.e2e.calls.redact_external.overrides.java]
+options_type = "RedactionConfig"
+
+[crates.e2e.calls.redact_external.overrides.wasm]
 options_type = "RedactionConfig"
 
 [crates.e2e.calls.redact_external.overrides.node]

@@ -20,6 +20,15 @@
 		"reason": "doctor is excluded from browser bindings"
 	},
 	"call": "doctor",
+	"args": [
+		{
+			"name": "config",
+			"field": "config",
+			"type": "json_object",
+			"go_type": "ExtractionConfig",
+			"element_type": "ExtractionConfig"
+		}
+	],
 	"input": {},
 	"config": {
 		"ocr_mode": {
