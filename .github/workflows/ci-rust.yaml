@@ -23,22 +23,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
 
       - name: Verify the exact diagnostic projection
         shell: bash
         run: |
           set -euo pipefail
+          base=1f0d9fe8f47721e19b43947c9350a81141dceb62
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = bc274a3697dfab011985db9937eed7e4f0be4bc9
-          test "$(git rev-parse 'HEAD^^')" = 1f0d9fe8f47721e19b43947c9350a81141dceb62
-          test "$(git rev-parse 'HEAD^^{tree}')" = 738cd3cc5baf8c8e2486bd1b6d690099f49fd033
-          git diff --name-only HEAD^ HEAD > "$RUNNER_TEMP/5749-follow-up-paths"
-          diff -u "$RUNNER_TEMP/5749-follow-up-paths" <(printf '%s\n' \
-            .github/workflows/ci-rust.yaml \
-            scripts/ci/rust/prove-5749-grid-publishers.py)
-          git diff --name-only 'HEAD^^' HEAD > "$RUNNER_TEMP/5749-diagnostic-paths"
+          test "$(git rev-parse HEAD^)" = 108b2bd8b6a8b3399a675792523ab425e2333fa1
+          test "$(git rev-parse HEAD~3)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = 738cd3cc5baf8c8e2486bd1b6d690099f49fd033
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          git diff --name-only "$base" HEAD > "$RUNNER_TEMP/5749-diagnostic-paths"
           diff -u "$RUNNER_TEMP/5749-diagnostic-paths" <(printf '%s\n' \
             .github/workflows/ci-rust.yaml \
             crates/xberg/src/extraction/derive/mod.rs \
