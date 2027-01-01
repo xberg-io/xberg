@@ -3006,7 +3006,7 @@ functions = [
 [crates.test.python]
 precondition = "command -v uv >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && cd e2e/python && uv sync --reinstall-package xberg"
-e2e = "cd e2e/python && uv run --no-sync python -m pytest tests/ ../../packages/python/tests/test_ocr_callback_exceptions.py -q"
+e2e = "bash scripts/e2e/run-python.sh"
 
 [crates.test.node]
 precondition = "command -v pnpm >/dev/null 2>&1"
