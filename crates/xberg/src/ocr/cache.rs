@@ -1141,6 +1141,7 @@ mod tests {
             psm: Some(11),
             backend_rotation: crate::ocr_receipt::OcrBackendRotation::Clockwise90,
             retained_word_count: crate::ocr_receipt::RetainedWordCount::Recorded(Some(3)),
+            pale_strokes_lost: true,
         };
         fresh.read_receipt = Some(receipt);
         assert!(serde_json::to_value(&fresh).unwrap().get("read_receipt").is_none());
