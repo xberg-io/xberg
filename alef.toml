@@ -59,6 +59,8 @@ additional_licenses = [
 user_owned = [
   # Keep the C example curated until Alef presents JSON results. ~keep
   "docs-site/src/snippets-generated/c/contract/embed_texts.md",
+  # Alef 1.2.0 prints the C# list object without its count. ~keep
+  "docs-site/src/snippets-generated/csharp/contract/api_find_unmarked_claims_cited_only.md",
   # Keep the Elixir example curated until Alef supports tagged result presentation. ~keep
   "docs-site/src/snippets-generated/elixir/contract/embed_texts.md",
   "docs-site/src/snippets-generated/elixir/contract/config_embedding_plugin.md",
