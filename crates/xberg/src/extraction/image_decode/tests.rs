@@ -593,6 +593,7 @@ fn approved_decoder_guard(relative: &str, function: &str, path: &str) -> Option<
         | ("extraction/image_decode.rs", "decode_standard_rgb8", _)
         | ("extraction/image_decode.rs", "decode_standard_luma8_with_security_limits", _)
         | ("extraction/image_decode.rs", "decode_standard_rgb8_within_pixels", _) => Some("probe_standard_image"),
+        ("core/mime.rs", "bounded_netpbm_header", "image::codecs::pnm::PnmDecoder::new") => Some("header-only"),
         ("extraction/image_decode.rs", "standard_image_is_single_frame", _) => Some("header-only"),
         ("extractors/image_tiff_frames.rs", "frame_dimensions", _) => Some("header-only"),
         ("extraction/image.rs", "decode_jp2_to_rgb_with_security_limits", "hayro_jpeg2000::Image::new")
