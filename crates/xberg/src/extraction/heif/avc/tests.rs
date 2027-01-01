@@ -389,6 +389,21 @@ fn a_clean_aperture_is_centred_and_never_empty() {
 }
 
 #[test]
+fn clean_aperture_clips_both_edges_and_rejects_an_axis_with_no_overlap() {
+    assert_eq!(
+        clean_aperture_span(100, (50, 1), (-40, 1)).expect("left overlap"),
+        (0, 35)
+    );
+    assert_eq!(
+        clean_aperture_span(100, (50, 1), (40, 1)).expect("right overlap"),
+        (65, 35)
+    );
+    for offset in [-80, -75, 75, 80] {
+        assert!(clean_aperture_span(100, (50, 1), (offset, 1)).is_err(), "{offset}");
+    }
+}
+
+#[test]
 fn samples_convert_with_the_declared_matrix_and_range() {
     let convert = |sample, matrix| {
         let formats = [ChromaFormat::Yuv420, ChromaFormat::Yuv422];

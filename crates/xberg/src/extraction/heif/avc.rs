@@ -440,12 +440,19 @@ fn clean_aperture_span(size: u32, length: (u32, u32), offset: (i32, u32)) -> Res
     }
     let span = f64::from(length.0) / f64::from(length.1);
     let center = f64::from(offset.0) / f64::from(offset.1) + (f64::from(size) - 1.0) / 2.0;
-    let start = (center - (span - 1.0) / 2.0).round().max(0.0) as u32;
-    let length = (span.round() as u32).min(size.saturating_sub(start));
-    if length == 0 {
+    let start = center - (span - 1.0) / 2.0;
+    let size = f64::from(size);
+    if start >= size || start + span <= 0.0 {
         return Err(invalid("clean aperture leaves no pixels"));
     }
-    Ok((start, length))
+    // Clip both edges of the same rounded interval so an overhang does not shift the crop inward. ~keep
+    let rounded_start = start.round();
+    let end = (rounded_start + span.round()).min(size);
+    let start = rounded_start.max(0.0);
+    if end <= start {
+        return Err(invalid("clean aperture leaves no pixels"));
+    }
+    Ok((start as u32, (end - start) as u32))
 }
 
 /// Return one length-prefixed unit, rejecting incomplete prefixes or units before parsing.
