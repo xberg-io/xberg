@@ -2,6 +2,10 @@ name: CI E2E execution
 
 on:
   workflow_call:
+    inputs:
+      proof_tree:
+        required: false
+        type: string
 
 env:
   CARGO_TERM_COLOR: always
@@ -22,7 +26,7 @@ jobs:
   build-ffi:
     name: Build FFI (${{ matrix.target }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) || (github.ref == 'refs/heads/proof/6168-managed-e2e-matrix' && github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' && inputs.proof_tree != '') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
@@ -40,6 +44,29 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      - name: Fetch exact proof ancestry
+        if: github.ref == 'refs/heads/proof/6168-managed-e2e-matrix'
+        shell: bash
+        run: git fetch --no-tags --deepen=2 origin "$GITHUB_SHA"
+
+      - name: Verify exact managed proof tree
+        if: github.ref == 'refs/heads/proof/6168-managed-e2e-matrix'
+        env:
+          EXPECTED_PRODUCT_TREE: eec9f58ebc71dcf6fe65958c7670d433103f9dab
+          EXPECTED_PROOF_TREE: ${{ inputs.proof_tree }}
+          EXPECTED_BASE_HEAD: 78ece5766fcf60f21d42b9a57434f851d42db7a7
+          EXPECTED_6170_PARENT: e8bf6ae79e895a836198d011d41c3357a62c18fe
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" = 2
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
+          test "$(git diff --name-only HEAD^1 HEAD | LC_ALL=C sort)" = "$(printf '%s\n' .github/workflows/ci-e2e-execution.yaml .github/workflows/ci-e2e.yaml | LC_ALL=C sort)"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "$EXPECTED_PRODUCT_TREE"
+          test "$(git rev-parse HEAD^1^1)" = "$EXPECTED_BASE_HEAD"
+          test "$(git rev-parse HEAD^1^2)" = "$EXPECTED_6170_PARENT"
 
       - name: Compute FFI source hash
         id: ffi-hash
@@ -118,7 +145,7 @@ jobs:
   e2e-tests:
     name: E2E (${{ matrix.lang }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) || (github.ref == 'refs/heads/proof/6168-managed-e2e-matrix' && github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' && inputs.proof_tree != '') }}
     needs: [build-ffi]
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 360
@@ -196,6 +223,29 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      - name: Fetch exact proof ancestry
+        if: github.ref == 'refs/heads/proof/6168-managed-e2e-matrix'
+        shell: bash
+        run: git fetch --no-tags --deepen=2 origin "$GITHUB_SHA"
+
+      - name: Verify exact managed proof tree
+        if: github.ref == 'refs/heads/proof/6168-managed-e2e-matrix'
+        env:
+          EXPECTED_PRODUCT_TREE: eec9f58ebc71dcf6fe65958c7670d433103f9dab
+          EXPECTED_PROOF_TREE: ${{ inputs.proof_tree }}
+          EXPECTED_BASE_HEAD: 78ece5766fcf60f21d42b9a57434f851d42db7a7
+          EXPECTED_6170_PARENT: e8bf6ae79e895a836198d011d41c3357a62c18fe
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" = 2
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
+          test "$(git diff --name-only HEAD^1 HEAD | LC_ALL=C sort)" = "$(printf '%s\n' .github/workflows/ci-e2e-execution.yaml .github/workflows/ci-e2e.yaml | LC_ALL=C sort)"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "$EXPECTED_PRODUCT_TREE"
+          test "$(git rev-parse HEAD^1^1)" = "$EXPECTED_BASE_HEAD"
+          test "$(git rev-parse HEAD^1^2)" = "$EXPECTED_6170_PARENT"
 
       # fixtures/**/*.json `body_file` entries span nearly every top-level corpus
       # directory across the 14 language e2e suites -- no glob subset is safe here. ~keep
