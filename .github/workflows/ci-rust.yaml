@@ -1,59 +1,160 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact diagnostic source tree before proof workflow overlay
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  caption-full-profile:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5856-caption-capture-paired' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 160
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      RUST_TEST_THREADS: "1"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_REQUIRE_TESSDATA: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      CARGO_BUILD_JOBS: "2"
+      XBERG_5856_CAPTION_CAPTURE_PROBE: "1"
+      BASE: 5280c067814babb2270a39160073e4b353c78aa1
+      SOURCE: be1f44193e6cdc8fe47b37f8db06e46d4665fcd2
+      SOURCE_TREE: e47b3ce23b4a9ff557bfc8d5405486afb015f633
+      HISTORICAL_ROOT: 37fd2f095e60f55fe8f741313d39faa0d581df76
+      HISTORICAL: 37d7bef8871fbc35778c503b98ea54f6f1c3d93c
+      HISTORICAL_TREE: 3e14660f199b5a8e49a0a4aaa5ec01dd59cb7d07
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      DISPATCH_TREE: ${{ inputs.proof_tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          submodules: true
+          persist-credentials: false
+
+      - name: Require exact historical and current probe trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$DISPATCH_TREE"
+          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          test "$(git show -s --format=%P "$SOURCE")" = "$BASE $HISTORICAL"
+          test "$(git rev-parse "$SOURCE^{tree}")" = "$SOURCE_TREE"
+          test "$(git rev-parse "$HISTORICAL^")" = "$HISTORICAL_ROOT"
+          test "$(git rev-parse "$HISTORICAL^{tree}")" = "$HISTORICAL_TREE"
+          test "$(git diff --name-only "$SOURCE" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse "$SOURCE:test_documents")" = "$CORPUS"
+          test "$(git rev-parse "$HISTORICAL:test_documents")" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          git switch --detach "$SOURCE"
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: pdf_scanned/docling_scanned.pdf
+
+      - name: Verify the exact public fixture bytes
+        shell: bash
+        run: |
+          printf '%s  %s\n' 874bada67b7bf700d42df25265823799955ae37ba3ec0e283747d1f2cd5d94f7 \
+            test_documents/pdf_scanned/docling_scanned.pdf | sha256sum --check
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Provision the pinned English and orientation models
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5856-tessdata")"
+          test -s "$tessdata/eng.traineddata"
+          test -s "$tessdata/osd.traineddata"
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Compare one exact strict fixture on each source
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/caption-parent"
+          git worktree add --detach "$root" "$HISTORICAL"
+          fixture=pdf_scanned/docling_scanned.pdf
+          mkdir -p "$root/test_documents/pdf_scanned"
+          cp "test_documents/$fixture" "$root/test_documents/$fixture"
+          cmp "test_documents/$fixture" "$root/test_documents/$fixture"
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+          selector=preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure
+          stage() {
+            local dir="$1" label="$2" commit="$3" rc=0 log="$RUNNER_TEMP/caption-$2.log"
+            test "$(git -C "$dir" rev-parse HEAD)" = "$commit"
+            touch "$dir/crates/xberg/src/lib.rs"
+            (cd "$dir" && cargo test --locked -p xberg --features "$features" \
+              --test pdf_ocr_caption_2530 -- --exact --show-output --test-threads=1 "$selector") >"$log" 2>&1 || rc=$?
+            python3 - "$log" "$rc" "$selector" "$label" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          name, label = sys.argv[3:]
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          hits = re.findall(rf"^test {re.escape(name)} \.\.\. (ok|FAILED)$", log, re.M)
+          summary = re.findall(r"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; 0 ignored;", log, re.M)
+          exact = "render the six caption lines as one prose block on page nine" in log
+          compiled = "Compiling xberg " in log
+          codes = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", log, re.M)))
+          print(f"caption_full label={label} compiled={int(compiled)} exit={status} collected={','.join(collected) or 'none'} named={','.join(hits) or 'none'} known_suffix_failure={int(exact)} compiler_codes={','.join(codes) or 'none'}")
+          if collected != ["1"] or not compiled or codes:
+              raise SystemExit(2)
+          if status == 0 and hits == ["ok"] and summary == [("ok", "1", "0")]:
+              raise SystemExit(0)
+          if status == 101 and hits == ["FAILED"] and summary == [("FAILED", "0", "1")] and exact:
+              raise SystemExit(3)
+          raise SystemExit(2)
+          PY
+          }
+          historical_status=0
+          current_status=0
+          stage "$root" historical "$HISTORICAL" || historical_status=$?
+          stage "$GITHUB_WORKSPACE" current "$SOURCE" || current_status=$?
+          for side in historical current; do
+            log="$RUNNER_TEMP/caption-$side.log"
+            grep -E '^xberg_caption_capture (event=input|event=text|event=output)' "$log" | sed "s/^/side=$side /"
+            grep -Eq '^xberg_caption_capture event=output stage=page-caption page=9 ' "$log"
+            grep -Eq '^xberg_caption_capture event=output stage=node page=9 ' "$log"
+          done
+          test "$historical_status" = 0
+          test "$current_status" = 0 || test "$current_status" = 3
