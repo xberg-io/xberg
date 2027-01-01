@@ -3276,8 +3276,8 @@ typedef struct XBERGWhitespaceMode XBERGWhitespaceMode;
  * are not part of the public API:
  *
  * ```compile_fail,E0277
- * fn parse() -> xberg::Result<serde_json::Value> {
- *     Ok(serde_json::from_str("1")?)
+ * fn convert(error: serde_json::Error) -> xberg::XbergError {
+ *     error.into()
  * }
  * ```
  *
