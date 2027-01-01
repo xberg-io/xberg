@@ -1,59 +1,282 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      expected_commit:
+        description: Exact signed proof overlay commit from the dispatch ref
+        required: true
+        type: string
+      expected_tree:
+        description: Exact proof overlay tree from the dispatch ref
+        required: true
+        type: string
+      product_commit:
+        description: Exact two-parent current-main plus PR merge projection
+        required: true
+        type: string
+      product_tree:
+        description: Exact tree of the merge projection
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-6235-d732-hosted-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
+  proof-6235:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/6235-d732-hosted' &&
+          github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
+    name: 6235 exact photo retry and Japanese scan controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+
+      - name: Verify the exact product projection and proof overlay
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          EXPECTED_TREE: ${{ inputs.expected_tree }}
+          PRODUCT_COMMIT: ${{ inputs.product_commit }}
+          PRODUCT_TREE: ${{ inputs.product_tree }}
+        run: |
+          set -euo pipefail
+          main=67f48167ce3362da4926e742dd7288fb6c755517
+          pr_head=d73261d6ad0f92419721b5b506d6e9fafd1758f6
+          main_tree=2654d29cc42e2bf132295913af18dfd164df8e1d
+          pr_tree=c5f1e2685fe8db6daab906281624fe7e13360279
+          product="$PRODUCT_COMMIT"
+          for sha in "$EXPECTED_COMMIT" "$EXPECTED_TREE" "$PRODUCT_COMMIT" "$PRODUCT_TREE"; do
+            [[ "$sha" =~ ^[0-9a-f]+$ ]] && [[ "${#sha}" == 40 ]]
+          done
+          test "$EXPECTED_COMMIT" = "$GITHUB_SHA" && test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = "$PRODUCT_TREE"
+          test "$(git show -s --format=%P "$product")" = "$main $pr_head"
+          test "$(git rev-parse "$main^{tree}")" = "$main_tree"
+          test "$(git rev-parse "$pr_head^{tree}")" = "$pr_tree"
+          while read -r path expected_blob; do
+            test "$(git rev-parse "$pr_head:$path")" = "$expected_blob"
+            test "$(git rev-parse "$product:$path")" = "$expected_blob"
+          done <<'BLOBS'
+          crates/xberg/src/extractors/image.rs d58f733072bc93ac6b859b40d6da91128aad0cd6
+          crates/xberg/src/extractors/image_normalized_retry.rs 8e3b7e3e7ceeb9818cf1787e9afd805311d2004c
+          crates/xberg/src/extractors/image_unbinarized_retry.rs b651d41184a879f836bad74c64daf14ab1277b07
+          crates/xberg/src/extractors/image_unbinarized_retry/apply.rs dc0a8e61afa4bf29b5da454b858c0f3d751653d9
+          crates/xberg/src/extractors/image_unbinarized_retry/tests.rs 683b7397127a48a6c29248b683ed4e6bf23d3c4a
+          crates/xberg/tests/ocr_sparse_photo_text_5204.rs 525a8b918ce6612d2a2353a93ce20791f54bbbe2
+          BLOBS
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml) <(git diff --name-only "$product" HEAD)
+          test "$(git rev-parse HEAD:test_documents)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          printf 'main=%s pr_head=%s product=%s product_tree=%s proof=%s\n' \
+            "$main" "$pr_head" "$product" "$PRODUCT_TREE" "$GITHUB_SHA"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: |
+            images/textocr_scene_02.jpg
+            images/cord_receipt_16.jpg
+            images/cord_receipt_09.jpg
+            images/ndl_meiji_vertical_04.jpg
+            images/ndl_meiji_vertical_01.jpg
+
+      - name: Verify all five corpus fixtures against the locked manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          python3 - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          root = Path("test_documents")
+          manifest = json.loads((root / "corpus.lock.json").read_text(encoding="utf-8"))["objects"]
+          expected = {
+              "images/textocr_scene_02.jpg": ("27c84ed9d5405d6b90890d5a9f8dce93e875d94661a87cac0f811865905df954", 177156),
+              "images/cord_receipt_16.jpg": ("57566da33adb2f2eb9d10f73627681a743e9acc1b026415df2b2068b07b3a965", 119009),
+              "images/cord_receipt_09.jpg": ("00e563de71c34ea43bf673253692848e04a7c3ffc1605b4f35b5eaf2482c2706", 265487),
+              "images/ndl_meiji_vertical_04.jpg": ("195f9a8f6630227cd98cea1a79cc0b60c3ef74b4c54d8f066b9245adb446f328", 1329663),
+              "images/ndl_meiji_vertical_01.jpg": ("94e6cf1b5beb9219c17d0a161dbd064e454c6deb823b1db14207ab063be3a155", 1020601),
+          }
+          assert len(expected) == 5
+          for relative, (digest, size) in expected.items():
+              entry = manifest.get(relative)
+              path = root / relative
+              actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+              assert entry == {"sha256": digest, "size": size}, f"manifest mismatch: {relative}"
+              assert path.is_file() and path.stat().st_size == size and actual == digest, f"fixture mismatch: {relative}"
+              print(f"fixture={relative} bytes={size} sha256={digest} pin_ok=1")
+          PY
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Install pinned tessdata_best English and vertical Japanese models
+        shell: bash
+        run: |
+          set -euo pipefail
+          models="$RUNNER_TEMP/xberg-6235-tessdata"
+          mkdir -p "$models"
+          revision=e12c65a915945e4c28e237a9b52bc4a8f39a0cec
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/$revision/eng.traineddata" \
+            --output "$models/eng.traineddata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/$revision/jpn_vert.traineddata" \
+            --output "$models/jpn_vert.traineddata"
+          printf '%s  %s\n' \
+            8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba "$models/eng.traineddata" \
+            1258be6eb2a9851f18043234ad18cca13ed32690bfff62b335c898bbea371548 "$models/jpn_vert.traineddata" \
+            | sha256sum --check
+          command -v tesseract
+          tesseract --version > "$RUNNER_TEMP/6235-tesseract-version.txt"
+          sed -n '1p' "$RUNNER_TEMP/6235-tesseract-version.txt"
+          printf 'TESSDATA_PREFIX=%s\nXBERG_REQUIRE_TESSDATA=1\n' "$models" >> "$GITHUB_ENV"
+
+      - name: Run image library tests and require a nonempty result
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$RUNNER_TEMP/6235-image-lib.log"
+          export RUST_MIN_STACK=16777216
+          cargo test --locked -p xberg --features pdf,ocr,bundle-tessdata-eng --lib -- extractors::image >"$log" 2>&1 || {
+            printf 'image_lib=failed\n'
+            exit 1
+          }
+          python3 - "$log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          output = Path(sys.argv[1]).read_text(errors="replace")
+          summaries = re.findall(r"^test result: ok\. ([0-9]+) passed; 0 failed; ([0-9]+) ignored", output, re.M)
+          assert len(summaries) == 1, "missing or duplicate library summary"
+          passed, ignored = map(int, summaries[0])
+          assert passed > 0, "image-filtered library run collected no tests"
+          print(f"image_lib_passed={passed} image_lib_ignored={ignored}")
+          PY
+
+      - name: Apply the scratch-only retry-before-line assertion
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("crates/xberg/src/extractors/image_unbinarized_retry/tests.rs")
+          source = path.read_text(encoding="utf-8")
+          marker = "        if shared == 0b111 || (top, shared) == (350, 0b101):\n"
+          addition = "        if (top, shared) == (200, 0b110):\n            assert_eq!(text, [\"alpha\", \"NEW\", \"bravo\", \"charlie\"], \"{case}: {text:?}\");\n"
+          assert source.count(marker) == 1, "expected one exact current test insertion point"
+          path.write_text(source.replace(marker, addition + marker, 1), encoding="utf-8")
+          print("scratch_before_line_control=inserted retry-only before_line case y=200 anchors=110")
+          PY
+
+      - name: Run the retry ordering regression with the scratch-only exact control
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$RUNNER_TEMP/6235-ordering.log"
+          export RUST_MIN_STACK=16777216
+          cargo test --locked -p xberg --features pdf,ocr,bundle-tessdata-eng --lib \
+            -- extractors::image_unbinarized_retry::tests::an_added_line_stands_at_the_same_place_in_the_text_and_in_the_elements \
+            >"$log" 2>&1 || {
+              printf 'retry_ordering=failed\n'
+              exit 1
+            }
+          python3 - "$log" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          output = Path(sys.argv[1]).read_text(errors="replace")
+          assert re.search(r"^test extractors::image_unbinarized_retry::tests::an_added_line_stands_at_the_same_place_in_the_text_and_in_the_elements \.\.\. ok$", output, re.M), "named retry ordering test did not pass"
+          assert re.search(r"^test result: ok\. 1 passed; 0 failed; 0 ignored", output, re.M), "retry ordering result not exactly one pass"
+          print("retry_ordering_named_pass=1 retries_before_line_case=1")
+          PY
+
+      - name: Build and verify the exact public integration target
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/6235-integration"
+          mkdir -p "$dir"
+          export RUST_MIN_STACK=16777216
+          cargo test --locked -p xberg --features pdf,ocr,bundle-tessdata-eng \
+            --test ocr_sparse_photo_text_5204 --no-run --message-format=json \
+            >"$dir/build.jsonl" 2>"$dir/build.stderr" || {
+              codes=$(jq -r 'select(.reason=="compiler-message") | .message.code.code // empty' "$dir/build.jsonl" | sort -u | paste -sd, -)
+              printf 'integration_build=failed rustc_codes=%s\n' "${codes:-none}"
+              exit 1
+            }
+          binary=$(jq -ser '
+            [.[] | select(.reason=="compiler-artifact" and .target.name=="ocr_sparse_photo_text_5204"
+                and .executable!=null and .profile.test
+                and (.target.src_path | endswith("/crates/xberg/tests/ocr_sparse_photo_text_5204.rs")))
+              | .executable] | select(length==1) | .[0]' "$dir/build.jsonl")
+          test -x "$binary"
+          printf 'integration_binary_sha256=%s\n' "$(sha256sum "$binary" | cut -d' ' -f1)"
+          expected=0
+          while read -r selector; do
+            expected=$((expected + 1))
+            if ! "$binary" --list --exact "$selector" --color never >"$dir/list" 2>"$dir/list.stderr"; then
+              printf 'selector=%s collected=0\n' "$selector"
+              exit 1
+            fi
+            matches=$(grep -Fxc "$selector: test" "$dir/list" || true)
+            if [[ "$matches" != 1 ]]; then
+              printf 'selector=%s exact_list_matches=%s\n' "$selector" "$matches"
+              exit 1
+            fi
+            rc=0
+            "$binary" --exact "$selector" --test-threads=1 --color never >"$dir/stdout" 2>"$dir/stderr" || rc=$?
+            python3 - "$dir" "$selector" "$rc" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          directory, selector, exit_code = sys.argv[1:]
+          stdout = (Path(directory) / "stdout").read_text(errors="replace")
+          stderr = (Path(directory) / "stderr").read_text(errors="replace")
+          output = stdout + "\n" + stderr
+          assert exit_code == "0", f"{selector}: nonzero test exit"
+          assert re.search(r"^running 1 test$", stdout, re.M), f"{selector}: did not run exactly one test"
+          assert re.search(r"^test " + re.escape(selector) + r" \.\.\. ok$", stdout, re.M), f"{selector}: named result missing"
+          assert re.search(r"^test result: ok\. 1 passed; 0 failed; 0 ignored", stdout, re.M), f"{selector}: pass/skip summary mismatch"
+          print(f"integration_case={selector} collected=1 passed=1 ignored=0")
+          PY
+          done <<'SELECTORS'
+          printed_words_of_a_photo_survive_noise_in_the_second_read
+          a_confidence_filter_on_the_elements_does_not_change_the_text_of_a_photo
+          a_japanese_scan_takes_the_clearer_of_two_reads
+          SELECTORS
+          test "$expected" = 3
+          printf 'integration_expected=3 integration_passed=3 integration_ignored=0\n'
