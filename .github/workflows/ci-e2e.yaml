@@ -1,49 +1,181 @@
-name: CI E2E
+name: CI E2E Kotlin callback diagnostic
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-6167-kotlin-android-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+  callbacks:
+    name: Kotlin Android callback fixtures
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6167-kotlin-android-diagnostic' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      ORT_VERSION: "1.32.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Require exact candidate and workflow-only overlay
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          product=9a49bb3685021ca10aeb0c8c4a5aa790ce357803
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = cc9e6ee59ac52602f40cdd54ea5c326d4c76f7b6
+          test "$(git show -s --format=%P "$product")" = "66dd17639568d4bf90e368a337aab32cbeb6f74e b71783b72855c557ddb42194af368a8a4edfc42f"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-e2e.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6167-kotlin-diagnostic-thin
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "true"
+          install-args: java
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0"
+          accept-android-sdk-licenses: true
+
+      - uses: xberg-io/actions/setup-gradle@v1
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Run exact Kotlin callback cases and emit bounded failure diagnosis
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6167-kotlin-diagnostic.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          log="$dir/gradle.log"
+          suite=io.xberg.e2e.PluginApiTest
+          rc=0
+          (cd e2e/kotlin_android && timeout --signal=TERM --kill-after=60 100m gradle test --no-daemon --stacktrace --console=plain \
+            --tests "$suite.testRegisterEmbeddingBackendTraitBridge" \
+            --tests "$suite.testRegisterValidatorTraitBridge" \
+            --tests "$suite.testUnregisterEmbeddingBackendAfterRegister" \
+            --tests "$suite.testUnregisterValidatorAfterRegister") > "$log" 2>&1 || rc=$?
+          python3 - "$log" "$rc" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          log_path = Path(sys.argv[1])
+          rc = int(sys.argv[2])
+          text = log_path.read_text(errors="replace")
+          text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+          categories = (
+              ("android_platform_missing", r"android-36[^\n]*(?:not found|failed to find)|Failed to find target with hash string ['\"]android-36"),
+              ("android_build_tools_missing", r"Failed to find Build Tools revision 36\.0\.0|Build Tools 36\.0\.0[^\n]*not found"),
+              ("android_sdk_location_missing", r"SDK location not found|ANDROID_HOME[^\n]*(?:not set|not found)"),
+              ("dependency_resolution", r"Could not (?:resolve|find|get|download)\b|No matching variant of [^\n]+ could be found"),
+              ("jni_load_missing", r"UnsatisfiedLinkError|no xberg_jni in java\.library\.path"),
+              ("no_tests_matched", r"No tests found for given includes|No tests found"),
+              ("kotlin_compile_failure", r"(?m)^e: "),
+              ("java_compile_failure", r"(?m)^.*\berror: (?:cannot find symbol|package .* does not exist|incompatible types)"),
+              ("test_failure", r"There were failing tests|tests failed|Test failed"),
+              ("gradle_task_failure", r"Execution failed for task|FAILURE: Build failed"),
+          )
+          category = next((name for name, pattern in categories if re.search(pattern, text, re.I | re.M)), "tool_exit")
+          raw_tasks = re.findall(r"(?m)^> Task (:[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)*) FAILED$", text)
+          task = "unknown"
+          stage = "gradle_configuration"
+          if raw_tasks:
+              raw = raw_tasks[0]
+              task_leaf = raw.rsplit(":", 1)[-1]
+              task_map = {
+                  "buildHostJni": ("native_binding_build", "native_build"),
+                  "copyHostJni": ("jni_library_staging", "native_stage"),
+                  "test": ("junit_execution", "test_runtime"),
+              }
+              if task_leaf.startswith(("compile", "kapt", "ksp")):
+                  task, stage = "kotlin_or_java_compile", "compile"
+              else:
+                  task, stage = task_map.get(task_leaf, ("other_gradle_task", "gradle_task"))
+          elif category in {"android_platform_missing", "android_build_tools_missing", "android_sdk_location_missing"}:
+              stage = "android_sdk_configuration"
+          known_exception_classes = {
+              "org.gradle.api.GradleException": "gradle_exception",
+              "org.gradle.api.tasks.TaskExecutionException": "task_execution_exception",
+              "org.gradle.internal.exceptions.LocationAwareException": "gradle_location_exception",
+              "org.gradle.api.artifacts.ResolveException": "dependency_resolution_exception",
+              "org.gradle.workers.internal.DefaultWorkerExecutor$WorkExecutionException": "worker_execution_exception",
+              "org.jetbrains.kotlin.gradle.tasks.CompilationErrorException": "kotlin_compilation_exception",
+              "com.android.builder.errors.EvalIssueException": "android_configuration_exception",
+              "java.io.IOException": "io_exception",
+              "java.lang.IllegalStateException": "illegal_state_exception",
+              "java.lang.NoClassDefFoundError": "class_definition_missing",
+              "java.lang.UnsatisfiedLinkError": "jni_link_missing",
+          }
+          exception = "none"
+          for match in re.finditer(r"(?m)^\s*(?:Caused by:\s*)?([A-Za-z_$][A-Za-z0-9_$.]*(?:Exception|Error))(?::|$)", text):
+              if match.group(1) in known_exception_classes:
+                  exception = known_exception_classes[match.group(1)]
+                  break
+          failure_code = category
+          if rc == 0:
+              print("language=kotlin-android exit=0 stage=completed task=none failure_code=none exception=none")
+          else:
+              print(f"language=kotlin-android exit={rc} stage={stage} task={task} failure_code={failure_code} exception={exception}")
+          PY
+          if [[ "$rc" != 0 ]]; then
+            exit "$rc"
+          fi
+          python3 - <<'PY'
+          import re
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          root = Path("e2e/kotlin_android/build/test-results")
+          reports = sorted(root.glob("**/TEST-io.xberg.e2e.PluginApiTest.xml"))
+          wanted = {
+              "testRegisterEmbeddingBackendTraitBridge",
+              "testRegisterValidatorTraitBridge",
+              "testUnregisterEmbeddingBackendAfterRegister",
+              "testUnregisterValidatorAfterRegister",
+          }
+          if len(reports) != 1:
+              raise SystemExit(f"Expected one Kotlin callback XML report, got {len(reports)}")
+          cases = ET.parse(reports[0]).findall("./testcase")
+          names = {case.attrib["name"].removesuffix("()") for case in cases}
+          passed = all(not any(case.find(kind) is not None for kind in ("failure", "error", "skipped")) for case in cases)
+          if len(cases) != 4 or names != wanted or not passed:
+              raise SystemExit("Kotlin callback XML did not contain exactly four passed, non-skipped cases")
+          print("language=kotlin-android registration_cases=2 teardown_cases=2 passed=4 skipped=0")
+          PY
