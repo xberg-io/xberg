@@ -1,49 +1,462 @@
-name: CI E2E
+name: Proof - #5806 Node x86 E2E
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_sha:
+        description: Signed proof commit SHA; must match the checked-out proof
+        required: true
+        type: string
+      proof_tree:
+        description: Committed tree SHA; must match the checked-out proof
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-6170-node-contract-diagnostics-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EXPECTED_PRODUCT_SHA: bb539a4ab5c169c1ea343456867ef1d8eb94edda
+  EXPECTED_PRODUCT_TREE: 5c72d127b4fe4931c93a963a3e92826ca8d4dc2f
+  EXPECTED_PROOF_SHA: ${{ inputs.proof_sha }}
+  EXPECTED_PROOF_TREE: ${{ inputs.proof_tree }}
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_RELEASE_LTO: fat
+  RUST_BACKTRACE: "0"
+  RUST_MIN_STACK: 16777216
+  ORT_VERSION: "1.32.0"
+
 jobs:
-  execute:
+  guard:
+    name: Verify proof ref and tree
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6170-node-contract-diagnostics' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+      tree: ${{ steps.verify.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Verify the exact dispatch
+        id: verify
+        shell: bash
+        env:
+          DISPATCH_SHA: ${{ inputs.proof_sha }}
+          DISPATCH_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "xberg-io/xberg" ]]
+          [[ "$GITHUB_REF" == "refs/heads/proof/6170-node-contract-diagnostics" ]]
+          [[ "$EXPECTED_PROOF_SHA" =~ ^[0-9a-f]+$ ]]
+          [[ ${#EXPECTED_PROOF_SHA} -eq 40 ]]
+          [[ "$EXPECTED_PROOF_TREE" =~ ^[0-9a-f]+$ ]]
+          [[ ${#EXPECTED_PROOF_TREE} -eq 40 ]]
+          [[ "$EXPECTED_PRODUCT_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" == "$EXPECTED_PROOF_SHA" ]]
+          [[ "$DISPATCH_SHA" == "$EXPECTED_PROOF_SHA" ]]
+          [[ "$DISPATCH_TREE" == "$EXPECTED_PROOF_TREE" ]]
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_PROOF_SHA" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$EXPECTED_PROOF_TREE" ]]
+          [[ "$(git show --no-patch --format=%P HEAD)" == "$EXPECTED_PRODUCT_SHA" ]]
+          [[ "$(git rev-parse "$EXPECTED_PRODUCT_SHA^{tree}")" == "$EXPECTED_PRODUCT_TREE" ]]
+          [[ "$(git rev-parse HEAD:test_documents)" == 282d40f5128dbb4de5153a3500a878fdba7d9a8f ]]
+          [[ "$(git -C test_documents rev-parse HEAD)" == 282d40f5128dbb4de5153a3500a878fdba7d9a8f ]]
+          [[ "$(git diff --name-only "$EXPECTED_PRODUCT_SHA" HEAD)" == .github/workflows/ci-e2e.yaml ]]
+          [[ "$(uname -m)" == x86_64 ]]
+          printf 'sha=%s\n' "$EXPECTED_PROOF_SHA" >> "$GITHUB_OUTPUT"
+          printf 'tree=%s\n' "$EXPECTED_PROOF_TREE" >> "$GITHUB_OUTPUT"
+
+  build-ffi-x86:
+    name: Build same-source x86 FFI
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    outputs:
+      ffi_source_hash: ${{ steps.ffi-hash.outputs.value }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Recheck proof checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_PROOF_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
+
+      - name: Compute FFI source hash
+        id: ffi-hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash=$(find \
+            Cargo.toml Cargo.lock rust-toolchain.toml \
+            vendored \
+            crates/xberg \
+            crates/xberg-ffi \
+            crates/xberg-cli \
+            crates/xberg-tesseract \
+            crates/xberg-paddle-ocr \
+            -type f \
+            \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \
+               -o -name 'build.rs' -o -name '*.h' -o -name '*.c' \
+               -o -name '*.pc' -o -name 'rust-toolchain.toml' \) \
+            2>/dev/null | LC_ALL=C sort | xargs sha256sum 2>/dev/null | sha256sum | cut -d' ' -f1)
+          [[ "$hash" =~ ^[0-9a-f]+$ ]]
+          [[ ${#hash} -eq 64 ]]
+          printf 'value=%s\n' "$hash" >> "$GITHUB_OUTPUT"
+          printf 'ffi_source_hash=%s\n' "$hash"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5806-ffi-x86_64
+          target: x86_64-unknown-linux-gnu
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Build FFI library
+        uses: xberg-io/actions/build-rust-ffi@v1
+        with:
+          crate-name: xberg-ffi
+
+      - name: Build CLI and generated FFI header
+        uses: xberg-io/actions/build-rust-cli@v1
+        with:
+          package-name: xberg-cli
+          binary-name: xberg
+          extra-cargo-args: --features all
+
+      - name: Write same-source artifact receipt
+        shell: bash
+        env:
+          FFI_SOURCE_HASH: ${{ steps.ffi-hash.outputs.value }}
+        run: |
+          set -euo pipefail
+          artifacts=(
+            target/release/libxberg_ffi.so
+            target/release/xberg
+            crates/xberg-ffi/include/xberg.h
+          )
+          for artifact in "${artifacts[@]}"; do
+            test -s "$artifact"
+          done
+          {
+            printf 'source=%s\ntarget=x86_64-unknown-linux-gnu\nffi_source_hash=%s\n' "$GITHUB_SHA" "$FFI_SOURCE_HASH"
+            sha256sum -- "${artifacts[@]}"
+          } > target/release/xberg-e2e-ffi.receipt
+
+      - name: Upload same-run FFI artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffi-x86_64-6170-node-contract-diagnostics
+          path: |
+            target/release/libxberg_ffi.so
+            target/release/xberg
+            target/release/xberg-e2e-ffi.receipt
+            crates/xberg-ffi/include/xberg.h
+          retention-days: 7
+          if-no-files-found: error
+
+  managed:
+    name: Node E2E (x86_64)
+    needs: [guard, build-ffi-x86]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      FFI_SOURCE_HASH: ${{ needs.build-ffi-x86.outputs.ffi_source_hash }}
+      TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Recheck exact proof and managed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$EXPECTED_PROOF_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
+          while read -r blob file; do
+            test "$(git rev-parse "HEAD:$file")" = "$blob"
+          done <<'PINNED'
+          9550ec27265bebf87a2222bee9cdc3b1f1e3b2bf alef.toml
+          bc500e0af19f856225711830119054fe921b85c2 e2e/node/package.json
+          6d4204e16f8c9a992eda70943fc3dd78c372ad34 e2e/node/tests/contract.test.ts
+          54ecc786dc8d94cef40bd636db323ed88a86c0fc e2e/node/tests/renderer_management.test.ts
+          79ea888ed8a1694eeeee886ce47d3a11e87d6477 e2e/node/tests/test_plugins.test.ts
+          86293d3eb60511615731bc754313d8c7a8579917 crates/xberg-node/loader.cjs
+          8d84b1ddbd30e2c85b2c39af028d9c17da40b119 crates/xberg-node/loader.mjs
+          PINNED
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: e2e-node
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: e2e-node
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "true"
+          install-args: node pnpm
+
+      - uses: xberg-io/actions/install-alef@v1
+        with:
+          version: "1.2.0"
+        env:
+          RUSTFLAGS: ""
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffi-x86_64-6170-node-contract-diagnostics
+          path: ${{ runner.temp }}/ffi-artifacts
+
+      - name: Verify and stage same-run native artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact="$RUNNER_TEMP/ffi-artifacts"
+          receipt="$artifact/target/release/xberg-e2e-ffi.receipt"
+          hash=$(find \
+            Cargo.toml Cargo.lock rust-toolchain.toml vendored crates/xberg crates/xberg-ffi \
+            crates/xberg-cli crates/xberg-tesseract crates/xberg-paddle-ocr -type f \
+            \( -name '*.rs' -o -name Cargo.toml -o -name Cargo.lock -o -name '*.h' -o -name '*.c' \
+               -o -name '*.pc' -o -name rust-toolchain.toml \) \
+            2>/dev/null | LC_ALL=C sort | xargs sha256sum 2>/dev/null | sha256sum | cut -d' ' -f1)
+          test "$hash" = "$FFI_SOURCE_HASH"
+          test "$(head -n3 "$receipt")" = "$(printf 'source=%s\ntarget=x86_64-unknown-linux-gnu\nffi_source_hash=%s' "$EXPECTED_PROOF_SHA" "$hash")"
+          tail -n +4 "$receipt" | diff -u \
+            <(cd "$artifact" && sha256sum -- target/release/libxberg_ffi.so target/release/xberg crates/xberg-ffi/include/xberg.h) -
+          mkdir -p target/release crates/xberg-ffi/include
+          cp "$artifact/target/release/libxberg_ffi.so" "$artifact/target/release/xberg" target/release/
+          cp "$artifact/crates/xberg-ffi/include/xberg.h" crates/xberg-ffi/include/
+          chmod +x target/release/xberg
+          sudo cp target/release/libxberg_ffi.so /usr/local/lib/
+          sudo ldconfig
+          if [[ -n "${ORT_LIB_LOCATION:-}" && -f "$ORT_LIB_LOCATION/libonnxruntime.so.1" ]]; then
+            cp -f "$ORT_LIB_LOCATION"/libonnxruntime.so* target/release/
+          fi
+          printf 'PKG_CONFIG_PATH=%s\nLD_LIBRARY_PATH=%s\n' \
+            "$PWD/crates/xberg-ffi:${PKG_CONFIG_PATH:-}" \
+            "/usr/local/lib:$PWD/target/release:${ORT_LIB_LOCATION:-}:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          printf 'ffi_source_hash=%s checked_native_artifacts=3\n' "$hash"
+
+      - name: Verify the corpus URI response
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e '.objects["pdf/fake_memo.pdf"] == {"sha256":"f54e68281e2018cc3200626aa3cc970c63b4ff2f3afb89a4204207a66f5a2aeb","size":13374}' \
+            test_documents/corpus.lock.json >/dev/null
+          printf '%s  %s\n' f54e68281e2018cc3200626aa3cc970c63b4ff2f3afb89a4204207a66f5a2aeb \
+            test_documents/pdf/fake_memo.pdf | sha256sum --check
+
+          reference=5c970b36c96f043f2be2ffe4f02746075e7b9210536130128f53e8d62894eb1a
+          jq -e --arg sha "$reference" '.objects["pdf/sample_contract.pdf"] == {"sha256":$sha,"size":49647}' test_documents/corpus.lock.json >/dev/null
+          printf '%s  %s\n' "$reference" test_documents/pdf/sample_contract.pdf | sha256sum --check
+
+      - name: Install Node workspace dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm install --no-frozen-lockfile
+          pnpm bin >> "$GITHUB_PATH"
+
+      - name: Qualify the exact stock Node suite and the named witnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          receipts=$(mktemp -d "$RUNNER_TEMP/node-x86.XXXXXX")
+          trap 'rm -rf -- "$receipts"' EXIT
+          tool_version="$(alef --version)"
+          test "${tool_version%%$'\n'*}" = 'alef 1.2.0'
+          binding=crates/xberg-node/xberg-node.linux-x64-gnu.node
+          test ! -e "$binding"
+          stock_exit=0
+          mise run node:e2e > "$receipts/stock.log" 2>&1 || stock_exit=$?
+          stock_gate=0
+          python3 - "$receipts/stock.log" "$stock_exit" <<'STOCK' || stock_gate=$?
+          import collections
+          import re
+          import sys
+          from pathlib import Path
+
+          path, status = sys.argv[1:]
+          raw = Path(path).read_text(errors="replace")
+          output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
+          lines = [line.removeprefix("[node] ").strip() for line in output.splitlines() if line.startswith("[node] ")]
+          suites = {
+              "batch": 9, "code": 1, "contract": 51, "embedding_backend_management": 2,
+              "engine_cache": 1, "error": 10, "extract": 3, "format_specific": 22,
+              "ocr_backend_management": 5, "pdf": 4, "plugin_api": 11, "post_processor_management": 2,
+              "registry": 6, "renderer_management": 1, "reranker_backend_management": 2, "smoke": 9,
+              "summarization": 1, "test_plugins": 9, "tokenizer_backend_management": 2, "url": 6,
+              "validator_management": 2,
+          }
+          expected = collections.Counter(suites.items())
+          parsed = collections.Counter()
+          for line in lines:
+              match = re.fullmatch(r"✓\s+tests/([a-z_]+)\.test\.ts\s+\((\d+) tests?\)(?:\s+.*)?", line)
+              if match:
+                  parsed[(match[1], int(match[2]))] += 1
+          file_summary = [line for line in lines if line.startswith("Test Files ")]
+          test_summary = [line for line in lines if re.match(r"^Tests\s", line)]
+          files_ok = len(file_summary) == 1 and re.fullmatch(r"Test Files\s+21 passed \(21\)", file_summary[0])
+          tests_ok = len(test_summary) == 1 and re.fullmatch(r"Tests\s+159 passed \(159\)", test_summary[0])
+          parse_codes = len(re.findall(r"\[PARSE_ERROR\]", output))
+          print(f"node_exit={status} passed_suites={sum(parsed.values())} "
+                f"contract_51_passed={int(parsed[('contract', 51)] == 1)} full_summary={int(bool(files_ok and tests_ok))} "
+                f"parse_errors={parse_codes}")
+          if not (status == "0" and parsed == expected and files_ok and tests_ok and parse_codes == 0):
+              missing = sorted((expected - parsed).elements())
+              print(f"missing_suite_receipts={missing}")
+              raise SystemExit("Full stock Node E2E did not qualify")
+          STOCK
+
+          test -s "$binding"
+          binding_hash=$(sha256sum -- "$binding" | cut -d' ' -f1)
+          printf 'node_napi_addon_sha256=%s\n' "$binding_hash"
+          contract_exit=0
+          (
+            cd e2e/node || exit 1
+            test "$(node --input-type=module -e 'console.log(new URL(import.meta.resolve("@xberg-io/xberg")).pathname)')" = "$GITHUB_WORKSPACE/crates/xberg-node/loader.mjs" || exit 1
+            export CRAWLBERG_ALLOW_PRIVATE_NETWORK=true
+            pnpm test tests/contract.test.ts --reporter=json --outputFile.json="$receipts/contract.json"
+          ) > "$receipts/contract.log" 2>&1 || contract_exit=$?
+          contract_gate=0
+          python3 - "$receipts/contract.json" "$receipts/contract.log" "$contract_exit" <<'CONTRACT' || contract_gate=$?
+          import collections
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          report, log = map(Path, sys.argv[1:3])
+          status = int(sys.argv[3])
+          patterns = (
+              ("module_resolution", r"Cannot find (?:module|package)|Failed to resolve import"),
+              ("export_resolution", r"does not (?:provide|contain) an export|no matching export"),
+              ("module_syntax", r"PARSE_ERROR|SyntaxError|Parse failure"),
+              ("native_load", r"ERR_DLOPEN_FAILED|Cannot load native binding"),
+              ("fixture_io", r"ENOENT|no such file|Failed to read"),
+              ("http_timeout", r"timeout|timed out|fetch failed"),
+              ("assertion", r"AssertionError|expected .+ to"),
+              ("javascript_error", r"TypeError|ReferenceError"),
+          )
+          def category(text):
+              return next((label for label, pattern in patterns if re.search(pattern, text, re.I)), "other")
+          raw = json.loads(report.read_text()) if report.is_file() else {}
+          rows = raw.get("testResults", [])
+          suites = [row for row in rows if Path(row.get("name", "")).parts[-4:] ==
+                    ("e2e", "node", "tests", "contract.test.ts")]
+          assert len(rows) == len(suites), "contract reporter contained an unexpected suite"
+          cases = suites[0].get("assertionResults", []) if len(suites) == 1 else []
+          totals = collections.Counter(case["status"] for case in cases)
+          print(f"contract_exit={status} file_reports={len(suites)} collected={len(cases)} passed={totals['passed']} failed={totals['failed']} pending={totals['pending']} skipped={totals['skipped']}")
+          if not cases:
+              message = suites[0].get("message", "") if suites else ""
+              print(f"contract_load_category={category(message + log.read_text(errors='replace'))}")
+          for ordinal, case in enumerate(cases, 1):
+              if case["status"] != "failed":
+                  continue
+              match = re.match(r"^(api_[a-z0-9_]+):", case.get("title", ""))
+              case_id = match[1] if match else f"case_{ordinal}"
+              print(f"failed_contract_case={case_id} category={category(' '.join(case.get('failureMessages', [])))}")
+          if status != 0 or len(suites) != 1 or len(cases) != 51 or totals["passed"] != 51:
+              raise SystemExit(1)
+          CONTRACT
+          focused_exit=0
+          (
+            cd e2e/node || exit 1
+            test "$(node -p 'require.resolve("@xberg-io/xberg")')" = "$GITHUB_WORKSPACE/crates/xberg-node/loader.cjs" || exit 1
+            export CRAWLBERG_ALLOW_PRIVATE_NETWORK=true
+            pnpm test tests/contract.test.ts tests/renderer_management.test.ts tests/test_plugins.test.ts \
+              --testNamePattern='(?:api_(?:classify_chunks_owned|doctor_forced_ocr_with_ocr_disabled|extract_uri|map_url_sitemap|redact_external): |renderers_list: |clears renderers in an isolated process$)' \
+              --reporter=json --outputFile.json="$receipts/named.json"
+          ) > "$receipts/named.log" 2>&1 || focused_exit=$?
+          test "$(sha256sum -- "$binding" | cut -d' ' -f1)" = "$binding_hash"
+          named_gate=0
+          python3 - "$receipts/named.json" "$focused_exit" <<'NAMED' || named_gate=$?
+          import collections
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          path, status = sys.argv[1:]
+          expected = {
+              "contract.test.ts": {
+                  "api_classify_chunks_owned: classify_chunks_owned returns the labels of the model reply on the chunk",
+                  "api_doctor_forced_ocr_with_ocr_disabled: doctor fails a config that forces OCR while OCR is disabled",
+                  "api_extract_uri: Tests URI extraction API",
+                  "api_map_url_sitemap: map_url returns the addresses a sitemap lists, in order",
+                  "api_redact_external: redact_external masks the text an external finding names",
+              },
+              "renderer_management.test.ts": {"renderers_list: List all registered renderers"},
+              "test_plugins.test.ts": {"clears renderers in an isolated process"},
+          }
+          report_path = Path(path)
+          if not report_path.is_file():
+              raise SystemExit(f"focused_node_exit={status} named_report=missing")
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          suites = collections.Counter()
+          passed = collections.Counter()
+          failures = 0
+          wanted = collections.Counter((file, title) for file, titles in expected.items() for title in titles)
+          for suite in report["testResults"]:
+              suite_path = Path(suite["name"])
+              if suite_path.parts[-4:-1] != ("e2e", "node", "tests"):
+                  raise SystemExit("Unexpected suite path in the Node Vitest report")
+              suites[suite_path.name] += 1
+              failures += suite["status"] != "passed"
+              for case in suite["assertionResults"]:
+                  if case["status"] == "passed":
+                      passed[(suite_path.name, case["title"])] += 1
+                  elif case["status"] not in {"pending", "skipped"}:
+                      failures += 1
+          source = Path("e2e/node/tests/contract.test.ts").read_text(encoding="utf-8")
+          imports = re.findall(r'import\s*\{([^}]+)\}\s*from\s*"@xberg-io/xberg"', source)
+          names = ("ChunkClassificationConfig", "ExtractionConfig", "UrlExtractionConfig", "RedactionConfig")
+          specifiers = [re.sub(r"\s+", " ", entry.strip()) for block in imports for entry in block.split(",")]
+          type_only = all(specifiers.count(f"type {name}") == 1 and name not in specifiers for name in names)
+          print(f"focused_node_exit={status} suites={sum(suites.values())} passed={sum(passed.values())} "
+                f"failed={failures} four_type_only_imports={int(type_only)}")
+          for file, title in sorted(wanted):
+              print(f"node_case={file}::{title} passed={passed[(file, title)]}")
+          if not (status == "0" and suites == collections.Counter(expected.keys()) and passed == wanted
+                  and failures == 0 and type_only):
+              raise SystemExit("Required exact Node contract and isolated renderer cases did not qualify")
+          NAMED
+          test "$stock_gate" = 0 && test "$contract_gate" = 0 && test "$named_gate" = 0
