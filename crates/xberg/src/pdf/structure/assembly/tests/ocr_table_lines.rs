@@ -1667,6 +1667,59 @@ fn block_in_box(lines: &[&str]) -> PdfParagraph {
     paragraph
 }
 
+#[test]
+fn adjacent_layout_rows_claim_only_the_line_at_their_shared_horizontal_positions() {
+    use crate::types::tables::LayoutOcrWord;
+
+    let text = "North 21 South 21";
+    let positioned = |text, x, y| LayoutOcrWord {
+        text,
+        bounds: crate::types::BoundingBox {
+            x0: x,
+            y0: y,
+            x1: x + 20.0,
+            y1: y + 3.0,
+        },
+    };
+    let mut table = layout_table();
+    table.cells = vec![vec!["North".into(), "21".into()], vec!["South".into(), "21".into()]];
+    let record = Arc::make_mut(table.ocr_read.0.as_mut().unwrap());
+    record.layout_words = Some(vec![
+        vec![
+            positioned("North".into(), 60.0, 781.0),
+            positioned("21".into(), 90.0, 781.0),
+        ],
+        vec![
+            positioned("South".into(), 120.0, 776.0),
+            positioned("21".into(), 150.0, 776.0),
+        ],
+    ]);
+
+    let mut shared_line = block_in_box(&[text]);
+    let segment = &mut shared_line.lines[0].segments[0];
+    segment.y = 775.0;
+    segment.height = 10.0;
+    shared_line.block_bbox = Some((40.0, 775.0, 560.0, 785.0));
+
+    let mut unrelated = block_in_box(&[text]);
+    let segment = &mut unrelated.lines[0].segments[0];
+    segment.y = 760.0;
+    segment.height = 5.0;
+    unrelated.lines[0].baseline_y = Some(760.0);
+    unrelated.block_bbox = Some((40.0, 760.0, 560.0, 765.0));
+
+    assert_eq!(
+        text_beside(vec![shared_line.clone(), unrelated], std::slice::from_ref(&table)),
+        text,
+        "the distant copy stays after the positioned line leaves"
+    );
+    assert_eq!(
+        text_beside(vec![shared_line.clone(), shared_line], &[table]),
+        format!("{text} {text}"),
+        "two body lines cannot both claim the same source occurrences"
+    );
+}
+
 const CREW: &[&[&str]] = &[
     &["Family\nname", "Start\ntime", "Finish\ntime", "Pay"],
     &["Lindqvist", "6:00", "14:00", "< 21.0"],
