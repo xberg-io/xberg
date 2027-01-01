@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use lopdf::{Document, Object, dictionary};
 use xberg::{ExtractedDocument, ExtractionConfig};
 
@@ -66,6 +69,7 @@ fn assert_mixed_tables(
     native: &ExtractedDocument,
     forced: &ExtractedDocument,
     native_text_read: bool,
+    mixed_scan_id: Option<&str>,
 ) {
     let pages = &actual.pages;
     let last = pages.len() - 1;
@@ -92,8 +96,20 @@ fn assert_mixed_tables(
         } else {
             assert_eq!(page.content, reference.content);
         }
-        assert_eq!(super::page_tables_json(page), super::page_tables_json(reference));
-        expected.extend(reference.tables.iter().map(|table| table.as_ref()));
+        let mut expected_page_tables = reference.tables.clone();
+        if let Some(id) = mixed_scan_id.filter(|_| index == last) {
+            let [table] = page.tables.as_slice() else {
+                panic!("expected one table on the replaced page");
+            };
+            assert_eq!(table.table_id.as_deref(), Some(id), "mixed document's scanned table ID");
+            // The full OCR control can assign a different document-local number to the same table. ~keep
+            Arc::make_mut(&mut expected_page_tables[0]).table_id = Some(id.to_owned());
+        }
+        assert_eq!(
+            super::page_tables_json(page),
+            serde_json::to_value(&expected_page_tables).unwrap()
+        );
+        expected.extend(expected_page_tables);
     }
     super::plain_contract::assert_page_ranges(actual);
     super::plain_contract::assert_page_ranges(forced);
@@ -105,9 +121,15 @@ fn assert_mixed_tables(
         pages[last].content, source[last].content,
         "the raster page was replaced"
     );
+    if mixed_scan_id.is_some() {
+        let mut ids = HashSet::new();
+        for id in actual.tables.iter().filter_map(|table| table.table_id.as_deref()) {
+            assert!(ids.insert(id), "duplicate table ID in the mixed document: {id}");
+        }
+    }
 }
 
-async fn check_mixed_tables(native_pages: &[u8], stamp: bool, force_scan: bool) {
+async fn check_mixed_tables(native_pages: &[u8], stamp: bool, force_scan: bool, mixed_scan_id: Option<&str>) {
     let models = tempfile::tempdir().unwrap();
     let mut config = super::plain_config(models.path());
     let native_count = Document::load_mem(native_pages).unwrap().get_pages().len();
@@ -149,17 +171,17 @@ async fn check_mixed_tables(native_pages: &[u8], stamp: bool, force_scan: bool) 
         };
     }
     let actual = read(&bytes, &config).await;
-    assert_mixed_tables(&actual, &native, &forced, stamp && !force_scan);
+    assert_mixed_tables(&actual, &native, &forced, stamp && !force_scan, mixed_scan_id);
 }
 
 #[tokio::test]
 async fn automatic_all_pages_keeps_native_tables_and_replaces_the_stamped_scan() {
-    check_mixed_tables(&super::undecodable_glyph_page(true), true, false).await;
+    check_mixed_tables(&super::undecodable_glyph_page(true), true, false, None).await;
 }
 
 #[tokio::test]
 async fn forced_page_ocr_attaches_only_the_replaced_pages_tables() {
-    check_mixed_tables(&super::excerpt(&[super::SOURCE_PAGE]), false, true).await;
+    check_mixed_tables(&super::excerpt(&[super::SOURCE_PAGE]), false, true, Some("table-1")).await;
 }
 
 #[tokio::test]
@@ -168,6 +190,7 @@ async fn detected_scanned_page_attaches_ocr_tables_and_keeps_native_tables() {
         &super::excerpt(&[super::SOURCE_PAGE - 1, super::SOURCE_PAGE]),
         false,
         false,
+        Some("table-1"),
     )
     .await;
 }
