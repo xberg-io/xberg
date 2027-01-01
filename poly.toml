@@ -1411,7 +1411,7 @@ file_safety = { exclude = [
   { name = "file-safety" },
   # ~keep alef writes each of these as one file above 500 KiB and has no split option, so they
   # get every check except added_large_files. The case check compares only the files of its own job,
-  # so it has a job that also sees their neighbours.
+  # so it has a job that sees every path, including folders that differ only in letter case.
   { name = "file-safety-generated", checks = [
     "executables_have_shebangs",
     "merge_conflict",
@@ -1422,11 +1422,10 @@ file_safety = { exclude = [
     "docs-site/src/content/docs/reference/configuration.md",
     "docs-site/src/content/docs/reference/types.md",
   ], exclude = [] },
-  { name = "file-safety-generated-case", checks = [
+  { name = "file-safety-case", checks = [
     "case_conflict",
   ], files = [
-    "crates/xberg-node/*",
-    "docs-site/src/content/docs/reference/*",
+    "**",
   ], exclude = [] },
 ] }
 cargo = true
