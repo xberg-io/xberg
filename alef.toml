@@ -3244,6 +3244,13 @@ languages = [
   "c",
 ]
 
+[crates.e2e.snippets.capabilities]
+dart = ["feature:renderer-callback-snippet"]
+node = ["feature:renderer-callback-snippet"]
+ruby = ["feature:renderer-callback-snippet"]
+rust = ["feature:renderer-callback-snippet"]
+wasm = ["feature:renderer-callback-snippet"]
+
 [crates.e2e.call]
 function = "extract"
 module = "xberg"

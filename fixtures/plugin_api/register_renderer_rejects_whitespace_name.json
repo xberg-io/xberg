@@ -1,0 +1,49 @@
+{
+  "id": "register_renderer_rejects_whitespace_name",
+  "category": "renderer_management",
+  "description": "Reject a renderer whose registry name contains whitespace",
+  "tags": ["renderer", "plugin_management", "trait-bridge", "error"],
+  "call": "register_renderer",
+  "skip": {
+    "languages": ["go", "zig", "kotlin_android", "elixir", "php"],
+    "reason": "Alef 1.2.0 substitutes valid callback names in Go and Zig. Its Kotlin emitter drops the required error-message assertion. The Elixir NIF returns only :error for registration failures, and the PHP E2E emitter has no renderer callback bridge."
+  },
+  "input": {
+    "backend": {
+      "type": "test",
+      "name": "fixture renderer"
+    },
+    "name": "fixture renderer"
+  },
+  "args": [
+    {
+      "name": "renderer",
+      "field": "backend",
+      "arg_type": "test_backend",
+      "trait": "Renderer"
+    }
+  ],
+  "assertions": [
+    {
+      "type": "error",
+      "value": "cannot contain whitespace"
+    }
+  ],
+  "docs": {
+    "topic": "plugin_api",
+    "title": "Reject a renderer name containing whitespace",
+    "description": "Renderer names cannot contain whitespace. Registration rejects an invalid name before initializing the renderer.",
+    "side_effects": "safe",
+    "coverage_exceptions": {
+      "php": {
+        "reason": "The PHP callback bridge does not expose this renderer fixture.",
+        "documentation": "docs-site/src/content/docs/guides/plugins.mdx"
+      },
+      "zig": {
+        "reason": "The generated callback stub replaces the invalid name with a valid one.",
+        "documentation": "docs-site/src/content/docs/guides/plugins.mdx"
+      }
+    }
+  },
+  "requirements": ["feature:renderer-callback-snippet"]
+}

@@ -329,6 +329,8 @@ Validation errors cause extraction to fail. Use validators for critical quality 
 
 ### Registering and Replacing
 
+Plugin names must be nonempty and contain no whitespace. The registry rejects an invalid name before initializing the plugin.
+
 A plugin name can be registered only once in its registry, and registering a name that is already in use is an
 error. This includes the names of built-in plugins, such as the `tesseract` OCR backend and the `markdown` renderer.
 
