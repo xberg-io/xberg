@@ -1,6 +1,6 @@
 use super::{
-    AddedWord, BoxBounds, LineChange, NewLine, ReplacedWord, TableCellLocation, TextLine, line_center_inside,
-    table_bounds,
+    AddedWord, BoxBounds, LineChange, MergeMode, Neighbor, NewLine, ReplacedWord, TableCellLocation, TextLine,
+    line_center_inside, table_bounds,
 };
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::types::extraction::BoundingBox;
@@ -15,8 +15,9 @@ pub(super) fn apply_changes(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    mode: MergeMode,
 ) {
-    apply_element_changes(primary, primary_lines, changes, new_lines);
+    apply_element_changes(primary, primary_lines, changes, new_lines, mode);
     apply_internal_changes(primary, primary_lines, changes, new_lines);
     apply_table_changes(primary, changes);
     let raster = super::raster_size(primary, None);
@@ -228,11 +229,44 @@ fn update_word_lines(
     );
 }
 
+/// Queue each added word behind the first-read word it follows in the changed line, so that the elements
+/// keep the order of the line's text.
+fn queue_added_in_reading_order(
+    change: &LineChange,
+    primary_lines: &[TextLine],
+    before: &mut HashMap<usize, Vec<OcrElement>>,
+    after: &mut HashMap<usize, Vec<OcrElement>>,
+) {
+    let first_read = change.words.iter().find_map(|word| word.element_index);
+    let line = primary_lines[change.line_index].line_element_index.unwrap_or(0);
+    let mut previous = None;
+    for word in &change.words {
+        if word.element_index.is_some() {
+            previous = word.element_index;
+            continue;
+        }
+        let added = change.added_words.iter();
+        let Some(added) = added
+            .filter(|added| added.text == word.text)
+            .find(|added| added.bounds == word.bounds)
+        else {
+            continue;
+        };
+        let queue = match (previous, first_read) {
+            (Some(index), _) => after.entry(index),
+            (None, Some(index)) => before.entry(index),
+            (None, None) => after.entry(line),
+        };
+        queue.or_default().push(added.to_ocr_element());
+    }
+}
+
 fn apply_element_changes(
     primary: &mut ExtractedDocument,
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    mode: MergeMode,
 ) {
     let mut line_updates: HashMap<usize, (String, BoxBounds)> = HashMap::new();
     let mut word_updates: HashMap<usize, &ReplacedWord> = HashMap::new();
@@ -249,6 +283,10 @@ fn apply_element_changes(
     let mut before: HashMap<usize, Vec<OcrElement>> = HashMap::new();
     let mut after: HashMap<usize, Vec<OcrElement>> = HashMap::new();
     for change in changes {
+        if mode == MergeMode::AddOnly {
+            queue_added_in_reading_order(change, primary_lines, &mut before, &mut after);
+            continue;
+        }
         let original_words: Vec<(usize, f64)> = primary_lines[change.line_index]
             .words
             .iter()
@@ -272,7 +310,11 @@ fn apply_element_changes(
             }
         }
     }
-    queue_new_line_elements(primary_lines, new_lines, &mut before, &mut after);
+    let end = primary.ocr_elements.len();
+    match mode {
+        MergeMode::Replace => queue_new_line_elements(primary_lines, new_lines, &mut before, &mut after),
+        MergeMode::AddOnly => queue_new_lines_in_reading_order(primary_lines, new_lines, end, &mut before, &mut after),
+    }
     let elements = std::mem::take(&mut primary.ocr_elements);
     let mut rebuilt = Vec::with_capacity(elements.len() + changes.len());
     for (index, mut element) in elements.into_iter().enumerate() {
@@ -297,6 +339,48 @@ fn apply_element_changes(
         rebuilt.append(&mut remaining);
     }
     primary.ocr_elements = rebuilt;
+}
+
+/// Queue the elements of each new line where its text goes: beside the nearer of the lines around it, else
+/// beside the one it has, else at the end of the page.
+fn queue_new_lines_in_reading_order(
+    primary_lines: &[TextLine],
+    new_lines: &[NewLine],
+    end: usize,
+    before: &mut HashMap<usize, Vec<OcrElement>>,
+    after: &mut HashMap<usize, Vec<OcrElement>>,
+) {
+    // A new line precedes the words added at the start of the line it is put before. ~keep
+    let mut leading: HashMap<usize, Vec<OcrElement>> = HashMap::new();
+    let mut queue = |nearer, previous: Option<usize>, next: Option<usize>, elements: Vec<OcrElement>| {
+        let previous = previous.filter(|_| nearer != Some(Neighbor::Next) || next.is_none());
+        let queue = match (previous, next) {
+            (Some(index), _) => after.entry(index),
+            (None, Some(index)) => leading.entry(index),
+            (None, None) => after.entry(end.saturating_sub(1)),
+        };
+        queue.or_default().extend(elements);
+    };
+    for new_line in new_lines {
+        let previous = new_line.after_line.map(|index| &primary_lines[index]);
+        let next = new_line.before_line.map(|index| &primary_lines[index]);
+        queue(
+            new_line.nearer,
+            previous.and_then(|line| line.line_element_index),
+            next.and_then(|line| line.line_element_index),
+            vec![line_ocr_element(new_line)],
+        );
+        queue(
+            new_line.nearer,
+            previous.and_then(|line| line.words.iter().filter_map(|word| word.element_index).max()),
+            next.and_then(|line| line.words.iter().filter_map(|word| word.element_index).min()),
+            new_line.words.iter().map(AddedWord::to_ocr_element).collect(),
+        );
+    }
+    for (index, mut elements) in leading {
+        elements.extend(before.remove(&index).unwrap_or_default());
+        before.insert(index, elements);
+    }
 }
 
 fn queue_new_line_elements(
@@ -556,6 +640,7 @@ fn with_missing_lines<'a>(
             words: change.added_words.clone(),
             after_line: (0..change.line_index).rev().find(|line| holds(*line)),
             before_line: (change.line_index + 1..primary_lines.len()).find(|line| holds(*line)),
+            nearer: None,
         });
     }
     if let Cow::Owned(all) = &mut lines {
@@ -658,7 +743,7 @@ fn element_bounds_of(element: &InternalElement) -> Option<BoxBounds> {
     })
 }
 
-fn gap_within_or_outside(inner: &BoxBounds, outer: &BoxBounds) -> f64 {
+pub(super) fn gap_within_or_outside(inner: &BoxBounds, outer: &BoxBounds) -> f64 {
     let horizontal = (outer.left - inner.right).max(inner.left - outer.right).max(0.0);
     let vertical = (outer.top - inner.bottom).max(inner.top - outer.bottom).max(0.0);
     horizontal * horizontal + vertical * vertical
@@ -677,11 +762,15 @@ fn choose_anchor(
     doc: &InternalDocument,
     after: Option<LineAnchor>,
     before: Option<LineAnchor>,
-    bounds: &BoxBounds,
+    new_line: &NewLine,
 ) -> Option<InsertionAnchor> {
     match (after, before) {
         (Some(after), Some(before)) => {
-            if anchor_distance(doc, before, bounds) < anchor_distance(doc, after, bounds) {
+            let next_is_nearer = new_line.nearer.map_or_else(
+                || anchor_distance(doc, before, &new_line.bounds) < anchor_distance(doc, after, &new_line.bounds),
+                |nearer| nearer == Neighbor::Next,
+            );
+            if next_is_nearer {
                 Some(InsertionAnchor::Before(before))
             } else {
                 Some(InsertionAnchor::After(after))
@@ -835,7 +924,7 @@ fn resolve_insertion_target(
     let before = new_line
         .before_line
         .and_then(|line_index| resolve_line_anchor(doc, primary_lines, changes, line_index));
-    match choose_anchor(doc, after, before, &new_line.bounds) {
+    match choose_anchor(doc, after, before, new_line) {
         Some(InsertionAnchor::After(anchor)) if anchor.line_count > 1 => InsertionTarget::Inside {
             element_index: anchor.element_index,
             line_offset: anchor.line_offset + 1,
@@ -994,7 +1083,11 @@ fn update_content_text(
                 lines.iter().position(|line| line.trim_end() == expected)
             })
         });
-        let position = after.or(before).unwrap_or(lines.len());
+        let position = match new_line.nearer {
+            Some(Neighbor::Next) => before.or(after),
+            _ => after.or(before),
+        };
+        let position = position.unwrap_or(lines.len());
         let position = table_blocks
             .iter()
             .find(|block| block.start < position && position < block.end)
