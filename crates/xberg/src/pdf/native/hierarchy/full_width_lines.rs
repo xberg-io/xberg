@@ -199,8 +199,15 @@ pub(super) fn keep_wrapped_cells_whole(spans: &mut Vec<TextSpan>) {
             for index in rows[1].iter().filter_map(|piece| place(piece)) {
                 next.push(index);
                 // The marks of a piece stand right behind it, off the baseline of the row. ~keep
-                let marks = (index + 1..spans.len()).take_while(|&mark| is_mark_of(&spans[mark], &spans[index]));
-                next.extend(marks);
+                // Each mark is set at the one before it, so a row of marks can reach far past the letter. ~keep
+                let mut end = spans[index].bbox.right();
+                for mark in index + 1..spans.len() {
+                    if !is_mark_of(&spans[mark], &spans[index], end) {
+                        break;
+                    }
+                    end = end.max(spans[mark].bbox.right());
+                    next.push(mark);
+                }
             }
             next.sort_unstable();
             next.dedup();
@@ -228,13 +235,14 @@ pub(super) fn keep_wrapped_cells_whole(spans: &mut Vec<TextSpan>) {
     }
 }
 
-/// Whether `mark` is set smaller than `letter`, off its baseline and near its end.
-fn is_mark_of(mark: &TextSpan, letter: &TextSpan) -> bool {
+/// Whether `mark` is set smaller than `letter`, off its baseline, and near `end`, where the letter and its other
+/// marks end.
+fn is_mark_of(mark: &TextSpan, letter: &TextSpan, end: f32) -> bool {
     let shift = mark.reading_order_y() - letter.reading_order_y();
     let size = letter.font_size;
     mark.font_size < size * MAX_MARK_SIZE_RATIO
         && shift.abs() <= size * MAX_MARK_SHIFT_EM
-        && (letter.bbox.x..=letter.bbox.right() + size * MAX_LINE_PIECE_GAP_EM).contains(&mark.bbox.x)
+        && (letter.bbox.x..=end + size * MAX_LINE_PIECE_GAP_EM).contains(&mark.bbox.x)
 }
 
 /// Whether `next` carries on a labeled cell of `row` that ends before `right`, where the next cell of `row` starts.
@@ -756,6 +764,7 @@ mod tests {
             span("variable", 126.0, 488.0, 40.0, SIZE),
             span("2", 166.0, 483.0, 5.0, 8.0),
             span("k", 171.0, 483.0, 5.0, 8.0),
+            span("j", 176.0, 483.0, 5.0, 8.0),
             span("Another paragraph", 72.0, 460.0, 90.0, SIZE),
         ];
         keep_wrapped_cells_whole(&mut spans);
@@ -767,6 +776,7 @@ mod tests {
                 "variable",
                 "2",
                 "k",
+                "j",
                 "but not:",
                 "pressure per unit",
                 "Another paragraph",
