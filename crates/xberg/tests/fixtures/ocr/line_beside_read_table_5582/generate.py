@@ -131,3 +131,19 @@ write("same_head_stacked.pdf", stacked, [(58, 735, UPPER), (58, 370, LOWER), (58
 left = table([row[:3] for row in [HEAD, *ROWS]], 700, width=75)
 right = table([row[:3] for row in twin], 700, width=75, left=340)
 write("side_same_head.pdf", [TITLE, *left, *right, NOTE], [(340, 735, UPPER), (58, 290, LOWER)])
+# Three tables with one first row. OCR reads the middle one cell by cell.
+third = [
+    HEAD,
+    ["Ashby", "Quartz", "1:10", "2:20", "3.3"],
+    ["Bexley", "Onyx", "4:40", "5:50", "6.6"],
+    ["Corwen", "Jade", "7:15", "8:25", "9.9"],
+]
+three = [TITLE, *table([HEAD, *ROWS[:3]], 715, step=18), *table(twin[:4], 575, step=18)]
+write("three_stacked.pdf", [*three, *table(third, 435, step=18), NOTE], [(58, 620, UPPER), (58, 480, LOWER)])
+few = [HEAD[:3], *[list(row) for row in zip(VESSELS[:5], CARGOES[:5], BRIDGES[:5], strict=True)]]
+upper_table = table([row[:3] for row in [HEAD, *ROWS[:6]]], 700)
+write("same_head3_second_cells.pdf", [TITLE, *upper_table, *table(few, 380), NOTE], [(58, 405, UPPER), (58, 80, LOWER)])
+# A painted line with the words of the header row stands above a table.
+caption = (58, 748, 10, " ".join(HEAD))
+under = table([HEAD, *ROWS[:3]], 690, step=18)
+write("one_head_words_read.pdf", [TITLE, caption, *under, NOTE], [(58, 722, UPPER), (58, 560, LOWER)])

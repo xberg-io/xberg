@@ -52,9 +52,14 @@ async fn assert_order(case: &str, pdf: &[u8], parts: &[&str]) {
 
 /// Extract `pdf` to Plain text without a document tree, which follows the order of the page, and check the parts.
 async fn assert_plain_order(case: &str, pdf: &[u8], parts: &[&str]) {
+    assert_text_order(case, pdf, OutputFormat::Plain, parts).await;
+}
+
+/// Extract `pdf` to `output_format` without a document tree and check that each part prints once, in this order.
+async fn assert_text_order(case: &str, pdf: &[u8], output_format: OutputFormat, parts: &[&str]) {
     let config = ExtractionConfig {
         use_cache: false,
-        output_format: OutputFormat::Plain,
+        output_format: output_format.clone(),
         ..Default::default()
     };
     let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
@@ -66,7 +71,7 @@ async fn assert_plain_order(case: &str, pdf: &[u8], parts: &[&str]) {
         .collect();
     assert!(
         places.iter().all(|places| places.len() == 1) && places.is_sorted(),
-        "{case}, Plain without a tree: {parts:?} are at {places:?} in {text}"
+        "{case}, {output_format:?} without a tree: {parts:?} are at {places:?} in {text}"
     );
 }
 
@@ -92,11 +97,11 @@ async fn typed_lines_on_both_sides_of_a_table_print_there() {
 
 #[tokio::test]
 async fn a_typed_line_between_two_tables_prints_between_them() {
-    // With some features the document holds the second table before the first one, so the test does not fix the
-    // place of the second table. ~keep
+    // With some features the document holds the second table before the first one. The page still prints the tables
+    // from the top. ~keep
     let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/two_tables.pdf");
-    assert_order("two tables", pdf, &[TITLE, FIRST, LAST, UPPER, LOWER, NOTE]).await;
     let order = [TITLE, FIRST, LAST, UPPER, "Marigold", "Halcyon", LOWER, NOTE];
+    assert_order("two tables", pdf, &order).await;
     assert_plain_order("two tables", pdf, &order).await;
 }
 
@@ -167,6 +172,25 @@ async fn typed_lines_around_tables_with_one_first_row_print_around_each() {
     ];
     assert_order("lines around two", pdf, &parts).await;
     assert_plain_order("lines around two", pdf, &parts).await;
+}
+
+/// OCR reads the middle table cell by cell. The other two print as rows and take their places by rank.
+#[tokio::test]
+async fn typed_lines_around_three_tables_with_one_first_row_print_around_each() {
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/three_stacked.pdf");
+    let parts = [TITLE, "Tanaka", UPPER, "Thornbury", LOWER, "Corwen", NOTE];
+    assert_plain_order("three tables", pdf, &parts).await;
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/same_head3_second_cells.pdf");
+    let parts = [TITLE, "Novak", UPPER, "Marigold", "Kittiwake", LOWER, NOTE];
+    assert_plain_order("second table cell by cell", pdf, &parts).await;
+}
+
+/// A painted line with the words of the header row takes no place of the table.
+#[tokio::test]
+async fn a_typed_line_stays_above_a_table_below_a_line_with_its_header_words() {
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/one_head_words_read.pdf");
+    let parts = [TITLE, UPPER, "| Family", "Tanaka", LOWER, NOTE];
+    assert_text_order("header words", pdf, OutputFormat::Markdown, &parts).await;
 }
 
 /// OCR reads two tables side by side cell by cell, so only the typed lines and the text around them have an order.

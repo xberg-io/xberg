@@ -4,6 +4,7 @@
 //! place: between the lines of the read that are above it and below it.
 
 use super::super::document::{LineAt, LineBox, PageLineBoxes, line_key};
+use std::ops::Range;
 
 /// A native line that the read lacks, with its own box when the layer gives one.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,16 +175,27 @@ pub(in crate::extractors::pdf::ocr) fn place_lines<'a>(
     read: &str,
     missing: &[MissingLine<'a>],
     boxes: Option<&PageLineBoxes>,
+    tables: &[(Range<usize>, Option<LineBox>)],
 ) -> (String, Vec<(usize, &'a str)>) {
     let read_lines: Vec<&str> = read.trim_end().lines().collect();
     let ocr = boxes.map_or(&[][..], |boxes| &boxes.ocr[..]);
     let middle = |place: LineBox| (place.top + place.bottom) / 2.0;
     let mut place_of = boxes_in_order(ocr);
-    let read_centres: Vec<Option<f32>> = read_lines.iter().map(|line| place_of(line).map(middle)).collect();
+    // A row of a table takes no box of the text: the first row stands at the top edge of its table. ~keep
+    let read_centres: Vec<Option<f32>> = read_lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| match tables.iter().find(|(rows, _)| rows.contains(&at)) {
+            Some((rows, top)) => top.filter(|_| rows.start == at).map(middle),
+            None => place_of(line).map(middle),
+        })
+        .collect();
     // The vertical axis points up: a line below `height` has a lower centre. A line above every box of
     // the read precedes all of it, also the read lines that have no box of their own. ~keep
     let index_in_read = |height: f32| {
-        if !ocr.is_empty() && ocr.iter().all(|read| middle(read.bbox) < height) {
+        let tops = tables.iter().filter_map(|&(_, top)| top);
+        let mut places = ocr.iter().map(|read| read.bbox).chain(tops).peekable();
+        if places.peek().is_some() && places.all(|place| middle(place) < height) {
             return Some(0);
         }
         read_centres.iter().position(|y| y.is_some_and(|y| y < height))
@@ -219,7 +231,7 @@ mod tests {
 
     /// The read `text` with every line of `native` that it lacks put in its place.
     fn joined<'a>(text: &str, native: &'a str, boxes: Option<&PageLineBoxes>) -> (String, Vec<(usize, &'a str)>) {
-        place_lines(text, &lines_not_read_in_place(native, boxes), boxes)
+        place_lines(text, &lines_not_read_in_place(native, boxes), boxes, &[])
     }
 
     fn at(line: &str, bottom: f32) -> LineAt {
@@ -474,6 +486,25 @@ mod tests {
         let (text, placed) = joined("above\nbelow", "Figure 2", Some(&boxes));
         assert_eq!(text, "above\nFigure 2\nbelow");
         assert_eq!(placed, vec![(1, "Figure 2")]);
+    }
+
+    #[test]
+    fn a_line_goes_between_two_tables_by_their_top_edges() {
+        let rows = "| Year | North |\n| --- | --- |\n| 1 | 137 |";
+        let read = format!("{rows}\n\n{rows}");
+        let boxes = PageLineBoxes {
+            layer: vec![at("Figure 2", 600.0)],
+            ocr: vec![],
+        };
+        let top = |height: f32| Some(at("", height - 5.0).bbox);
+        let tables = [(0..3, top(700.0)), (4..7, top(500.0))];
+        let missing = lines_not_read_in_place("Figure 2", Some(&boxes));
+        let (_, placed) = place_lines(&read, &missing, Some(&boxes), &tables);
+        assert_eq!(placed, vec![(4, "Figure 2")]);
+        // A table without a box is no place: it neither takes the line nor puts it first. ~keep
+        let tables = [(0..3, None), (4..7, None)];
+        let (_, placed) = place_lines(&read, &missing, Some(&boxes), &tables);
+        assert_eq!(placed, vec![(7, "Figure 2")]);
     }
 
     #[test]
