@@ -1,59 +1,257 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact staged source tree SHA
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-5986-sideways-orientation-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  sideways-orientation:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5986-sideways-orientation-index' && github.event_name == 'workflow_dispatch'
+    name: No-model sideways OCR signal and opt-out
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      EXPECTED_BASE: 240d6220423874b165d5cf20844456b14da56664
+      EXPECTED_BASE_TREE: 0c2c7dfb9db8fd4c4029a59965ccc606ecfca7d9
+      EXPECTED_SOURCE_TREE: 0efbde9513411a50ed2c2663b625916d0cfddd7c
+      EXPECTED_EXECUTION_BLOB: 66e1e88691002cd11ef482b07acedc0e23331b93
+      EXPECTED_ORIENTATION_BLOB: 430e47dc800a211f0444fbc1b4346dd600a0c0d8
+      EXPECTED_TEST_MOD_BLOB: 90591095b84162da3e48764d0f036d4c7eff3b18
+      EXPECTED_TEST_BLOB: 8b17f408c56a148c441b7caf60553e7342404b00
+      EXPECTED_WORKFLOW_BLOB: 93797e9a3192852d2bf28644163b0f52901f8981
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      DISPATCH_PROOF_TREE: ${{ inputs.proof_tree }}
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      CARGO_BUILD_JOBS: "2"
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      HF_HUB_OFFLINE: "1"
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require exact proof ancestry and reconstruct the source tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "xberg-io/xberg" ]]
+          [[ "$GITHUB_REF" == "refs/heads/proof/5986-sideways-orientation-index" ]]
+          [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]
+          [[ "$DISPATCH_PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse 'HEAD^^')" = "$EXPECTED_BASE"
+          test "$(git rev-parse 'HEAD^^^{tree}')" = "$EXPECTED_BASE_TREE"
+          product_sha="$(git rev-parse HEAD^)"
+          test "$(git rev-parse "${product_sha}^{tree}")" = "$EXPECTED_SOURCE_TREE"
+          test "$DISPATCH_PROOF_TREE" = "$EXPECTED_SOURCE_TREE"
+          test "$(git rev-parse "${product_sha}^")" = "$EXPECTED_BASE"
+          test "$(git show -s --format=%P HEAD)" = "$product_sha"
+          test "$(git show -s --format=%P "$product_sha")" = "$EXPECTED_BASE"
+          test "$(git rev-parse "$EXPECTED_BASE:test_documents")" = "$CORPUS"
+
+          diff -u <(cat <<'PATHS'
+          crates/xberg/src/ocr/processor/execution.rs
+          crates/xberg/src/ocr/processor/execution/recognition_orientation.rs
+          crates/xberg/tests/pdf_all_pages_native_preservation_2768.rs
+          crates/xberg/tests/pdf_all_pages_native_preservation_2768/no_rotation_model.rs
+          PATHS
+          ) <(git diff --name-only "$EXPECTED_BASE" "$product_sha")
+          diff -u <(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          PATHS
+          ) <(git diff --name-only "$product_sha" HEAD)
+
+          test "$(git rev-parse "$product_sha:crates/xberg/src/ocr/processor/execution.rs")" = "$EXPECTED_EXECUTION_BLOB"
+          test "$(git rev-parse "$product_sha:crates/xberg/src/ocr/processor/execution/recognition_orientation.rs")" = "$EXPECTED_ORIENTATION_BLOB"
+          test "$(git rev-parse "$product_sha:crates/xberg/tests/pdf_all_pages_native_preservation_2768.rs")" = "$EXPECTED_TEST_MOD_BLOB"
+          test "$(git rev-parse "$product_sha:crates/xberg/tests/pdf_all_pages_native_preservation_2768/no_rotation_model.rs")" = "$EXPECTED_TEST_BLOB"
+
+          source_index="$RUNNER_TEMP/5986-source.index"
+          GIT_INDEX_FILE="$source_index" git read-tree "$EXPECTED_BASE"
+          GIT_INDEX_FILE="$source_index" git update-index --cacheinfo \
+            "100644,$EXPECTED_EXECUTION_BLOB,crates/xberg/src/ocr/processor/execution.rs"
+          GIT_INDEX_FILE="$source_index" git update-index --cacheinfo \
+            "100644,$EXPECTED_ORIENTATION_BLOB,crates/xberg/src/ocr/processor/execution/recognition_orientation.rs"
+          GIT_INDEX_FILE="$source_index" git update-index --cacheinfo \
+            "100644,$EXPECTED_TEST_MOD_BLOB,crates/xberg/tests/pdf_all_pages_native_preservation_2768.rs"
+          GIT_INDEX_FILE="$source_index" git update-index --add --cacheinfo \
+            "100644,$EXPECTED_TEST_BLOB,crates/xberg/tests/pdf_all_pages_native_preservation_2768/no_rotation_model.rs"
+          test "$(GIT_INDEX_FILE="$source_index" git write-tree)" = "$EXPECTED_SOURCE_TREE"
+
+          overlay_index="$RUNNER_TEMP/5986-overlay.index"
+          GIT_INDEX_FILE="$overlay_index" git read-tree HEAD
+          GIT_INDEX_FILE="$overlay_index" git update-index --cacheinfo \
+            "100644,$EXPECTED_WORKFLOW_BLOB,.github/workflows/ci-rust.yaml"
+          test "$(GIT_INDEX_FILE="$overlay_index" git write-tree)" = "$EXPECTED_SOURCE_TREE"
+          printf 'proof_tree=%s product_tree=%s base=%s\n' \
+            "$DISPATCH_PROOF_TREE" "$EXPECTED_SOURCE_TREE" "$EXPECTED_BASE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5986-sideways-orientation
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the pinned Tesseract model profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/5986-tessdata"
+          mkdir "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 "$tessdata/eng.traineddata" |
+            sha256sum --check
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          printf 'TESSDATA_PREFIX=%s\nXBERG_TESSDATA_SYSTEM_PATHS=0\n' "$tessdata" >> "$GITHUB_ENV"
+          printf 'model_sha256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 layout_model_check=passed\n'
+
+      - name: Require the strict no-model red, opt-out pass, and bounded scalar route evidence
+        shell: bash
+        env:
+          XBERG_CI_TESSERACT_ORIENTATION_TRACE: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch="$RUNNER_TEMP/5986-sideways-receipts"
+          mkdir -p "$scratch"
+          features=quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,ort-dynamic,api
+
+          run_case() {
+            local label="$1" selector="$2" expected="$3" status=0
+            local log="$scratch/$label.log"
+            cargo test --locked -p xberg --no-default-features --features "$features" \
+              --test pdf_all_pages_native_preservation_2768 -- --exact --show-output "$selector" \
+              >"$log" 2>&1 || status=$?
+            python3 - "$log" "$status" "$selector" "$expected" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          selector, expected = sys.argv[3:]
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.MULTILINE)
+          matched = re.search(r"^test " + re.escape(selector) + r" \.\.\. (FAILED|ok)$", log, re.MULTILINE)
+          summary = re.search(
+              r"^test result: (FAILED|ok)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored; ([0-9]+) measured; ([0-9]+) filtered out;",
+              log,
+              re.MULTILINE,
+          )
+          good = bool(collected == ["1"] and matched and matched.group(1) == expected and summary)
+          if expected == "FAILED":
+              good = good and status == 101 and summary.group(1) == "FAILED" and summary.group(2) == "0" and summary.group(3) == "1"
+          else:
+              good = good and status == 0 and summary.group(1) == "ok" and summary.group(2) == "1" and summary.group(3) == "0"
+          print(f"case selector={selector} expected={expected} exit={status} collected={','.join(collected) or 'none'} matched={int(bool(matched))}")
+          if not good:
+              raise SystemExit("strict no-model route result did not match its exact gate")
+
+          required = {"page", "model_feature", "model_requested", "turn_only", "psm", "output", "width", "height", "unanimous", "orientation", "retry_peak_bytes", "retry_budget_fits", "call_allowance_attached"}
+          if selector.endswith("heading_table_keeps_all_276_amounts_on_sideways_scans_without_a_rotation_model"):
+              pattern = re.compile(
+                  r"^proof5986 angle=(0|90) mode=(auto|force|scanned_pages) method=Some\((Ocr|Mixed)\) "
+                  r"amounts_matched=([0-9]+)/276 amounts_missing=([0-9]+) amounts_repeated=([0-9]+) "
+                  r"amounts_unexpected=([0-9]+) tables=([0-9]+) exact_grid=(true|false) "
+                  r"page_table_parity=(true|false) warnings=([0-9]+) body_sha=([a-f0-9]{64})$",
+                  re.MULTILINE,
+              )
+              rows = pattern.findall(log)
+              expected_rows = [
+                  ("0", "auto", "Ocr", "276", "0", "0", "0", "1", "true", "true", "0"),
+                  ("0", "force", "Ocr", "276", "0", "0", "0", "1", "true", "true", "0"),
+                  ("0", "scanned_pages", "Mixed", "276", "0", "0", "0", "1", "true", "true", "0"),
+                  ("90", "auto", "Ocr", "237", "39", "0", "0", "0", "false", "false", "1"),
+                  ("90", "force", "Ocr", "237", "39", "0", "0", "0", "false", "false", "1"),
+                  ("90", "scanned_pages", "Mixed", "237", "39", "0", "0", "0", "false", "false", "1"),
+              ]
+              if len(rows) != 6 or [row[:11] for row in rows] != expected_rows:
+                  raise SystemExit("the six exact OCR mode/orientation receipts did not match the pinned RED")
+              if len({row[11] for row in rows[:3]}) != 1 or len({row[11] for row in rows[3:]}) != 1:
+                  raise SystemExit("mode outputs for one raster orientation diverged")
+              event_pattern = re.compile(
+                  r"^proof5986 angle=(0|90) mode=(auto|force|scanned_pages) method=Some\((Ocr|Mixed)\) "
+                  r"amounts_matched=[0-9]+/276 amounts_missing=[0-9]+ amounts_repeated=[0-9]+ "
+                  r"amounts_unexpected=[0-9]+ tables=[0-9]+ exact_grid=(?:true|false) "
+                  r"page_table_parity=(?:true|false) warnings=[0-9]+ body_sha=[a-f0-9]{64}$"
+              )
+              route_signals = []
+              pending = []
+              for line in log.splitlines():
+                  if line.startswith("xberg-tesseract-orientation-signal "):
+                      pending.append(line.removeprefix("xberg-tesseract-orientation-signal "))
+                  if event_pattern.fullmatch(line):
+                      route_signals.append((line, pending))
+                      pending = []
+              if pending or len(route_signals) != 6 or any(not signals for _, signals in route_signals):
+                  raise SystemExit("each exact OCR route receipt must have preceding orientation telemetry")
+              for line, signals in route_signals:
+                  route = event_pattern.fullmatch(line)
+                  angle, mode = route.group(1), route.group(2)
+                  expected_dimensions = ("1276", "1650") if angle == "0" else ("1650", "1276")
+                  parsed = [dict(re.findall(r"([a-z_]+)=([^ ]+)", signal)) for signal in signals]
+                  for signal in parsed:
+                      if required - signal.keys():
+                          raise SystemExit("one or more route-qualified scalar orientation signals are incomplete")
+                      if signal["model_feature"] != "false" or signal["turn_only"] != "false":
+                          raise SystemExit("telemetry did not qualify the no-model, ordinary OCR route")
+                      if signal["page"] != "1" or (signal["width"], signal["height"]) != expected_dimensions:
+                          raise SystemExit("orientation telemetry raster geometry did not match its pinned fixture")
+                      if signal["model_requested"] not in {"true", "false"}:
+                          raise SystemExit("orientation telemetry had an invalid model-request state")
+                      if signal["unanimous"] not in {"true", "false"} or signal["retry_budget_fits"] not in {"true", "false"} or signal["call_allowance_attached"] not in {"true", "false"}:
+                          raise SystemExit("orientation telemetry had an invalid bounded-route state")
+                      if signal["orientation"] not in {"-1", "0", "1", "2", "3"}:
+                          raise SystemExit("Tesseract orientation telemetry contained an unknown enum value")
+                  print(
+                      f"orientation_route angle={angle} mode={mode} signals={len(parsed)} "
+                      f"unanimous={','.join(signal['unanimous'] for signal in parsed)} "
+                      f"orientation={','.join(signal['orientation'] for signal in parsed)} "
+                      f"model_requested={','.join(signal['model_requested'] for signal in parsed)} "
+                      f"retry_budget_fits={','.join(signal['retry_budget_fits'] for signal in parsed)} "
+                      f"call_allowance_attached={','.join(signal['call_allowance_attached'] for signal in parsed)}"
+                  )
+              print("route_receipts upright=3_exact_grid sideways=3_known_red missing=39_each tables=0_each")
+          else:
+              signals = re.findall(r"^xberg-tesseract-orientation-signal (.*)$", log, re.MULTILINE)
+              if not signals:
+                  raise SystemExit("explicit opt-out control did not produce scalar orientation route telemetry")
+              parsed = [dict(re.findall(r"([a-z_]+)=([^ ]+)", signal)) for signal in signals]
+              if any(required - signal.keys() or signal["model_feature"] != "false" for signal in parsed):
+                  raise SystemExit("explicit opt-out scalar route telemetry is incomplete or used a rotation model")
+              print(f"explicit_auto_rotate_false=passed baseline_amounts=237 tables=0 route_signals={len(parsed)}")
+          PY
+          }
+
+          run_case sideways no_rotation_model::heading_table_keeps_all_276_amounts_on_sideways_scans_without_a_rotation_model FAILED
+          run_case opt_out no_rotation_model::explicit_auto_rotate_false_keeps_the_sideways_scan_unrotated ok
+
+      - name: Report diagnostic scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "This proof records only scalar recognition-orientation and route receipts. It does not change OCR behavior or claim a recovery."
