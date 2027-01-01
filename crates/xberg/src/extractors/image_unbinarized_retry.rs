@@ -74,9 +74,11 @@ const GRAIN_SAMPLE_PAIRS: usize = 80_000;
 
 /// Whether this page takes the additive unbinarized read.
 ///
-/// Only the default fast-model preprocessing of a PDF full-page scan is binarized and deskewed.
+/// Only the default fast-model preprocessing is binarized and deskewed. It takes the second read on a
+/// PDF full-page scan, and on a flat digital picture, such as a screenshot, whose pale text the first
+/// read reports as lost to the threshold (#5203).
 /// The best model already reads the contrast-stretched grayscale page, an explicit caller policy
-/// must be respected as written, and a page that is not a known scan keeps its own read.
+/// must be respected as written, and any other page keeps its own read.
 pub(super) fn applies(
     plugins: &crate::plugins::set::PluginSet,
     config: &OcrConfig,
@@ -84,7 +86,7 @@ pub(super) fn applies(
 ) -> bool {
     let tesseract = config.tesseract_config.as_ref();
     let format = tesseract.map_or("markdown", |tesseract| tesseract.output_format.as_str());
-    config.call_context.known_full_page_scan
+    (config.call_context.known_full_page_scan || lost_pale_strokes(primary))
         && crate::plugins::registry::uses_stock_tesseract_profile(plugins, &config.backend)
         && config.effective_tessdata_model() == crate::core::config::ocr::TessdataModel::Fast
         && config.preprocessing.is_none()
@@ -98,15 +100,38 @@ fn has_word_elements(elements: &[OcrElement]) -> bool {
         .any(|element| element.level == OcrElementLevel::Word && !element.text.trim().is_empty())
 }
 
-/// The second read's configuration: the caller's read settings with only the preprocessing
-/// replaced by no binarization and a contrast stretch. The caller's configuration is not mutated.
-fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
+/// Tesseract's default `thresholding_method`: one Otsu threshold for the whole page.
+const GLOBAL_OTSU: i32 = 0;
+/// The `thresholding_method` that gives each tile of the page an Otsu threshold of its own.
+const TILED_OTSU: i32 = 1;
+
+/// Whether the first read reports pale text that its threshold turned into paper.
+fn lost_pale_strokes(primary: &ExtractedDocument) -> bool {
+    primary
+        .ocr_read_receipt
+        .is_some_and(|receipt| receipt.pale_strokes_lost)
+}
+
+/// Whether the second read looks for pale text. A known scan keeps the read that scans have, whatever the
+/// first read reports.
+fn reads_pale_strokes(config: &OcrConfig, primary: &ExtractedDocument) -> bool {
+    !config.call_context.known_full_page_scan && lost_pale_strokes(primary)
+}
+
+/// The second read's configuration: the caller's read settings with only the thresholds replaced. A
+/// scan is read with a contrast stretch. Beside black text, pale text of a flat picture falls to one
+/// threshold for the whole page inside the engine too, so there each tile gets its own, and the pixels
+/// stay as they are (#5203). The caller's configuration is not mutated.
+fn unbinarized_config(effective: &OcrConfig, pale_strokes: bool) -> OcrConfig {
     let mut config = effective.clone();
-    config.tesseract_config.get_or_insert_default();
+    let tesseract = config.tesseract_config.get_or_insert_default();
+    if pale_strokes && tesseract.thresholding_method == GLOBAL_OTSU {
+        tesseract.thresholding_method = TILED_OTSU;
+    }
     config.preprocessing = Some(ImagePreprocessingConfig {
         binarization_method: "none".to_owned(),
         deskew: false,
-        contrast_enhance: true,
+        contrast_enhance: !pale_strokes,
         ..Default::default()
     });
     let elements = config.element_config.get_or_insert_default();
@@ -116,7 +141,7 @@ fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
     config
 }
 
-/// Read the page a second time with no binarization and a contrast stretch, merging any words
+/// Read the page a second time with [`unbinarized_config`], merging any words
 /// only that read finds into `primary`. Every failure keeps the primary read whole.
 pub(super) async fn retry(
     plugins: &crate::plugins::set::PluginSet,
@@ -132,7 +157,8 @@ pub(super) async fn retry(
     if grainy {
         tracing::debug!("skipped unbinarized OCR re-read: the page raster carries strong film grain");
     }
-    let config = (eligible && !grainy && effective.admit_optional_read()).then(|| unbinarized_config(effective));
+    let config = (eligible && !grainy && effective.admit_optional_read())
+        .then(|| unbinarized_config(effective, reads_pale_strokes(effective, &primary)));
     reread_if_eligible(cancel, config, primary, |config| async move {
         #[cfg(ocr_native)]
         {
