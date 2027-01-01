@@ -42,6 +42,7 @@
 #define XBERG_FEATURE_OCR 1
 #define XBERG_FEATURE_OFFICE 1
 #define XBERG_FEATURE_PADDLE_OCR 1
+#define XBERG_FEATURE_PARQUET 1
 #define XBERG_FEATURE_PDF 1
 #define XBERG_FEATURE_PRESETS 1
 #define XBERG_FEATURE_QR_CODES 1
@@ -3275,8 +3276,8 @@ typedef struct XBERGWhitespaceMode XBERGWhitespaceMode;
  * are not part of the public API:
  *
  * ```compile_fail,E0277
- * fn parse() -> xberg::Result<serde_json::Value> {
- *     Ok(serde_json::from_str("1")?)
+ * fn convert(error: serde_json::Error) -> xberg::XbergError {
+ *     error.into()
  * }
  * ```
  *
