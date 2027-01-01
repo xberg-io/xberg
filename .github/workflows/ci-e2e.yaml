@@ -1,49 +1,120 @@
-name: CI E2E
+name: Standalone generated Elixir Parquet example
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed workflow-only proof tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+  elixir:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6103-standalone-elixir-f796' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      XBERG_BUILD: "1"
+      MIX_ENV: test
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_TERM_COLOR: never
+      NO_COLOR: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin the signed product and extract the unmodified example
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          base=f7961df38696f074aa23de2ae4b94859675b57c6
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git diff --name-only "$base" HEAD)" = .github/workflows/ci-e2e.yaml
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          snippet=docs-site/src/snippets-generated/elixir/format_specific/format_parquet.md
+          test "$(git rev-parse "HEAD:$snippet")" = 44b49a896f66dc94e56a3d996aa053c91aee5c1f
+          python3 - "$snippet" "$RUNNER_TEMP/6103-standalone.exs" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          snippet, output = map(Path, sys.argv[1:])
+          bodies = re.findall(r'^\x60{3}elixir title="Elixir"\n(.*?)^\x60{3}\s*$', snippet.read_text(), re.M | re.S)
+          assert len(bodies) == 1
+          body = bodies[0]
+          assert body.count("case Xberg.extract(input: input) do") == 1
+          assert body.count("{:ok, %{results: [document]}} -> IO.puts(document.content)") == 1
+          output.write_text(body)
+          print("standalone_elixir_blocks=1 exact_public_call=1")
+          PY
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6103-standalone-elixir
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          strategy: system
+
+      - uses: xberg-io/actions/setup-elixir@v1
+        with:
+          elixir-version: "1.19"
+          otp-version: "28"
+
+      - name: Build the locked shipped Elixir package from source
+        working-directory: packages/elixir
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e _build/test/lib/xberg
+          mix deps.get
+          git diff --exit-code HEAD -- mix.lock native/xberg_nif/Cargo.lock
+          mix compile
+          mapfile -t libs < <(find -L _build/test/lib/xberg/priv -type f -name '*xberg_nif*.so' | sort)
+          test "${#libs[@]}" = 1
+          [[ "$(file -b "${libs[0]}")" == 'ELF 64-bit'* ]]
+          nm -D "${libs[0]}" >"$RUNNER_TEMP/6103-nif-symbols"
+          grep -Eq '[[:space:]]nif_init$' "$RUNNER_TEMP/6103-nif-symbols"
+          sha256sum "${libs[0]}" | awk '{print "standalone_nif_sha256=" $1}'
+          git diff --exit-code HEAD
+
+      - name: Run the original snippet and verify ordered extracted rows
+        working-directory: packages/elixir
+        shell: bash
+        run: |
+          set -euo pipefail
+          mix run --no-compile "$RUNNER_TEMP/6103-standalone.exs" >"$RUNNER_TEMP/6103-result.log"
+          python3 - "$RUNNER_TEMP/6103-result.log" <<'PY'
+          import sys
+          from pathlib import Path
+
+          content = Path(sys.argv[1]).read_text()
+          def qualified(value):
+              return (
+                  "Extraction failed" not in value
+                  and value.count("North Ridge") == value.count("South Bank") == 1
+                  and value.index("North Ridge") < value.index("South Bank")
+              )
+          assert qualified(content)
+          assert not qualified(content.replace("South Bank", ""))
+          print("standalone_elixir_exit=0 tagged_result=1 documents=1 exact_rows=2 missing_row_control=1")
+          PY
+          git diff --exit-code HEAD
