@@ -180,8 +180,8 @@ async fn damaged_components_keep_the_page_numbers() {
     assert_eq!(shared.metadata.pages.as_ref().unwrap().total_count, 3);
     assert_eq!(shared.content.trim(), format!("{FIRST}\n\n{SECOND}\n\n{LAST}"));
 
-    // The chunk identifier, then the component type.
-    for (position, value) in [(0, b"BAD!"), (8, b"DJVX")] {
+    // The chunk identifier, then the component type: unknown, and two types that are not pages.
+    for (position, value) in [(0, b"BAD!"), (8, b"DJVX"), (8, b"DJVI"), (8, b"THUM")] {
         let document = read_with(&damaged(b"DJVU", position, value), &config).await.unwrap();
         assert_eq!(document.metadata.pages.as_ref().unwrap().total_count, 3);
         assert_eq!(document.content.trim(), LAST);

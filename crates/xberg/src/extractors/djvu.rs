@@ -306,20 +306,21 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
                     .get(big_endian(offset)..)
                     .and_then(|mut input| Chunk::read(&mut input));
                 let form = component.as_ref().and_then(Chunk::form);
-                // Shared data and thumbnails are not pages. The directory tells what a component of an
-                // unknown type was.
-                let is_page = match form {
-                    Some((b"DJVU", _)) => Some(true),
-                    Some((b"DJVI" | b"THUM", _)) => Some(false),
-                    _ => {
-                        if flags.is_none() {
-                            flags = Some(directory.flags(&mut budget)?);
-                        }
-                        let flag = flags.as_ref().and_then(|flags| flags.get(index));
-                        flag.and_then(|flag| match flag & COMPONENT_KIND_MASK {
-                            COMPONENT_PAGE => Some(true),
-                            kind => COMPONENTS_WITHOUT_TEXT.contains(&kind).then_some(false),
-                        })
+                let is_page = if matches!(form, Some((b"DJVU", _))) {
+                    Some(true)
+                } else {
+                    if flags.is_none() {
+                        flags = Some(directory.flags(&mut budget)?);
+                    }
+                    let kind = flags
+                        .as_ref()
+                        .and_then(|flags| flags.get(index))
+                        .map(|flag| flag & COMPONENT_KIND_MASK);
+                    match (kind, form) {
+                        // The directory overrules the type of a damaged page.
+                        (Some(COMPONENT_PAGE), _) => Some(true),
+                        (_, Some((b"DJVI" | b"THUM", _))) => Some(false),
+                        (kind, _) => kind.and_then(|kind| COMPONENTS_WITHOUT_TEXT.contains(&kind).then_some(false)),
                     }
                 };
                 match is_page {
