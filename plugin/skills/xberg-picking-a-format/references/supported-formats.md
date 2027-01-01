@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:191f1185db80710f61e5e9f561d3b5a2d4d1f1b73810ceede46fbf1757df8ca5
-Source-Hash: blake3:0a58739d163d98ca3d89ca480908695a8a00318eb65a61eb81d5099f4c9b179f
+Content-Hash: blake3:b1187b5d47abbdd504235552f373c7bcc9571aaca913a68c6da241efe9d7b8df
+Source-Hash: blake3:bd8a204bb0539c93cbeae1068ccfebda1ef4567e6b25100552a6c1801dadaa0b
 Schema-Version: v1
 -->
 
 # Supported Formats Reference
 
-The Xberg engine registry lists 144 formats across 175 unique file extensions and accepts 71 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+The Xberg engine registry lists 145 formats across 176 unique file extensions and accepts 72 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -23,6 +23,7 @@ The Xberg engine registry lists 144 formats across 175 unique file extensions an
 | OpenDocument Flat XML Text | `.fodt`                       | `application/vnd.oasis.opendocument.text-flat-xml` | Full text extraction, tables, metadata                          |
 | Apple Pages                | `.pages`                      | `application/x-iwork-pages-sffpages`               | Text, tables, images, and metadata                              |
 | WordPerfect                | `.wpd`, `.wp`, `.wp5`, `.wp6` | `application/vnd.wordperfect`                      | WordPerfect 4.2 through X-series documents                      |
+| OneNote Section            | `.one`                        | `application/onenote`                              | Current text of each page, lists, tables, and link targets      |
 
 ### Spreadsheets
 

@@ -166,4 +166,22 @@ public class BytesTransportTests {
                  document.RootElement.GetProperty("bytes").ValueKind);
     Assert.Equal(bytes, ExtractInput.FromJson(json).Bytes);
   }
+
+  [Theory]
+  [InlineData("[0, 255]", new byte[] { 0, 255 })]
+  [InlineData("[]", new byte[] {})]
+  [InlineData("\"AP8=\"", new byte[] { 0, 255 })]
+  [InlineData("null", null)]
+  public void InputJsonReadsIntegerArraysAndBase64(string value, byte[]? expected) {
+    Assert.Equal(expected, ExtractInput.FromJson($"{{\"bytes\":{value}}}").Bytes);
+  }
+
+  [Theory]
+  [InlineData("[-1]")]
+  [InlineData("[256]")]
+  [InlineData("[1.5]")]
+  public void InputJsonRejectsNumbersThatAreNotBytes(string value) {
+    var json = $"{{\"bytes\":{value}}}";
+    Assert.Throws<XbergException>(() => ExtractInput.FromJson(json));
+  }
 }

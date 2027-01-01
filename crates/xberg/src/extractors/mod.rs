@@ -173,6 +173,9 @@ pub mod ifc;
 pub mod iges;
 
 #[cfg(feature = "office")]
+mod onenote;
+
+#[cfg(feature = "office")]
 pub mod docx;
 
 #[cfg(feature = "office")]
@@ -566,6 +569,7 @@ fn register_office_extractors(registry: &mut crate::plugins::registry::DocumentE
     registry.register_internal_if_absent(Arc::new(DxfExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(IfcExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(IgesExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(onenote::OneNoteExtractor))?;
     Ok(())
 }
 
@@ -674,6 +678,7 @@ mod tests {
             assert_present("dxf-extractor");
             assert_present("ifc-extractor");
             assert_present("iges-extractor");
+            assert_present("onenote-extractor");
             assert_present("doc-extractor");
             assert_present("publisher-extractor");
             assert_present("works-extractor");
