@@ -4,8 +4,12 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 cd "$root/e2e/php"
 
+receipt_args=()
+if [[ -n ${XBERG_E2E_TEST_REPORT:-} ]]; then
+  receipt_args=(--log-junit "$XBERG_E2E_TEST_REPORT")
+fi
 if [[ ${XBERG_PHP_COVERAGE:-} != 1 ]]; then
-  exec php run_tests.php
+  exec php run_tests.php "${receipt_args[@]}"
 fi
 
 ini_dir=$(mktemp -d)
@@ -44,7 +48,7 @@ for path in "$report" "$probe_report"; do
 done
 
 test_outcome=0
-php run_tests.php --configuration phpunit-coverage.xml --coverage-clover "$probe_report" || test_outcome=$?
+php run_tests.php --configuration phpunit-coverage.xml --coverage-clover "$probe_report" "${receipt_args[@]}" || test_outcome=$?
 coverage_outcome=0
 if [[ -f "$probe_report" ]] || ((test_outcome == 0)); then
   if python3 "$root/scripts/ci/php/verify-coverage.py" "$probe_report" "$root/crates/xberg-php/src/Xberg.php"; then

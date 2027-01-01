@@ -3009,7 +3009,7 @@ e2e = "cd e2e/python && uv run --no-sync python -m pytest tests/ ../../packages/
 [crates.test.node]
 precondition = "command -v pnpm >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && cd crates/xberg-node && pnpm install && CARGO_BUILD_JOBS=1 pnpm exec napi build --output-dir . --release --platform && cd ../../e2e/node && pnpm install --no-frozen-lockfile"
-e2e = "cd e2e/node && pnpm test"
+e2e = "bash scripts/e2e/run-node.sh"
 
 [crates.test.go]
 precondition = "command -v go >/dev/null 2>&1"
@@ -3036,7 +3036,7 @@ e2e = "cd e2e/java && mvn test"
 [crates.test.csharp]
 precondition = "command -v dotnet >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && cargo build --release -p xberg-ffi && bash scripts/stage_csharp_native_local.sh"
-e2e = "dotnet test e2e/csharp"
+e2e = "bash scripts/e2e/run-csharp.sh"
 
 [crates.test.elixir]
 precondition = "command -v mix >/dev/null 2>&1"
@@ -3050,7 +3050,7 @@ before = "bash scripts/e2e/build-mock-server.sh && cd packages/elixir && XBERG_B
 # stopgap until the generator emits a real chdir. The dir list is the same hardcoded
 # set the dart and zig hooks carry and will need extending if a fixture reaches for a
 # top-level dir outside it. ~keep
-e2e = "cd e2e/elixir && for dir in docx html json pdf text xlsx images; do test -L $dir || ln -sf ../../test_documents/$dir $dir; done && XBERG_BUILD=1 mix test"
+e2e = "bash scripts/e2e/run-elixir-receipt.sh"
 
 # The isolated WASM workspace must use the repository root's explicit pnpm release-age policy. ~keep
 [crates.test.wasm]

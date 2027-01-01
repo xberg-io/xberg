@@ -202,6 +202,9 @@ jobs:
       - name: Fetch test_documents fixtures
         uses: xberg-io/actions/fetch-test-documents@v1
 
+      - name: Require provisioned mock corpus bodies
+        run: python3 scripts/e2e/require_receipts.py corpus fixtures
+
       - name: Setup Rust
         uses: xberg-io/actions/setup-rust@v1
         with:
@@ -452,7 +455,9 @@ jobs:
                 sleep 60
               done ) &
             trap 'kill $!' EXIT
-            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+            report_dir=$(mktemp -d "$RUNNER_TEMP/kotlin-android-e2e.XXXXXX")
+            XBERG_E2E_TEST_REPORT_DIR="$report_dir" timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+            python3 scripts/e2e/require_receipts.py kotlin-android "$report_dir"
           elif [ "${{ matrix.lang }}" = "python" ]; then
             # The generated E2E uv project syncs its own environment. Expose only
             # the coverage tools already installed from the root dev lock, so the
@@ -476,17 +481,60 @@ jobs:
             PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p no:pytest_cov -p pytest_cov.plugin --cov=xberg --cov-append"
             PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-config='$RUNNER_TEMP/python-binding.coveragerc'"
             PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=json:'$RUNNER_TEMP/python-binding.json'"
-            export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=lcov:'$RUNNER_TEMP/python-binding.lcov'"
+            report=$(mktemp "$RUNNER_TEMP/python-e2e.XXXXXX")
+            PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=lcov:'$RUNNER_TEMP/python-binding.lcov'"
+            export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --junitxml='$report'"
             mise run python:e2e
+            python3 scripts/e2e/require_receipts.py python "$report"
+          elif [ "${{ matrix.lang }}" = "java" ]; then
+            report=e2e/java/target/surefire-reports/TEST-io.xberg.e2e.ContractTest.xml
+            test ! -e "$report"
+            mise run java:e2e
+            python3 scripts/e2e/require_receipts.py java "$report"
+          elif [[ "$E2E_LANGUAGE" == elixir || "$E2E_LANGUAGE" == zig ]]; then
+            report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
+            report="$report_dir/results.log"
+            if [[ "$E2E_LANGUAGE" == elixir ]]; then
+              XBERG_ELIXIR_E2E_REPORT="$report" mise run elixir:e2e
+            else
+              XBERG_ZIG_E2E_RECEIPT=1 mise run zig:e2e 2>&1 | tee "$report"
+            fi
+            python3 scripts/e2e/require_receipts.py "$E2E_LANGUAGE" "$report"
+          elif [[ "$E2E_LANGUAGE" == dart || "$E2E_LANGUAGE" == rust ]]; then
+            report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
+            if [[ "$E2E_LANGUAGE" == dart ]]; then
+              report="$report_dir/results.jsonl"
+              bash scripts/e2e/run-dart-receipt.sh "$report"
+            else
+              report="$report_dir/results.log"
+              mise run rust:e2e 2>&1 | tee "$report"
+            fi
+            python3 scripts/e2e/require_receipts.py "$E2E_LANGUAGE" "$report"
+          elif [[ "$E2E_LANGUAGE" == ruby || "$E2E_LANGUAGE" == csharp ]]; then
+            report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
+            if [[ "$E2E_LANGUAGE" == ruby ]]; then
+              report="$report_dir/results.json"
+              SPEC_OPTS="${SPEC_OPTS:+$SPEC_OPTS }--format progress --format json --out $report" mise run ruby:e2e
+            else
+              report="$report_dir/results.trx"
+              XBERG_E2E_TEST_REPORT="$report" mise run csharp:e2e
+            fi
+            python3 scripts/e2e/require_receipts.py "$E2E_LANGUAGE" "$report"
+          elif [[ "$E2E_LANGUAGE" == node || "$E2E_LANGUAGE" == go || "$E2E_LANGUAGE" == php ]]; then
+            report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
+            report="$report_dir/results"
+            XBERG_E2E_TEST_REPORT="$report" mise run "$E2E_LANGUAGE:e2e"
+            python3 scripts/e2e/require_receipts.py "$E2E_LANGUAGE" "$report"
           elif [ "${{ matrix.lang }}" = "wasm" ]; then
             coverage=$(mktemp -d "$RUNNER_TEMP/wasm-binding-v8.XXXXXX")
             echo "WASM_BINDING_V8_DIR=$coverage" >> "$GITHUB_ENV"
-            XBERG_WASM_BINDING_COVERAGE="$coverage" mise run wasm:e2e
+            XBERG_WASM_BINDING_COVERAGE="$coverage" XBERG_REQUIRE_WASM_CORPUS_CASE=1 mise run wasm:e2e
           else
             mise run ${{ matrix.lang }}:e2e
           fi
         shell: bash
         env:
+          E2E_LANGUAGE: ${{ matrix.lang }}
           XBERG_PHP_COVERAGE: ${{ matrix.lang == 'php' && '1' || '' }}
           PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
@@ -700,6 +748,7 @@ jobs:
           # even if the console truncates or the crash report lands only on stderr.
           set -o pipefail
           mise run swift:e2e 2>&1 | tee /tmp/swift-crash/e2e-full.log
+          python3 scripts/e2e/require_receipts.py swift /tmp/swift-crash/e2e-full.log
 
       - name: Capture swift crash backtrace
         if: ${{ matrix.lang == 'swift' && failure() }}

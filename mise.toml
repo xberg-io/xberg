@@ -162,6 +162,7 @@ run = [
   "python3 -m unittest scripts/ci/test_android_aar_notices.py",
   "python3 scripts/ci/test_macos_deployment_target.py",
   "uv run --no-project --with PyYAML==6.0.3 python scripts/ci/test_php_release_contracts.py",
+  "uv run --frozen --only-dev python -m pytest -q scripts/e2e/test_require_receipts.py",
   "python3 scripts/ci/test_ios_compiler_runtime.py",
   "python3 -m unittest scripts/ci/rust/test_order_file.py",
   "python3 -m unittest scripts/ci/rust/test_feature_matrix.py",

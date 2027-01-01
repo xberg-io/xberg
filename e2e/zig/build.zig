@@ -184,9 +184,16 @@ pub fn build(b: *std.Build) void {
         .name = "contract_test",
         .root_module = contract_module,
         .use_llvm = true,
+        .test_runner = if (b.graph.environ_map.get("XBERG_ZIG_E2E_RECEIPT") != null) .{
+            .path = std.Build.LazyPath.zig_lib.path(b, "compiler/test_runner.zig"),
+            .mode = .simple,
+        } else null,
     });
     contract_tests.root_module.addRPath(.{ .cwd_relative = ffi_path_abs });
     const contract_run = b.addRunArtifact(contract_tests);
+    if (b.graph.environ_map.get("XBERG_ZIG_E2E_RECEIPT") != null) {
+        contract_run.stdio = .inherit;
+    }
     contract_run.setEnvironmentVariable("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true");
     if (mock_server_url) |_url| {
         contract_run.setEnvironmentVariable("MOCK_SERVER_URL", _url);
