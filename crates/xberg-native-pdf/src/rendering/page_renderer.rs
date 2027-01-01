@@ -837,6 +837,10 @@ impl PageRenderer {
             // A refused attempt draws nothing that is returned, so its diagnostics go with it. ~keep
             let (result, diagnostics) =
                 crate::diagnostics::attempt(|| self.render_page_at_dpi(page_num, doc, png_budget.as_ref(), &mut dpi));
+            // A workspace retry resets the surface counter but still spends this page's work. ~keep
+            if !self.charge_pending_surface_work() {
+                return result;
+            }
             let Some((required, limit)) = self.knockout_resources.workspace_shortfall() else {
                 diagnostics.keep();
                 return result;
@@ -852,7 +856,9 @@ impl PageRenderer {
             // run out, try the floor once without resetting the page's paint count.
             if retries_left == 0 {
                 dpi = minimum;
-                return self.render_page_at_dpi(page_num, doc, png_budget.as_ref(), &mut dpi);
+                let result = self.render_page_at_dpi(page_num, doc, png_budget.as_ref(), &mut dpi);
+                self.charge_pending_surface_work();
+                return result;
             }
             retries_left -= 1;
             dpi = raster_budget::dpi_after_workspace_refusal(dpi, minimum, required, limit);
@@ -2865,7 +2871,9 @@ impl PageRenderer {
             return Ok(true);
         }
 
-        self.charge_tiles(pixmap, tile_count as u64, visible);
+        if !self.charge_tiles(pixmap, tile_count as u64, visible) {
+            return Ok(true);
+        }
         // Build the fill-region mask (path coverage ∩ active clip) once and
         // blit the cell into every lattice position under it. ~keep
         let mut mask = match tiny_skia::Mask::new(pixmap.width(), pixmap.height()) {

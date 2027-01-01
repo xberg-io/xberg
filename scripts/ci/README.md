@@ -404,6 +404,39 @@ folder holds the newer lists. A `STALE` finding names no total: its line has the
 scan, the line counts only after each page was tried. A scan that the time limit stopped fails, also with such a line,
 and goes on in the next run.
 
+#### Tables and headings (a report, not a rule)
+
+`run` compares the tables and the headings of each document with the reference and prints the changes on stderr. The
+report fails no run, writes nothing to `findings.json` and files no issue. The nightly log of each shard holds it.
+
+| Line                                                      | Meaning                                                                                                 |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `TABLES-CHANGED <path> count=2->1`                        | The document has another number of tables.                                                              |
+| `lost=[4x3] gained=[4x2]`                                 | Tables by shape, rows x cells of a row. `1x2+3x3` has one row of two cells too.                         |
+| `row-words split=3 joined=3 shared=18`                    | Of 18 words that both runs hold, 3 left the words of their row and 3 stand beside words of another row. |
+| `HEADINGS-CHANGED <path> level=["Shifts" 3->2]`           | The heading has the same words and another level.                                                       |
+| `lost=["Cargo" level 2] gained=["Cargo by port" level 2]` | Headings that only one of the runs holds. A new text gives both.                                        |
+| `TABLES compared=9 changed=1 unavailable=2`               | The sum of the run, and one like it for `HEADINGS`.                                                     |
+
+- The tables come from `tables` of the JSON output, at every output format. The headings come from the `#` lines of
+  Markdown. Plain text shows no heading, so the nightly Plain run counts every document as unavailable for `HEADINGS`.
+  Compare two Markdown runs to see them.
+- The lists are in `structure/<path>.json` beside the word lists. A reference from before this report has none, and a
+  document whose reads of one run differ has none. Such a document is unavailable.
+- Only a word that stands in one table row of the document shows a row that broke.
+- The read of a document stops at a limit: 4,096 tables or headings, and 32,768 different words in tables. What reached
+  its limit is unavailable as a whole. Table shapes and row words are compared independently when either is available.
+  The `TABLES` line counts partial comparisons as `row-words-unavailable` or `shapes-unavailable`.
+- A sidecar that cannot be written or joined prints `STRUCTURE-UNWRITTEN` and stops neither `run` nor `merge`.
+- The report does not see a value that moves to another column of its row, or a table that moves to another place. A
+  heading of the same words with another emphasis is no change.
+- A change is not always a fault: a better reading of a table is a change too. Compare the output with the document.
+
+`corpus-baseline/structure-controls/` holds a small page of our own and edits of it. The expected lines were worked
+out from the page, not copied from the output: each broken table or heading must give its line, and each harmless edit
+must give none. Add a control there for a wrong line that a
+nightly run shows. Make a rule fail the run only after its lines prove right on the corpus.
+
 #### A reference from before a rule
 
 The manifest of a reference names the rules that its lists serve in a `# grading <n>` line. A reference with no such line

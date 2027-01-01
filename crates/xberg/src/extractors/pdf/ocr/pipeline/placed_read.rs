@@ -1,6 +1,8 @@
 //! The page text of a read without native glyphs: the read, with the native lines put in by position.
 
-use super::super::document::{LineAt, LineBox, PageLineBoxes, insert_elements, known_line_boxes, line_key};
+use super::super::document::{
+    LineAt, LineBox, PageLineBoxes, insert_elements, known_line_boxes, line_key, native_line_runs, segments_line_at,
+};
 use super::super::hidden_layer::{
     drop_hidden_lines_in_tables, lines_not_read_in_place, missing_native_lines, pieces_of, place_lines,
 };
@@ -36,8 +38,12 @@ pub(super) fn join(
         .get(&page.number)
         .map_or(0, |document| document.tables.len());
     let mut order: Vec<u32> = (0..held as u32).collect();
-    let boxes = shown_boxes(&page, geometry, &mut order);
-    let mut missing = lines_not_read_in_place(native, boxes.as_ref());
+    let shown = shown_boxes(&page, geometry, &mut order);
+    let normalized = shown
+        .as_ref()
+        .and_then(|(boxes, inline_controls)| fold_positioned_whitespace(native, &boxes.layer, inline_controls));
+    let boxes = shown.as_ref().map(|(boxes, _)| boxes);
+    let mut missing = lines_not_read_in_place(normalized.as_deref().unwrap_or(native), boxes);
     let tables = page
         .documents
         .get(&page.number)
@@ -47,7 +53,7 @@ pub(super) fn join(
     {
         drop_hidden_lines_in_tables(&mut missing, &painted, tables);
     }
-    let (joined, placed) = place_lines(read, &missing, boxes.as_ref());
+    let (joined, placed) = place_lines(read, &missing, boxes);
     if let Some(document) = page.documents.get_mut(&page.number) {
         add_table_elements(document, page.number);
         // A page that takes no line keeps its elements as they are. ~keep
@@ -59,19 +65,83 @@ pub(super) fn join(
     Some(joined)
 }
 
+type RowControlBreaks = Option<Vec<usize>>;
+
+/// Only collapse a separator within a positioned row after accounting for every native row in
+/// source order. A break between two positioned rows is kept, and a partial inventory cannot
+/// join even an otherwise matching pair of fragments. ~keep
+fn fold_positioned_whitespace(native: &str, layer: &[LineAt], inline_controls: &[RowControlBreaks]) -> Option<String> {
+    if layer.len() != inline_controls.len() || inline_controls.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut native = native.lines().filter(|line| !line.trim().is_empty());
+    let mut projected = Vec::with_capacity(layer.len());
+    for (row, controls) in layer.iter().zip(inline_controls) {
+        let first = native.next()?;
+        let key = line_key(first);
+        let Some(breaks) = controls else {
+            if key != row.key {
+                return None;
+            }
+            projected.push(first.to_owned());
+            continue;
+        };
+        let mut physical_line = first.to_owned();
+        let mut unmatched = row.key.as_str();
+        let mut fragment = key;
+        while unmatched != fragment.as_str() {
+            let rest = unmatched.strip_prefix(fragment.as_str())?;
+            let boundary = row.key.len() - rest.len();
+            if breaks.binary_search(&boundary).is_err() {
+                return None;
+            }
+            unmatched = rest.strip_prefix(' ')?;
+            let continuation = native.next()?;
+            physical_line.push('\n');
+            physical_line.push_str(continuation);
+            fragment = line_key(continuation);
+        }
+        projected.push(fold_control_runs(&physical_line));
+    }
+    native.next().is_none().then(|| projected.join("\n"))
+}
+
+fn fold_control_runs(line: &str) -> String {
+    let mut folded = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    let is_separator = |ch| matches!(ch, ' ' | '\t' | '\n' | '\r');
+    while let Some(ch) = chars.next() {
+        let start = folded.len();
+        folded.push(ch);
+        if is_separator(ch) {
+            let mut has_control = ch != ' ';
+            while let Some(ch) = chars.next_if(|&ch| is_separator(ch)) {
+                folded.push(ch);
+                has_control |= ch != ' ';
+            }
+            if has_control {
+                folded.truncate(start);
+                folded.push(' ');
+            }
+        }
+    }
+    folded
+}
+
 /// The line boxes of the page as it is shown, for the comparison and the order alone. Both sides come from the
 /// page before its `/Rotate` turns it: a read is turned back to that page, and the native lines stand on it.
 fn shown_boxes(
     page: &PlacedPage<'_>,
     geometry: &mut MergeGeometrySession<'_>,
     order: &mut [u32],
-) -> Option<PageLineBoxes> {
+) -> Option<(PageLineBoxes, Vec<RowControlBreaks>)> {
     let segments = geometry.native_segments(page.number).ok().flatten()?;
     let paragraphs = page.paragraphs.get(&page.number).map_or(&[][..], Vec::as_slice);
     let (doc, index) = native_page(page.number, geometry)?;
     let (x, y) = geometry.page_box(page.number)?.0.corner();
+    let (layer, inline_controls) = native_lines(&segments);
     let mut boxes = PageLineBoxes {
-        layer: native_lines(&segments),
+        layer,
         ocr: known_line_boxes(&[], &with_a_place(paragraphs), page.scale?).ocr,
     };
     for line in &mut boxes.layer {
@@ -100,7 +170,7 @@ fn shown_boxes(
     if boxes.layer.is_empty() {
         return None;
     }
-    Some(boxes)
+    Some((boxes, inline_controls))
 }
 
 /// The paragraphs whose lines have a place. The segments of a line without a baseline are placeholders at the
@@ -112,8 +182,9 @@ fn with_a_place(paragraphs: &[PdfParagraph]) -> Vec<PdfParagraph> {
 
 /// The native lines with their boxes in the user space of the page. The width of a turned segment runs along its
 /// text, so its lines are made where the text is upright.
-fn native_lines(segments: &[SegmentData]) -> Vec<LineAt> {
+fn native_lines(segments: &[SegmentData]) -> (Vec<LineAt>, Vec<RowControlBreaks>) {
     let mut lines = Vec::new();
+    let mut inline_controls = Vec::new();
     for run in segments.chunk_by(SegmentData::has_same_rotation) {
         let upright: Vec<SegmentData> = run
             .iter()
@@ -129,13 +200,39 @@ fn native_lines(segments: &[SegmentData]) -> Vec<LineAt> {
             })
             .collect();
         let rotation = run[0].rotation_degrees;
-        let layer = known_line_boxes(&upright, &[], (1.0, 1.0)).layer;
-        lines.extend(layer.into_iter().map(|line| LineAt {
-            bbox: on_the_page(line.bbox, rotation),
-            ..line
-        }));
+        for row in native_line_runs(&upright) {
+            if let Some(line) = segments_line_at(row, true) {
+                inline_controls.push(control_breaks(row));
+                lines.push(LineAt {
+                    bbox: on_the_page(line.bbox, rotation),
+                    ..line
+                });
+            }
+        }
     }
-    lines
+    (lines, inline_controls)
+}
+
+/// Byte offsets in the normalized row key where a line break is actually inside a positioned
+/// segment. A separator between independent segments never supplies evidence for folding. ~keep
+fn control_breaks(row: &[SegmentData]) -> RowControlBreaks {
+    if !row.iter().any(|segment| segment.text.contains(['\n', '\r', '\t'])) {
+        return None;
+    }
+    let mut breaks = Vec::new();
+    let mut key_len = 0;
+    for segment in row {
+        let text = crate::extractors::pdf::unmapped_glyphs::readable_text(&segment.text);
+        let mut chunks = text.split('\n').map(line_key).filter(|key| !key.is_empty());
+        if let Some(first) = chunks.next() {
+            key_len += usize::from(key_len > 0) + first.len();
+            for chunk in chunks {
+                breaks.push(key_len);
+                key_len += 1 + chunk.len();
+            }
+        }
+    }
+    Some(breaks)
 }
 
 /// The box on the page of a box in the frame where text turned by `rotation` degrees is upright.
@@ -366,6 +463,189 @@ mod tests {
     fn element(text: &str) -> InternalElement {
         let level = crate::types::ocr_elements::OcrElementLevel::Block;
         InternalElement::text(ElementKind::OcrText { level }, text, 0)
+    }
+
+    const LABEL: &str = "Harbor lantern winter check.";
+
+    fn typed_label_pdf(mapped: bool) -> bytes::Bytes {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut document = Document::load_mem(&crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0))
+            .expect("open the one-page fixture");
+        let page = *document.get_pages().get(&1).expect("first page");
+        let mut font = dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+        };
+        let label = if mapped {
+            let cmap = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+                1 begincodespacerange <00> <FF> endcodespacerange\n\
+                3 beginbfchar <01> <0009000A0020> <02> <0009000D0020> <03> <0009> endbfchar\n\
+                endcmap CMapName currentdict /CMap defineresource pop end end";
+            let cmap = document.add_object(Stream::new(dictionary! {}, cmap.to_vec()));
+            font.set("ToUnicode", cmap);
+            font.set("Encoding", dictionary! {
+                "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding",
+                "Differences" => vec![1.into(), Object::Name(b"space".to_vec()), Object::Name(b"space".to_vec()), Object::Name(b"space".to_vec())],
+            });
+            b"Harbor\x01lantern\x02winter\x03check.".as_slice()
+        } else {
+            LABEL.as_bytes()
+        };
+        let font = document.add_object(font);
+        document.get_object_mut(page).unwrap().as_dict_mut().unwrap().set(
+            "Resources",
+            dictionary! {
+                "Font" => dictionary! { "F1" => font },
+            },
+        );
+        let label = hex::encode(label);
+        let text = format!("BT /F1 14 Tf 1 0 0 1 72 700 Tm <{label}> Tj 1 0 0 1 72 80 Tm <{label}> Tj ET");
+        document
+            .add_page_contents(page, text.into_bytes())
+            .expect("draw the two typed labels");
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("write the typed label fixture");
+        bytes.into()
+    }
+
+    #[test]
+    fn typed_space_glyph_controls_keep_both_labels_in_their_positions() {
+        for mapped in [false, true] {
+            let bytes = typed_label_pdf(mapped);
+            let config = crate::ExtractionConfig::default();
+            let mut geometry = MergeGeometrySession::new(&bytes, &config);
+            let segments = geometry
+                .native_segments(1)
+                .expect("read native segments")
+                .expect("first page");
+            let (tops, inline_controls) = native_lines(&segments);
+            assert_eq!(
+                inline_controls.iter().map(Option::is_some).collect::<Vec<_>>(),
+                [mapped, mapped]
+            );
+            assert_eq!(tops.len(), 2, "the PDF paints exactly two positioned lines");
+            assert!(tops[0].bbox.bottom > 500.0 && tops[1].bbox.top < 200.0);
+            let native = PdfDocument::from_bytes(bytes.clone())
+                .unwrap()
+                .extract_text(0)
+                .expect("read native PDF text");
+            if mapped {
+                let expected_raw = "Harbor\t\n lantern\t\r winter\tcheck.";
+                assert_eq!(
+                    native.matches(expected_raw).count(),
+                    2,
+                    "the font must decode physical spaces as controls"
+                );
+                assert!(segments.iter().any(|segment| segment.text.contains("\t\n ")));
+                assert!(segments.iter().any(|segment| segment.text.contains("\t\r ")));
+            } else {
+                assert_eq!(native.matches(LABEL).count(), 2);
+            }
+
+            let table = crate::types::Table {
+                cells: vec![
+                    vec!["Depot".into(), "Census".into()],
+                    vec!["Lanterns".into(), "137".into()],
+                ],
+                bounding_box: Some(crate::types::BoundingBox {
+                    x0: 72.0,
+                    y0: 330.0,
+                    x1: 300.0,
+                    y1: 420.0,
+                }),
+                page_number: 1,
+                ..Default::default()
+            };
+            let read = crate::rendering::common::render_table_markdown(&table.cells);
+            let mut document = InternalDocument::new("application/pdf");
+            document.tables.push(table);
+            let mut documents = [(1, document)].into_iter().collect();
+            let joined = join(
+                PlacedPage {
+                    number: 1,
+                    scale: Some((1.0, 1.0)),
+                    paragraphs: &Default::default(),
+                    documents: &mut documents,
+                },
+                &mut geometry,
+                &native,
+                &read,
+            )
+            .expect("the scanned table adds independent words");
+            let document = &documents[&1];
+            for projected in [
+                joined,
+                crate::rendering::render_plain(document),
+                crate::rendering::render_markdown(document),
+            ] {
+                let (above, rest) = projected.split_once(LABEL).expect("whole label before the table");
+                let (between, below) = rest.split_once(LABEL).expect("whole equal label after the table");
+                assert!(!above.contains("137") && between.contains("137") && !below.contains("137"));
+                assert_eq!(projected.matches("Harbor").count(), 2);
+                assert!(!projected.contains(['\t', '\r']));
+            }
+            let elements =
+                crate::extraction::derive::build_ocr_elements(document).expect("two structured native blocks");
+            let texts: Vec<_> = elements.iter().map(|element| element.text.as_str()).collect();
+            assert_eq!(texts, [LABEL, LABEL]);
+        }
+    }
+
+    #[test]
+    fn unrelated_mapped_tab_does_not_join_distant_fields_on_one_baseline() {
+        let bytes = typed_label_pdf(false);
+        let config = crate::ExtractionConfig::default();
+        let mut geometry = MergeGeometrySession::new(&bytes, &config);
+        let native = geometry.native_segments(1).unwrap().unwrap();
+        let first = &native[0];
+        let field = |text: &str, x| SegmentData {
+            text: text.into(),
+            x,
+            width: 90.0,
+            ..first.clone()
+        };
+        let segments = [field("Harbor\tlantern", 30.0), field("Next item", 300.0)];
+        let (rows, controls) = native_lines(&segments);
+        assert_eq!(rows.len(), 1, "the baseline inventory groups disconnected fields");
+        assert!(
+            fold_positioned_whitespace("Harbor\tlantern\nNext item", &rows, &controls).is_none(),
+            "a mapped tab does not prove that the break before the right field was inside a segment"
+        );
+        assert_eq!(
+            fold_positioned_whitespace("Harbor\tlantern Next item", &rows, &controls).as_deref(),
+            Some("Harbor lantern Next item")
+        );
+
+        let segments = [field("Harbor\t\nlantern", 30.0), field("Next item", 300.0)];
+        let (rows, controls) = native_lines(&segments);
+        assert!(fold_positioned_whitespace("Harbor\t\nlantern\nNext item", &rows, &controls).is_none());
+        assert_eq!(
+            fold_positioned_whitespace("Harbor\t\nlantern Next item", &rows, &controls).as_deref(),
+            Some("Harbor lantern Next item")
+        );
+    }
+
+    #[test]
+    fn only_a_complete_positioned_inventory_can_fold_inline_breaks() {
+        let row = |text| {
+            LineAt::new(
+                text,
+                LineBox {
+                    left: 0.0,
+                    top: 0.0,
+                    right: 72.0,
+                    bottom: 12.0,
+                },
+            )
+        };
+        let rows = [row("Harbor lantern check"), row("Harbor"), row("lantern")];
+        let native = "Harbor  lantern\t\n check\nHarbor\nlantern";
+        assert_eq!(
+            fold_positioned_whitespace(native, &rows, &[Some(vec!["Harbor lantern".len()]), None, None]).as_deref(),
+            Some("Harbor  lantern check\nHarbor\nlantern")
+        );
+        assert!(fold_positioned_whitespace(native, &rows[..2], &[Some(vec!["Harbor lantern".len()]), None]).is_none());
+        assert!(fold_positioned_whitespace(native, &rows, &[None, None, None]).is_none());
     }
 
     #[test]

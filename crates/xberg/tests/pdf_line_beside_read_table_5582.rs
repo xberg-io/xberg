@@ -1,6 +1,7 @@
 //! A typed line beside a table that OCR reads prints on the side of the table where the page shows it (#5582).
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 
+use lopdf::{Document, Object, Stream, content::Content, dictionary};
 use xberg::{ExtractInput, ExtractionConfig, OutputFormat, PageConfig};
 
 /// The typed lines.
@@ -175,6 +176,58 @@ async fn typed_lines_around_two_tables_side_by_side_print_around_them() {
     assert_order("side by side", pdf, &[TITLE, UPPER, "Lindqvist", LOWER, NOTE]).await;
     assert_order("side by side", pdf, &[TITLE, UPPER, "Halcyon", LOWER, NOTE]).await;
     assert_plain_order("side by side", pdf, &[TITLE, UPPER, "Marigold", LOWER, NOTE]).await;
+}
+
+/// The page with its typed spaces drawn by glyphs whose text is a break, so each typed line holds one inside it.
+fn with_a_break_in_each_typed_line(pdf: &[u8]) -> Vec<u8> {
+    let mut pdf = Document::load_mem(pdf).expect("the fixture");
+    let page = pdf.get_pages()[&1];
+    let cmap = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+        1 begincodespacerange <00> <FF> endcodespacerange\n\
+        2 beginbfchar <01> <0009000A0020> <02> <0009000D0020> endbfchar\n\
+        endcmap CMapName currentdict /CMap defineresource pop end end";
+    let cmap = pdf.add_object(Stream::new(dictionary! {}, cmap.to_vec()));
+    let font = pdf
+        .get_dictionary(page)
+        .and_then(|page| page.get(b"Resources")?.as_dict()?.get(b"Font")?.as_dict()?.get(b"F1"))
+        .and_then(Object::as_reference)
+        .expect("the typed font");
+    let font = pdf.get_dictionary_mut(font).expect("the typed font");
+    font.set("ToUnicode", cmap);
+    font.set(
+        "Encoding",
+        dictionary! {
+            "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding",
+            "Differences" => vec![1.into(), Object::Name(b"space".to_vec()), Object::Name(b"space".to_vec())],
+        },
+    );
+    let mut contents = Content::decode(&pdf.get_page_content(page)).expect("the page operators");
+    let mut codes = [1, 2].into_iter();
+    for op in contents.operations.iter_mut().filter(|op| op.operator == "Tj") {
+        let code = codes.next().expect("two typed lines");
+        let Some(Object::String(bytes, _)) = op.operands.first_mut() else {
+            panic!("a typed string");
+        };
+        for byte in bytes.iter_mut().filter(|byte| **byte == b' ') {
+            *byte = code;
+        }
+    }
+    assert_eq!(codes.next(), None, "both typed lines");
+    pdf.change_page_content(page, contents.encode().expect("the page operators"))
+        .expect("the typed strings");
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).expect("write the page");
+    bytes
+}
+
+/// A break inside a typed line folds to a space, and the line still prints on its side of the table (#5754).
+#[tokio::test]
+async fn typed_lines_with_a_break_inside_print_on_their_sides_of_a_table() {
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/text_on_both_sides.pdf");
+    let pdf = with_a_break_in_each_typed_line(pdf);
+    let parts = [TITLE, UPPER, FIRST, LAST, LOWER, NOTE];
+    assert_order("breaks", &pdf, &parts).await;
+    assert_plain_order("breaks", &pdf, &parts).await;
 }
 
 /// The rows of a table are one block, so the line follows them.

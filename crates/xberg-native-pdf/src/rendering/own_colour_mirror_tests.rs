@@ -132,8 +132,7 @@ fn a_render_over_its_work_limit_is_refused() {
     let doc = output_intent_page("/ExtGState << /GS0 << /OP true /op true >> >>", &content);
     let render = |limit| {
         let mut renderer = PageRenderer::new(RenderOptions::with_dpi(100).as_raw()).without_text_ink();
-        renderer.work_left = Some(limit);
-        renderer.render_page(&doc, 0)
+        pipeline_work_tests::measured_render(&mut renderer, &doc, limit).0
     };
 
     let refused = render(19 * PLANE).err().expect("twenty paints walk twenty planes");

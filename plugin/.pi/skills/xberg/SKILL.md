@@ -1,5 +1,5 @@
 ---
-description: Extract text, tables, metadata, and images from 137 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
+description: Extract text, tables, metadata, and images from 139 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
 license: MIT
 metadata:
     author: xberg-io
@@ -10,14 +10,14 @@ name: xberg
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:231cd6a0fbf297d5c935633fe2ea4d7f7491ff3d68b36217165a101d36ba46f9
-Source-Hash: blake3:8e4375040801988f73298d8b2c6caea8bd4308967981abe8dc17314b822418a9
+Content-Hash: blake3:c47fc65bef8abfe7f329d9b76db6d2a70ca88dc88db07fa9c2140e155085b6d1
+Source-Hash: blake3:cc53d3910279d6d657a05d4e800f4925c74d870ba035688f908d2ef59654a71a
 Schema-Version: v1
 -->
 
 # Xberg Document Extraction
 
-Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 137 formats across 168 unique file extensions and accepts 69 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
+Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 139 formats across 170 unique file extensions and accepts 71 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
 
 Use this skill when writing code that:
 
@@ -385,7 +385,7 @@ match extract(ExtractInput::from_uri("file.pdf"), &config).await {
 | **eBooks**        | `.epub`, `.fb2`                                                                                                                                                                                                                      |
 | **Images**        | `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tiff`, `.tif`, `.jp2`, `.jpg2`, `.j2c`, `.j2k`, `.jpc`, `.jbig2`, `.jb2`, `.pnm`, `.pbm`, `.pgm`, `.ppm`, `.heic`, `.heics`, `.heif`, `.heifs`, `.hif`, `.avif`, `.avcs`, `.svg` |
 | **Markup**        | `.html`, `.htm`, `.xhtml`, `.xht`, `.xml`, `.kml`                                                                                                                                                                                    |
-| **Data**          | `.json`, `.geojson`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.dbf`, `.sqlite`, `.sqlite3`, `.db`, `.gpkg`, `.gpkx`                                                                                           |
+| **Data**          | `.json`, `.geojson`, `.jsonl`, `.ndjson`, `.yaml`, `.yml`, `.toml`, `.csv`, `.tsv`, `.dbf`, `.sqlite`, `.sqlite3`, `.db`, `.gpkg`, `.gpkx`, `.parquet`                                                                               |
 | **Text**          | `.txt`, `.adoc`, `.asciidoc`, `.vtt`, `.md`, `.markdown`, `.commonmark`, `.qmd`, `.rmd`, `.mdx`, `.djot`, `.dj`, `.doctags`, `.rst`, `.org`, `.rtf`                                                                                  |
 | **Email**         | `.eml`, `.msg`, `.pst`                                                                                                                                                                                                               |
 | **Archives**      | `.zip`, `.tar`, `.tgz`, `.tbz2`, `.txz`, `.tzst`, `.gz`, `.7z`                                                                                                                                                                       |

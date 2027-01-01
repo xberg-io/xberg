@@ -322,6 +322,7 @@ pub(crate) const JSON_MIME_TYPE: &str = "application/json";
 pub(crate) const GEOJSON_MIME_TYPE: &str = "application/geo+json";
 pub(crate) const SQLITE_MIME_TYPE: &str = "application/vnd.sqlite3";
 pub(crate) const GEOPACKAGE_MIME_TYPE: &str = "application/geopackage+sqlite3";
+pub(crate) const PARQUET_MIME_TYPE: &str = "application/vnd.apache.parquet";
 pub(crate) const XML_MIME_TYPE: &str = "application/xml";
 pub(crate) const KML_MIME_TYPE: &str = "application/vnd.google-earth.kml+xml";
 pub(crate) const KMZ_MIME_TYPE: &str = "application/vnd.google-earth.kmz";
@@ -331,6 +332,9 @@ pub(crate) const SHAPEFILE_ZIP_MIME_TYPE: &str = "application/vnd.shp+zip";
 pub(crate) const GML_MIME_TYPE: &str = "application/gml+xml";
 pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
 const DXF_SNIFF_BYTES: usize = 4096;
+/// The Parquet magic, then the header of the first field of the page header or footer that follows it.
+/// Text can start with the four letters alone.
+const PARQUET_PREFIX: &[u8] = b"PAR1\x15";
 const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF\r\n\x1a\x00";
 pub(crate) const IGES_MIME_TYPE: &str = "model/iges";
 const IGES_RECORD_BYTES: usize = 80;
@@ -660,6 +664,11 @@ static FORMATS: &[FormatEntry] = &[
         extensions: &["gpkg", "gpkx"],
         mime_type: GEOPACKAGE_MIME_TYPE,
         aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["parquet"],
+        mime_type: PARQUET_MIME_TYPE,
+        aliases: &["application/x-parquet", "application/parquet"],
     },
     FormatEntry {
         extensions: &["hwp"],
@@ -1050,6 +1059,11 @@ static FORMATS: &[FormatEntry] = &[
         extensions: &["webm"],
         mime_type: "audio/webm",
         aliases: &["video/webm"],
+    },
+    FormatEntry {
+        extensions: &["mkv"],
+        mime_type: "video/x-matroska",
+        aliases: &[],
     },
     FormatEntry {
         extensions: &["mp4", "mpg4", "mp4v", "m4v"],
@@ -2268,7 +2282,7 @@ const EBML_DOC_TYPE_ID: u64 = 0x4282;
 const OGG_PAGE_HEADER_LEN: usize = 27;
 const OGG_BEGINNING_OF_STREAM: u8 = 0x02;
 
-/// The media types of the Ogg, WebM and MPEG program-stream containers, `Some(Err)` for a video
+/// The media types of Ogg, WebM, Matroska and MPEG program-stream containers, `Some(Err)` for a video
 /// stream that nothing here reads, and `None` for any other content.
 fn sniff_media_container(content: &[u8]) -> Option<Result<&'static str>> {
     let unsupported = |name: &str| Some(Err(XbergError::UnsupportedFormat(name.to_string())));
@@ -2277,7 +2291,11 @@ fn sniff_media_container(content: &[u8]) -> Option<Result<&'static str>> {
         [0x00, 0x00, 0x01, 0xB0..=0xBF, ..] => unsupported("MPEG video elementary stream"),
         [b'O', b'g', b'g', b'S', 0x00, ..] if ogg_has_theora_stream(content) => unsupported("Ogg Theora video"),
         [b'O', b'g', b'g', b'S', 0x00, ..] => Some(Ok("audio/ogg")),
-        _ if content.starts_with(EBML_MAGIC) && ebml_doc_type(content) == Some(b"webm") => Some(Ok("audio/webm")),
+        _ if content.starts_with(EBML_MAGIC) => match ebml_doc_type(content) {
+            Some(b"webm") => Some(Ok("audio/webm")),
+            Some(b"matroska") => Some(Ok("video/x-matroska")),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -2627,6 +2645,9 @@ fn detect_mime_type_from_bytes_with_inspection(
     if content.starts_with(b"SQLite format 3\0") {
         return Ok(SQLITE_MIME_TYPE.to_string());
     }
+    if content.starts_with(PARQUET_PREFIX) {
+        return Ok(PARQUET_MIME_TYPE.to_string());
+    }
     if content.starts_with(J2C_CODESTREAM_MAGIC) {
         return Ok("image/j2c".to_string());
     }
@@ -2637,7 +2658,7 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
 
     // Before `infer`, which takes every Ogg file for audio and a video elementary stream for
-    // `video/mpeg`, and needs more than 256 bytes to recognise WebM.
+    // `video/mpeg`, and needs more than 256 bytes to recognise WebM or Matroska.
     if let Some(sniffed) = sniff_media_container(content) {
         return sniffed.map(str::to_string);
     }
@@ -4951,6 +4972,11 @@ mod tests {
     #[test]
     fn media_containers_are_detected_from_bytes() {
         assert_eq!(detect_mime_type_from_bytes(&ebml_file("webm")).unwrap(), "audio/webm");
+        assert_eq!(
+            detect_mime_type_from_bytes(&ebml_file("matroska")).unwrap(),
+            "video/x-matroska"
+        );
+        assert_eq!(detect_mime_type("recording.mkv", false).unwrap(), "video/x-matroska");
         assert_eq!(
             detect_mime_type_from_bytes(&ogg_first_page(b"OpusHead")).unwrap(),
             "audio/ogg"

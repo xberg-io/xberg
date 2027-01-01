@@ -16,17 +16,18 @@ duration limit stops extraction before model loading, with network access disabl
 
 ## Supported MIME types
 
-| MIME type    | Extensions                       | Container                                                          |
-| ------------ | -------------------------------- | ------------------------------------------------------------------ |
-| `audio/mpeg` | `.mp3`, `.mpga`                  | MP3                                                                |
-| `audio/mp4`  | `.m4a`                           | M4A / AAC in MP4                                                   |
-| `audio/wav`  | `.wav`                           | WAV / RIFF                                                         |
-| `audio/flac` | `.flac`                          | Native FLAC                                                        |
-| `audio/ogg`  | `.ogg`, `.oga`, `.opus`          | Ogg with Vorbis or Opus                                            |
-| `audio/webm` | `.webm`                          | WebM with Vorbis or Opus                                           |
-| `video/mp4`  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | MP4 video (audio track only)                                       |
-| `video/mpeg` | `.mpeg`, `.mpg`, `.mpe`          | MPEG-1 or MPEG-2 program stream with MPEG audio (audio track only) |
-| `video/webm` | `.webm`                          | WebM video (audio track only)                                      |
+| MIME type          | Extensions                       | Container                                                          |
+| ------------------ | -------------------------------- | ------------------------------------------------------------------ |
+| `audio/mpeg`       | `.mp3`, `.mpga`                  | MP3                                                                |
+| `audio/mp4`        | `.m4a`                           | M4A / AAC in MP4                                                   |
+| `audio/wav`        | `.wav`                           | WAV / RIFF                                                         |
+| `audio/flac`       | `.flac`                          | Native FLAC                                                        |
+| `audio/ogg`        | `.ogg`, `.oga`, `.opus`          | Ogg with Vorbis or Opus                                            |
+| `audio/webm`       | `.webm`                          | WebM with Vorbis or Opus                                           |
+| `video/x-matroska` | `.mkv`                           | Matroska (audio track only)                                        |
+| `video/mp4`        | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | MP4 video (audio track only)                                       |
+| `video/mpeg`       | `.mpeg`, `.mpg`, `.mpe`          | MPEG-1 or MPEG-2 program stream with MPEG audio (audio track only) |
+| `video/webm`       | `.webm`                          | WebM video (audio track only)                                      |
 
 `audio/x-flac` is accepted as an alias of `audio/flac`. `audio/opus` and `application/ogg` are accepted as aliases of `audio/ogg`. In an MPEG program stream
 only MPEG audio (MP1, MP2, MP3) is decoded: AC-3, DTS and LPCM audio, common on DVDs, is reported as

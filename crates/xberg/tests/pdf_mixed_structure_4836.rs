@@ -1,7 +1,9 @@
 //! A page that OCR does not replace prints the same text whether or not OCR reads another page (#4836).
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 
-use xberg::{ContentFilterConfig, ExtractInput, ExtractionConfig, OutputFormat, PageConfig};
+use std::collections::HashSet;
+use xberg::types::ExtractionMethod;
+use xberg::{ContentFilterConfig, ExtractInput, ExtractedDocument, ExtractionConfig, OutputFormat, PageConfig};
 
 /// The structure of the typed pages holds a little less than the least share of their words, so the native text prints.
 const UNDER: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/under.pdf");
@@ -16,10 +18,7 @@ const BOTH_CHECKS: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/bot
 /// Drawn pages only. Their hidden text layer holds the line at the foot of each page, which the drawing shows too.
 const REPEATED_LINE_3: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_hidden_line_3.pdf");
 const REPEATED_LINE_6: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_hidden_line_6.pdf");
-/// As `REPEATED_LINE_3`, with a line of more than 80 letters and digits.
-#[cfg(feature = "layout-detection")]
-const LONG_LINE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_long_hidden_line.pdf");
-/// Three pages that are a picture of prose over the same line as in `LONG_LINE`. Their hidden text layer holds that line.
+/// Three pages that are a picture of readable prose above the long line held in their hidden text layer.
 const LONG_LINE_UNDER_PROSE: &[u8] =
     include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_long_line_under_prose.pdf");
 /// As `REPEATED_LINE_6`, with the number of the page in the line.
@@ -45,6 +44,11 @@ const PLACED_LABEL_OVER_HIDDEN_LINE: &[u8] =
     include_bytes!("fixtures/ocr/mixed_structure_4836/placed_label_over_hidden_line.pdf");
 const LONG: &str =
     "Minutes of the harbour board and its working groups for moorings, dredging, storage and ferry services 4,821";
+// Words painted in the fixture bodies by generate.py. The hidden lines contain none of them.
+const BODY_WORDS: &[&str] = &[
+    "harbor", "meadow", "lantern", "copper", "walnut", "river", "engine", "garden", "pillar", "basket", "orchard",
+    "timber", "candle", "marble", "saddle", "wagon", "anchor", "barrel", "ladder", "pepper",
+];
 /// The pages after these hold the drawn letters.
 const TYPED_PAGES: usize = 8;
 
@@ -78,10 +82,21 @@ async fn pages_with(
 }
 
 async fn pages_of(pdf: &[u8], config: &ExtractionConfig) -> Vec<String> {
+    let pages = document_of(pdf, config).await.pages;
+    pages.into_iter().map(|page| page.content).collect()
+}
+
+async fn document_of(pdf: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
     let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
     let mut output = xberg::extract(input, config).await.expect("extract the file");
-    let pages = output.results.remove(0).pages;
-    pages.into_iter().map(|page| page.content).collect()
+    assert!(output.errors.is_empty());
+    assert_eq!(output.results.len(), 1);
+    output.results.remove(0)
+}
+
+fn distinct_ocr_body_words(text: &str) -> usize {
+    let words: HashSet<_> = text.split(|c: char| !c.is_ascii_alphabetic()).collect();
+    BODY_WORDS.iter().filter(|word| words.contains(**word)).count()
 }
 
 fn holds_line(text: &str, wanted: &str) -> bool {
@@ -135,6 +150,12 @@ async fn a_typed_table_of_an_unread_page_stays_in_the_list_when_another_page_is_
             let input = ExtractInput::from_bytes(TABLE.to_vec(), "application/pdf", None);
             let mut output = xberg::extract(input, &config).await.expect("extract the file");
             let result = output.results.remove(0);
+            let method = if reads_pages {
+                ExtractionMethod::Mixed
+            } else {
+                ExtractionMethod::Native
+            };
+            assert_eq!(result.extraction_method, Some(method), "{case}");
             let pages: Vec<u32> = result.tables.iter().map(|table| table.page_number).collect();
             assert_eq!(pages, listed, "{case}");
             assert!(
@@ -312,7 +333,7 @@ async fn assert_line_stays(case: &str, pdf: &[u8], line: &dyn Fn(usize) -> Strin
             }
             let line = line(page);
             assert_eq!(unread.trim(), line, "{case}, page {page}");
-            assert!(read.split_whitespace().count() > 12, "{case}, page {page}: {read}");
+            assert!(distinct_ocr_body_words(read) >= 3, "{case}, page {page}: {read}");
             assert_eq!(read.matches(&line).count(), 1, "{case}, page {page}: {read}");
         }
     }
@@ -354,7 +375,7 @@ async fn a_hidden_line_that_repeats_stays_on_the_pages_that_are_read() {
 async fn a_hidden_line_that_layout_detection_marks_as_a_footer_stays_on_the_pages_that_are_read() {
     for (case, pdf, line) in [
         ("three pages", REPEATED_LINE_3, "Minutes of the harbour board 4,821"),
-        ("a long line", LONG_LINE, LONG),
+        ("a long line", LONG_LINE_UNDER_PROSE, LONG),
     ] {
         for strip_repeating_text in [true, false] {
             let case = format!("{case}, strip_repeating_text {strip_repeating_text}");
@@ -372,11 +393,20 @@ async fn a_hidden_line_that_layout_detection_marks_as_a_footer_stays_on_the_page
                 }),
                 ..Default::default()
             };
-            let read = pages_of(pdf, &config).await;
-            assert_eq!(read.len(), 3, "{case}");
-            for page in read {
-                assert!(page.split_whitespace().count() > 12, "{case}: {page}");
-                assert_eq!(page.matches(line).count(), 1, "{case}: {page}");
+            let read = document_of(pdf, &config).await;
+            assert!(
+                matches!(
+                    read.extraction_method,
+                    Some(ExtractionMethod::Ocr | ExtractionMethod::Mixed)
+                ),
+                "{case}: {:?}",
+                read.extraction_method
+            );
+            assert_eq!(read.pages.len(), 3, "{case}");
+            for (index, page) in read.pages.iter().enumerate() {
+                assert_eq!(page.page_number, (index + 1) as u32, "{case}");
+                assert!(distinct_ocr_body_words(&page.content) >= 3, "{case}: {}", page.content);
+                assert_eq!(page.content.matches(line).count(), 1, "{case}: {}", page.content);
             }
         }
     }
@@ -395,6 +425,6 @@ async fn a_running_footer_stays_off_the_typed_pages_when_another_page_is_read() 
         assert_eq!(read[index], unread[index], "page {}", index + 1);
     }
     assert_eq!(unread[1].trim(), line);
-    assert!(read[1].split_whitespace().count() > 12, "{}", read[1]);
+    assert!(distinct_ocr_body_words(&read[1]) >= 3, "{}", read[1]);
     assert_eq!(read[1].matches(line).count(), 1, "{}", read[1]);
 }

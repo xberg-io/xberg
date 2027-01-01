@@ -1,11 +1,20 @@
-//! Recognize a page's layout tables in the raster that supplied the layout detections.
+//! Resolve a page's layout tables and return rejected text to the paragraph stream.
 
-use super::super::rendering::{EncodedPage, PageSource};
-use super::transform_ocr_elements_to_render_space;
+use super::super::document::processed_ocr_layout_dimensions;
+use super::super::rendering::{EncodedPage, PageBoxPt, PageSource};
+use super::super::table_words::drop_tables_of_an_unturned_read;
+use super::{
+    RecognizedTableFrame, RejectedTableEvidence, append_recognized_tables,
+    append_unrecognized_table_fallback_paragraphs, transform_ocr_elements_to_render_space,
+};
 use crate::core::config::ExtractionConfig;
 use crate::layout::{DetectionResult, TatrLease};
 use crate::ocr::layout_assembly::RecognizedTablesOutcome;
-use crate::types::{ExtractedDocument, ProcessingWarning};
+use crate::pdf::native::text::PageMarginFractions;
+use crate::pdf::structure::types::PdfParagraph;
+use crate::types::internal::OcrWordBox;
+use crate::types::internal::table_grid::TableGridSidecar;
+use crate::types::{ExtractedDocument, ProcessingWarning, Table};
 
 pub(super) struct RasterInput<'a> {
     pub(super) encoded: &'a EncodedPage,
@@ -40,6 +49,83 @@ impl RasterInput<'_> {
             }
         }
     }
+}
+
+pub(super) struct Placement<'a> {
+    pub(super) raster: (u32, u32),
+    pub(super) native_page: Option<(&'a xberg_native_pdf::PdfDocument, usize)>,
+    pub(super) has_xobject_document: bool,
+    pub(super) page_points: Option<(f32, f32)>,
+    pub(super) document_page_number: u32,
+    pub(super) first_page_table: usize,
+    pub(super) engine_twin_candidate: Option<usize>,
+}
+
+pub(super) struct RejectedTextFrame {
+    pub(super) raster: (u32, u32),
+    pub(super) turned: bool,
+    pub(super) margins: PageMarginFractions,
+}
+
+pub(super) fn restore_rejected_text(
+    paragraphs: &mut Vec<PdfParagraph>,
+    recognized: &RecognizedTablesOutcome,
+    read: &ExtractedDocument,
+    word_lines: &[Vec<OcrWordBox>],
+    frame: RejectedTextFrame,
+    config: &ExtractionConfig,
+) {
+    // Claims refer to the untransformed word receipt and a paragraph that is still printed. ~keep
+    let evidence = (!frame.turned
+        && frame.margins.top == 0.0
+        && frame.margins.bottom == 0.0
+        && config.content_filter.is_none()
+        && processed_ocr_layout_dimensions(&read.metadata) == Some(frame.raster))
+    .then_some(RejectedTableEvidence {
+        elements: &read.ocr_elements,
+        word_lines,
+        raster: frame.raster,
+    });
+    append_unrecognized_table_fallback_paragraphs(paragraphs, &recognized.unrecognized_table_text, evidence);
+}
+
+/// Place recognized tables and report whether recognition added none before overlap removal.
+pub(super) fn place(
+    recognized: &RecognizedTablesOutcome,
+    read: &ExtractedDocument,
+    page: Placement<'_>,
+    tables: &mut Vec<Table>,
+    grids: &mut Vec<TableGridSidecar>,
+) -> bool {
+    let frame = if let Some((pdf, page_index)) = page.native_page {
+        RecognizedTableFrame::PdfPage {
+            raster: page.raster,
+            page_box: PageBoxPt::from_pdf(pdf, page_index),
+        }
+    } else if page.has_xobject_document {
+        RecognizedTableFrame::DetachedPdfRaster { height: page.raster.1 }
+    } else if let Some(points) = page.page_points {
+        RecognizedTableFrame::PdfPage {
+            raster: page.raster,
+            page_box: PageBoxPt::from_size(points),
+        }
+    } else {
+        RecognizedTableFrame::ImagePixels
+    };
+    let tables_before_recognition = tables.len();
+    append_recognized_tables(
+        recognized,
+        page.document_page_number,
+        frame,
+        page.engine_twin_candidate
+            .filter(|&index| index + 1 == tables_before_recognition),
+        tables,
+        grids,
+    );
+    // A table that leaves below must not hide a table that recognition added.
+    let recognition_added_no_table = tables.len() == tables_before_recognition;
+    drop_tables_of_an_unturned_read(read.ocr_read_receipt, tables, grids, page.first_page_table);
+    recognition_added_no_table
 }
 
 pub(super) async fn recognize(

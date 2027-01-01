@@ -12,7 +12,7 @@ A map of what Xberg can do. Each section links to the guide or reference page wi
 
 ## Format Support
 
-137 file formats across 168 unique file extensions, with 69 compatibility MIME aliases, are handled by native Rust
+139 file formats across 170 unique file extensions, with 71 compatibility MIME aliases, are handled by native Rust
 extractors — no LibreOffice or other external tools required.
 
 <Tabs syncKey="lang">
@@ -121,6 +121,7 @@ Enable the `transcription` feature and set a `transcription` config block to ext
 <span class="format-chip">TOML <code>.toml</code></span>
 <span class="format-chip">SQLite <code>.sqlite .sqlite3 .db</code></span>
 <span class="format-chip">GeoPackage <code>.gpkg .gpkx</code></span>
+<span class="format-chip">Parquet <code>.parquet</code></span>
 </div>
 
 </TabItem>
@@ -403,7 +404,7 @@ Customize the prompts sent to LLMs with Minijinja templates. Available variables
 
 ### For Code
 
-**Code Intelligence** -- Extract functions, classes, imports, exports, symbols, docstrings, and diagnostics from source code via tree-sitter. The upstream tree-sitter-language-pack provides 461 grammars for programming languages, markup, and data formats. Results are available in `ExtractedDocument.code_intelligence` as a `ProcessResult`. Code files produce semantic chunks (function/class-aware) that bypass the text-splitter entirely. Configure content mode with `CodeContentMode`: `chunks` (default, semantic TSLP chunks), `raw` (source as-is), or `structure` (headings + docstrings only).
+**Code Intelligence** -- Extract functions, classes, imports, exports, symbols, docstrings, and diagnostics from source code via tree-sitter. The upstream tree-sitter-language-pack provides 587 grammars for programming languages, markup, and data formats. Results are available in `ExtractedDocument.code_intelligence` as a `ProcessResult`. Code files produce semantic chunks (function/class-aware) that bypass the text-splitter entirely. Configure content mode with `CodeContentMode`: `chunks` (default, semantic TSLP chunks), `raw` (source as-is), or `structure` (headings + docstrings only).
 
 ### For Data Quality
 
@@ -503,7 +504,7 @@ Rust builds are modular through Cargo features. The default feature set is `toki
 
 | Category              | Features                                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
-| **Format extractors** | `pdf`, `excel`, `office`, `hwp`, `hwpx`, `iwork`, `email`, `html`, `xml`, `archives`, `mdx`, `sqlite`, `svg`, `heic` |
+| **Format extractors** | `pdf`, `excel`, `office`, `hwp`, `hwpx`, `iwork`, `email`, `html`, `xml`, `archives`, `mdx`, `sqlite`, `parquet`, `svg`, `heic` |
 | **OCR and ML**        | `ocr`, `ocr-wasm`, `paddle-ocr`, `sceptre-ocr`, `sceptre-ocr-tract`, `layout-detection`, `embeddings`, `reranker`, `transcription`, `liter-llm` |
 | **Text analysis**     | `language-detection`, `chunking`, `quality`, `keywords`, `stopwords`, `diff`, `ner`, `redaction`, `summarization`, `translation`, `classification`, `captioning`, `qr-codes` |
 | **Servers**           | `api`, `api-compat`, `mcp`, `mcp-http`, `otel`                                                          |

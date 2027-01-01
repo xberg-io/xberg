@@ -6,7 +6,7 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 Xberg integrates [tree-sitter-language-pack](https://docs.tree-sitter-language-pack.xberg.io) (TSLP) to parse source code files. When you extract a source code file, Xberg detects the programming language, parses it with tree-sitter, and emits the source as content split at semantic boundaries -- functions, classes, and modules -- rather than fixed line counts.
 
-Xberg uses tree-sitter-language-pack, whose catalog includes **461 grammars** for programming languages, markup, and data formats. See the [TSLP documentation](https://docs.tree-sitter-language-pack.xberg.io) for the full catalog.
+Xberg uses tree-sitter-language-pack, whose catalog includes **587 grammars** for programming languages, markup, and data formats. See the [TSLP documentation](https://docs.tree-sitter-language-pack.xberg.io) for the full catalog.
 
 :::caution[Not available in the WASM build]
 Code intelligence is **excluded from the WebAssembly build** (`@xberg-io/xberg-wasm`). Statically linking the tree-sitter grammar pack pushes the browser `.wasm` binary past the 50 MB per-file limit imposed by public CDNs such as jsDelivr. WASM extracts source files as plain text. Native bindings such as Rust, Python, Node, and Go can parse source and split it at semantic boundaries.

@@ -1,6 +1,9 @@
 #[cfg(pdf_ocr)]
 #[path = "pipeline/batch_render.rs"]
 mod batch_render;
+#[cfg(ocr_native)]
+#[path = "pipeline/latin_coverage_warning.rs"]
+mod latin_coverage_warning;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/placed_read.rs"]
 mod placed_read;
@@ -5371,6 +5374,8 @@ impl MixedOcrContext<'_> {
         self.apply_caption_rewrites(&mut accepted_replacements);
         self.apply_khmer_supplements(&mut accepted_replacements);
         self.emit_unrecovered_glyph_warnings(&accepted_replacements);
+        #[cfg(ocr_native)]
+        self.warn_on_lost_native_latin(&accepted_replacements);
 
         Ok(self.assemble_run(accepted_replacements))
     }
