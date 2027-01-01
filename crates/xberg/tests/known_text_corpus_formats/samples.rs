@@ -418,7 +418,6 @@ async fn pages_document_keeps_every_word() {
 
 /// Slide text and presenter notes, with each object behind its archive header as Keynote writes it.
 #[tokio::test]
-#[ignore = "#6107: the Keynote reader takes archive headers for text and loses the words"]
 async fn keynote_deck_keeps_every_word() {
     let document = extract(&local_fixture("deck.key"), &config(OutputFormat::Plain))
         .await
@@ -432,4 +431,8 @@ async fn keynote_deck_keeps_every_word() {
         Store the telescopes
         Thank the volunteers by name.";
     check(&document.content, expected, Lines).unwrap();
+    assert!(
+        !document.content.contains("Additional Content"),
+        "framed structural members with no text must stay empty"
+    );
 }
