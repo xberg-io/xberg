@@ -3064,7 +3064,7 @@ cd e2e/wasm && NODE_V8_COVERAGE="${XBERG_WASM_BINDING_COVERAGE:-${NODE_V8_COVERA
 
 [crates.test.rust]
 precondition = "command -v cargo >/dev/null 2>&1"
-e2e = "cd e2e/rust && cargo test"
+e2e = "bash scripts/e2e/run-rust.sh"
 
 [crates.test.kotlin_android]
 precondition = "command -v gradle >/dev/null 2>&1"
