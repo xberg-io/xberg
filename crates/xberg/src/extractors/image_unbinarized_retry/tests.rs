@@ -2849,6 +2849,7 @@ fn a_line_only_the_second_read_has_stays_out_of_the_rows_of_a_table() {
         words: Vec::new(),
         after_line,
         before_line: None,
+        nearer: None,
     };
     let new_lines = [
         new_line("above", Some(0)),
@@ -3633,7 +3634,8 @@ fn added_words_stand_at_the_same_place_in_the_text_and_in_the_elements() {
     assert_eq!(words_of(&primary), ["rOTAL", "TOTAL", "CHANGE", "DUE"]);
 }
 
-/// The second read misses the first line, so the new line has only a following line to go by.
+/// The second read holds a new line and any of the three lines of the first read, so the new line has a
+/// shared line before it, behind it, or both, and not always the one next to it.
 #[test]
 fn an_added_line_stands_at_the_same_place_in_the_text_and_in_the_elements() {
     let row = |top: u32| [100, top, 300, top + 30];
@@ -3645,17 +3647,36 @@ fn an_added_line_stands_at_the_same_place_in_the_text_and_in_the_elements() {
             .collect();
         document_owned(&lines)
     };
-    let mut primary = page(&rows);
-    let candidate = page(&[("NEW", row(200)), rows[1], rows[2]]);
-    assert!(super::merge(&mut primary, &candidate, None, false, MergeMode::AddOnly));
-    let expected = ["alpha", "NEW", "bravo", "charlie"];
-    assert_eq!(primary.content.split_whitespace().collect::<Vec<_>>(), expected);
-    assert_eq!(words_of(&primary), expected);
-    let lines: Vec<&str> = primary
-        .ocr_elements
-        .iter()
-        .filter(|element| element.level == OcrElementLevel::Line)
-        .map(|element| element.text.as_str())
-        .collect();
-    assert_eq!(lines, expected);
+    let texts = |document: &ExtractedDocument, level| -> Vec<String> {
+        let elements = document.ocr_elements.iter().filter(|element| element.level == level);
+        elements.map(|element| element.text.clone()).collect()
+    };
+    for (top, shared, with_internal) in [50, 200, 350, 500]
+        .into_iter()
+        .flat_map(|top| (1..8_u8).flat_map(move |shared| [(top, shared, true), (top, shared, false)]))
+    {
+        let case = format!("new line at {top}, shared lines {shared:03b}, internal document {with_internal}");
+        let mut primary = page(&rows);
+        if !with_internal {
+            primary.ocr_internal_document = None;
+        }
+        let mut candidate: Vec<_> = (0..3)
+            .filter(|index| shared >> index & 1 == 1)
+            .map(|index| rows[index])
+            .collect();
+        candidate.push(("NEW", row(top)));
+        candidate.sort_by_key(|(_, bounds)| bounds[1]);
+        assert!(
+            super::merge(&mut primary, &page(&candidate), None, false, MergeMode::AddOnly),
+            "{case}"
+        );
+        let text: Vec<_> = primary.content.split_whitespace().collect();
+        assert_eq!(text.len(), 4, "{case}: {text:?}");
+        assert_eq!(texts(&primary, OcrElementLevel::Line), text, "{case}");
+        assert_eq!(texts(&primary, OcrElementLevel::Word), text, "{case}");
+        if shared == 0b111 || (top, shared) == (350, 0b101) {
+            let above = rows.iter().filter(|(_, bounds)| bounds[1] < top).count();
+            assert_eq!(text[above], "NEW", "{case}: {text:?}");
+        }
+    }
 }

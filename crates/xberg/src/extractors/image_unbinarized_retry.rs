@@ -936,6 +936,15 @@ struct NewLine {
     words: Vec<AddedWord>,
     after_line: Option<usize>,
     before_line: Option<usize>,
+    /// Which of the two lines every view of the page places this one by when it has both, in a read that
+    /// only gains words. `None` leaves the choice to each view.
+    nearer: Option<Neighbor>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Neighbor {
+    Previous,
+    Next,
 }
 
 struct NewLineMerge {
@@ -1673,6 +1682,11 @@ pub(super) fn merge(
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
+    if mode == MergeMode::AddOnly {
+        for new_line in &mut new_lines {
+            new_line.nearer = nearer_neighbor(new_line, &primary_lines);
+        }
+    }
     if keep_first {
         primary.ocr_first_read = Some(Box::new(primary.clone()));
     }
@@ -1907,6 +1921,7 @@ fn new_line_from_words(candidate_index: usize, mut words: Vec<AddedWord>) -> Opt
         words,
         after_line: None,
         before_line: None,
+        nearer: None,
     })
 }
 
@@ -2019,6 +2034,16 @@ fn annotate_new_line_anchors(new_lines: &mut [NewLine], matches: &[Option<usize>
             .iter()
             .find_map(|matched| *matched);
     }
+}
+
+fn nearer_neighbor(new_line: &NewLine, primary_lines: &[TextLine]) -> Option<Neighbor> {
+    let distance = |index: usize| apply::gap_within_or_outside(&new_line.bounds, &primary_lines[index].bounds);
+    let (previous, next) = new_line.after_line.zip(new_line.before_line)?;
+    Some(if distance(next) < distance(previous) {
+        Neighbor::Next
+    } else {
+        Neighbor::Previous
+    })
 }
 
 #[path = "image_unbinarized_retry/apply.rs"]
