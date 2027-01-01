@@ -7,6 +7,10 @@ on:
         description: Exact diagnostic source tree before proof workflow overlay
         required: true
         type: string
+      include_historical:
+        description: Require the published verified historical caption checkpoint
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,7 +22,7 @@ jobs:
           github.ref == 'refs/heads/proof/5856-caption-full-profile' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 160
+    timeout-minutes: 210
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -31,13 +35,21 @@ jobs:
       XBERG_OFFLINE: "1"
       HF_HUB_OFFLINE: "1"
       BASE: 82378bd21cd6b940cf06b6bae4602df2747fe748
+      BASE_TREE: e6380665e4844bf1eddf77fcccd9a0bd146b689d
+      PRIOR_PROOF: f5934f918e3674dd220ba1112652890d4817baab
+      PRIOR_TREE: 3744d6b9515cd6b74ff751da1e1f23c96e68d00a
+      HISTORICAL: 37fd2f095e60f55fe8f741313d39faa0d581df76
+      HISTORICAL_TREE: 16d969f570caa90b23be509a697d6839d880c199
+      HISTORICAL_CORPUS: 44dc82d9f7596d83f134a92646ff4ac06007cc6d
+      INCLUDE_HISTORICAL: ${{ inputs.include_historical }}
+      PATCH_SHA256: 884bc7f7f8343c015a218992c797a88ef5e5465edd3dc8cec941bb9878382269
       CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
       SOURCE_TREE: 0892b811143b2316076ed53d330c9fc3adb91360
       DISPATCH_TREE: ${{ inputs.proof_tree }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           submodules: true
           persist-credentials: false
 
@@ -46,17 +58,21 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = "$BASE"
+          test "$(git show -s --format=%P HEAD)" = "$PRIOR_PROOF"
+          test "$(git show -s --format=%P "$PRIOR_PROOF")" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git rev-parse "$PRIOR_PROOF^{tree}")" = "$PRIOR_TREE"
+          test "$(git diff --name-only "$PRIOR_PROOF" HEAD)" = .github/workflows/ci-rust.yaml
           test "$DISPATCH_TREE" = "$SOURCE_TREE"
           test "$(git rev-parse HEAD:crates/xberg/src/extractors/pdf/ocr/caption_conversion.rs)" = 14a2d6f26df7af0e5b3d55887e342f99f9cd9200
           test "$(git rev-parse HEAD:crates/xberg/tests/pdf_ocr_caption_2530.rs)" = b6d9c2793f2ca90995609e376fac0af4d22d1f7e
           diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml crates/xberg/src/extractors/pdf/ocr/caption_conversion.rs) \
-            <(git diff --name-only HEAD^ HEAD)
+            <(git diff --name-only "$BASE" HEAD)
           test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
           test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
           index="$RUNNER_TEMP/caption-source.index"
           GIT_INDEX_FILE="$index" git read-tree HEAD
-          workflow_blob=$(git rev-parse HEAD^:.github/workflows/ci-rust.yaml)
+          workflow_blob=$(git rev-parse "$BASE:.github/workflows/ci-rust.yaml")
           GIT_INDEX_FILE="$index" git update-index --cacheinfo "100644,$workflow_blob,.github/workflows/ci-rust.yaml"
           test "$(GIT_INDEX_FILE="$index" git write-tree)" = "$SOURCE_TREE"
 
@@ -94,47 +110,215 @@ jobs:
         run: |
           set -euo pipefail
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5856-tessdata")"
-          test -s "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check --status
           test -s "$tessdata/osd.traineddata"
           printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
 
-      - name: Compare one exact strict fixture on each source
+      - name: Verify the optional signed historical source
+        if: inputs.include_historical
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin refs/heads/proof/5856-caption-historical
+          test "$(git rev-parse FETCH_HEAD)" = "$HISTORICAL"
+          test "$(git rev-parse "$HISTORICAL^{tree}")" = "$HISTORICAL_TREE"
+          test "$(git rev-parse "$HISTORICAL:test_documents")" = "$HISTORICAL_CORPUS"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$HISTORICAL" |
+            jq -e --arg sha "$HISTORICAL" --arg tree "$HISTORICAL_TREE" \
+              '.sha == $sha and .commit.tree.sha == $tree and .commit.verification.verified' >/dev/null
+          printf 'verified_historical=%s historical_tree=%s\n' "$HISTORICAL" "$HISTORICAL_TREE"
+
+      - name: Compare one exact strict fixture and scalar caption receipt on each source
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          proof="$GITHUB_SHA"
-          root="$RUNNER_TEMP/caption-parent"
-          git worktree add --detach "$root" "$BASE"
-          fixture=pdf_scanned/docling_scanned.pdf
-          mkdir -p "$root/test_documents/pdf_scanned"
-          cp "test_documents/$fixture" "$root/test_documents/$fixture"
-          cmp "test_documents/$fixture" "$root/test_documents/$fixture"
-          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          receipts="$(mktemp -d "$RUNNER_TEMP/caption5856.XXXXXX")"
+          trap 'rm -rf -- "$receipts"' EXIT
+          patch="$receipts/caption-suffix.patch"
+          base64 --decode >"$patch" <<'PATCH_BASE64'
+          LS0tIGEvY3JhdGVzL3hiZXJnL3Rlc3RzL3BkZl9vY3JfY2FwdGlvbl8yNTMwLnJzCisrKyBiL2Ny
+          YXRlcy94YmVyZy90ZXN0cy9wZGZfb2NyX2NhcHRpb25fMjUzMC5ycwpAQCAtMzYsMiArMzYsNjgg
+          QEAKICAgICB0YWJsZTogT2NyVGFibGUsCit9CisKK2ZuIGNhcHRpb25fcHJvYmVfcHJvamVjdGlv
+          bih0ZXh0OiAmc3RyKSAtPiBzZXJkZV9qc29uOjpWYWx1ZSB7CisgICAgbGV0IGNvdW50ID0gfGV4
+          cGVjdGVkfCB0ZXh0LmNoYXJzKCkuZmlsdGVyKHwmY2h8IGNoID09IGV4cGVjdGVkKS5jb3VudCgp
+          OworICAgIGxldCBhbHBoYW51bWVyaWNzX2VxdWFsID0gdGV4dAorICAgICAgICAuY2hhcnMoKQor
+          ICAgICAgICAuZmlsdGVyKHxjaHwgY2guaXNfYWxwaGFudW1lcmljKCkpCisgICAgICAgIC5lcShD
+          QVBUSU9OLmNoYXJzKCkuZmlsdGVyKHxjaHwgY2guaXNfYWxwaGFudW1lcmljKCkpKTsKKyAgICBs
+          ZXQgZXF1YWxfZXhjZXB0X2xhc3RfZG91YmxlX3F1b3RlID0gQ0FQVElPTi5yZmluZCgnXHV7MjAx
+          ZH0nKS5pc19zb21lX2FuZCh8YXR8IHsKKyAgICAgICAgbGV0IChiZWZvcmUsIHRhaWwpID0gQ0FQ
+          VElPTi5zcGxpdF9hdChhdCk7CisgICAgICAgIGxldCBzdWZmaXggPSB0YWlsLnN0cmlwX3ByZWZp
+          eCgnXHV7MjAxZH0nKS51bndyYXAoKTsKKyAgICAgICAgWyciJywgJ1x1ezIwMTl9J10uaW50b19p
+          dGVyKCkuYW55KHxyZXBsYWNlbWVudHwgeworICAgICAgICAgICAgdGV4dC5zdHJpcF9wcmVmaXgo
+          YmVmb3JlKQorICAgICAgICAgICAgICAgIC5hbmRfdGhlbih8bWlkZGxlfCBtaWRkbGUuc3RyaXBf
+          cHJlZml4KHJlcGxhY2VtZW50KSkKKyAgICAgICAgICAgICAgICA9PSBTb21lKHN1ZmZpeCkKKyAg
+          ICAgICAgfSkKKyAgICB9KTsKKyAgICBzZXJkZV9qc29uOjpqc29uISh7CisgICAgICAgICJzaGEy
+          NTYiOiBoZXg6OmVuY29kZShTaGEyNTY6OmRpZ2VzdCh0ZXh0KSksCisgICAgICAgICJieXRlcyI6
+          IHRleHQubGVuKCksCisgICAgICAgICJsaW5lcyI6IHRleHQubGluZXMoKS5jb3VudCgpLAorICAg
+          ICAgICAicGFyYWdyYXBocyI6IHRleHQuc3BsaXQoIlxuXG4iKS5maWx0ZXIofGJsb2NrfCAhYmxv
+          Y2sudHJpbSgpLmlzX2VtcHR5KCkpLmNvdW50KCksCisgICAgICAgICJ0ZXJtaW5hbF9saW5lX2Jy
+          ZWFrIjogdGV4dC5lbmRzX3dpdGgoJ1xuJyksCisgICAgICAgICJsaXRlcmFsIjogdGV4dCA9PSBD
+          QVBUSU9OLAorICAgICAgICAiZXF1YWxfZXhjZXB0X2xhc3RfZG91YmxlX3F1b3RlIjogZXF1YWxf
+          ZXhjZXB0X2xhc3RfZG91YmxlX3F1b3RlLAorICAgICAgICAid2hpdGVzcGFjZV90b2tlbnNfZXF1
+          YWwiOiB0ZXh0LnNwbGl0X3doaXRlc3BhY2UoKS5lcShDQVBUSU9OLnNwbGl0X3doaXRlc3BhY2Uo
+          KSksCisgICAgICAgICJhbHBoYW51bWVyaWNzX2VxdWFsIjogYWxwaGFudW1lcmljc19lcXVhbCwK
+          KyAgICAgICAgInN0cmFpZ2h0X2RvdWJsZV9xdW90ZXMiOiBjb3VudCgnIicpLAorICAgICAgICAi
+          b3BlbmluZ19jdXJseV9kb3VibGVfcXVvdGVzIjogY291bnQoJ1x1ezIwMWN9JyksCisgICAgICAg
+          ICJjbG9zaW5nX2N1cmx5X2RvdWJsZV9xdW90ZXMiOiBjb3VudCgnXHV7MjAxZH0nKSwKKyAgICAg
+          ICAgImNsb3NpbmdfY3VybHlfc2luZ2xlX3F1b3RlcyI6IGNvdW50KCdcdXsyMDE5fScpLAorICAg
+          IH0pCit9CisKKyNbYWxsb3coY2xpcHB5OjpwcmludF9zdGRlcnIsIHJlYXNvbiA9ICJzY3JhdGNo
+          IGNhcHRpb24gcHJvb2YgZW1pdHMgYm91bmRlZCBzY2FsYXIgcmVjZWlwdHMiKV0KK2ZuIHJlcG9y
+          dF9jYXB0aW9uX3Byb2JlKGRvY3VtZW50OiAmeGJlcmc6OnR5cGVzOjpFeHRyYWN0ZWREb2N1bWVu
+          dCkgeworICAgIGxldCBwYWdlID0gZG9jdW1lbnQucGFnZXMuZ2V0KDgpOworICAgIGxldCBhbmNo
+          b3JfY291bnQgPSBwYWdlLm1hcF9vcigwLCB8cGFnZXwgcGFnZS5jb250ZW50Lm1hdGNoZXMoQ0FQ
+          VElPTl9TVEFSVCkuY291bnQoKSk7CisgICAgbGV0IHByZWZpeF9hbmRfY2FwdGlvbiA9IHBhZ2Uu
+          YW5kX3RoZW4ofHBhZ2V8IHsKKyAgICAgICAgbGV0IChvZmZzZXQsIF8pID0gcGFnZS5jb250ZW50
+          Lm1hdGNoX2luZGljZXMoQ0FQVElPTl9TVEFSVCkubmV4dCgpPzsKKyAgICAgICAgU29tZShwYWdl
+          LmNvbnRlbnQuc3BsaXRfYXQob2Zmc2V0KSkKKyAgICB9KTsKKyAgICBsZXQgbGFzdCA9IGRvY3Vt
+          ZW50LmRvY3VtZW50LmFzX3JlZigpLmFuZF90aGVuKHxzdHJ1Y3R1cmV8IHN0cnVjdHVyZS5ub2Rl
+          cy5sYXN0KCkpOworICAgIGxldCBsYXN0X3BhcmFncmFwaCA9IGxhc3QuYW5kX3RoZW4ofG5vZGV8
+          IG1hdGNoICZub2RlLmNvbnRlbnQgeworICAgICAgICBOb2RlQ29udGVudDo6UGFyYWdyYXBoIHsg
+          dGV4dCB9ID0+IFNvbWUodGV4dC5hc19zdHIoKSksCisgICAgICAgIF8gPT4gTm9uZSwKKyAgICB9
+          KTsKKyAgICBsZXQgcmVjZWlwdCA9IHNlcmRlX2pzb246Ompzb24hKHsKKyAgICAgICAgInBhZ2Vz
+          IjogZG9jdW1lbnQucGFnZXMubGVuKCksCisgICAgICAgICJvY3JfaXNfdGVzc2VyYWN0IjogcGFn
+          ZS5hbmRfdGhlbih8cGFnZXwgcGFnZS5vY3JfY29uZmlkZW5jZS5hc19yZWYoKSkKKyAgICAgICAg
+          ICAgIC5pc19zb21lX2FuZCh8Y29uZmlkZW5jZXwgY29uZmlkZW5jZS5iYWNrZW5kID09ICJ0ZXNz
+          ZXJhY3QiKSwKKyAgICAgICAgIm9jcl93b3JkcyI6IHBhZ2UuYW5kX3RoZW4ofHBhZ2V8IHBhZ2Uu
+          b2NyX2NvbmZpZGVuY2UuYXNfcmVmKCkpLm1hcCh8Y29uZmlkZW5jZXwgY29uZmlkZW5jZS53b3Jk
+          X2NvdW50KSwKKyAgICAgICAgInBhZ2VfbmluZV90YWJsZXMiOiBwYWdlLm1hcCh8cGFnZXwgcGFn
+          ZS50YWJsZXMubGVuKCkpLAorICAgICAgICAiZG9jdW1lbnRfdGFibGVzIjogZG9jdW1lbnQudGFi
+          bGVzLmxlbigpLAorICAgICAgICAiYW5jaG9yX2NvdW50IjogYW5jaG9yX2NvdW50LAorICAgICAg
+          ICAiZG9jdW1lbnRfZW5kc193aXRoX3BhZ2UiOiBwYWdlLmlzX3NvbWVfYW5kKHxwYWdlfCBkb2N1
+          bWVudC5jb250ZW50LmVuZHNfd2l0aCgmcGFnZS5jb250ZW50KSksCisgICAgICAgICJwcmVmaXhf
+          bWF0Y2hlc19vcmlnaW5hbCI6IHByZWZpeF9hbmRfY2FwdGlvbi5tYXAofChwcmVmaXgsIF8pfAor
+          ICAgICAgICAgICAgaGV4OjplbmNvZGUoU2hhMjU2OjpkaWdlc3QocHJlZml4KSkgPT0gUEFHRV9Q
+          UkVGSVhfU0hBMjU2KSwKKyAgICAgICAgInByZWZpeF9lbmRzX2luX3BhcmFncmFwaF9icmVhayI6
+          IHByZWZpeF9hbmRfY2FwdGlvbi5tYXAofChwcmVmaXgsIF8pfCBwcmVmaXguZW5kc193aXRoKCJc
+          blxuIikpLAorICAgICAgICAicGFnZV9jYXB0aW9uIjogcHJlZml4X2FuZF9jYXB0aW9uLm1hcCh8
+          KF8sIGNhcHRpb24pfCBjYXB0aW9uX3Byb2JlX3Byb2plY3Rpb24oY2FwdGlvbikpLAorICAgICAg
+          ICAibGFzdF9ub2RlX29uX3BhZ2VfbmluZSI6IGxhc3QuaXNfc29tZV9hbmQofG5vZGV8IG5vZGUu
+          cGFnZSA9PSBTb21lKDkpKSwKKyAgICAgICAgImxhc3Rfbm9kZV9wYXJhZ3JhcGgiOiBsYXN0X3Bh
+          cmFncmFwaC5tYXAoY2FwdGlvbl9wcm9iZV9wcm9qZWN0aW9uKSwKKyAgICAgICAgInBhZ2VfYW5k
+          X2xhc3Rfbm9kZV9jYXB0aW9uX2VxdWFsIjogcHJlZml4X2FuZF9jYXB0aW9uLnppcChsYXN0X3Bh
+          cmFncmFwaCkKKyAgICAgICAgICAgIC5tYXAofCgoXywgY2FwdGlvbiksIHBhcmFncmFwaCl8IHBh
+          cmFncmFwaCA9PSBjYXB0aW9uKSwKKyAgICB9KTsKKyAgICBlcHJpbnRsbiEoImNhcHRpb241ODU2
+          IHtyZWNlaXB0fSIpOwogfQpAQCAtNjUsMiArMTMxLDMgQEAKICAgICBsZXQgZG9jdW1lbnQgPSBo
+          ZWxwZXJzOjpleHRyYWN0X2J5dGVzX2RvY3VtZW50X2Jsb2NraW5nKCZieXRlcywgImFwcGxpY2F0
+          aW9uL3BkZiIsICZjb25maWcpLnVud3JhcCgpOworICAgIHJlcG9ydF9jYXB0aW9uX3Byb2JlKCZk
+          b2N1bWVudCk7CiAgICAgbGV0IHBhZ2VzID0gJmRvY3VtZW50LnBhZ2VzOwo=
+          PATCH_BASE64
+          printf '%s  %s\n' "$PATCH_SHA256" "$patch" | sha256sum --check --status
+          test_file=crates/xberg/tests/pdf_ocr_caption_2530.rs
+          iterator_file=crates/xberg/tests/fixtures/ocr_caption_2530/p9-iterator.json
+          new_current_blob=719d03964fe6a662435d5fc35ad4902d48c11820
+          fixture=test_documents/pdf_scanned/docling_scanned.pdf
           features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
           selector=preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+
+          checkout_lane() {
+            local commit="$1" dir="$2"
+            git worktree add --detach "$dir" "$commit"
+            mkdir -p "$dir/test_documents/pdf_scanned"
+            cp "$fixture" "$dir/$fixture"
+            cmp "$fixture" "$dir/$fixture"
+          }
           stage() {
-            local dir="$1" label="$2" commit="$3" rc=0 log="$RUNNER_TEMP/caption-$2.log"
-            test "$(git -C "$dir" rev-parse HEAD)" = "$commit"
-            touch "$dir/crates/xberg/src/lib.rs"
+            local dir="$1" label="$2" commit="$3" old_blob="$4" patched_blob="$5" rc=0 log="$receipts/$2.log"
+            test "$(git -C "$dir" rev-parse HEAD)" = "$commit" || return 2
+            test "$(git -C "$dir" rev-parse "HEAD:$test_file")" = "$old_blob" || return 2
+            test "$(git -C "$dir" rev-parse "HEAD:$iterator_file")" = 2c91557de2649acb58bcb101ea98de90be8e2ddb || return 2
+            git -C "$dir" apply --check "$patch" || return 2
+            git -C "$dir" apply "$patch" || return 2
+            test "$(git -C "$dir" hash-object "$test_file")" = "$patched_blob" || return 2
+            test "$(git -C "$dir" diff --name-only --ignore-submodules=all)" = "$test_file" || return 2
+            touch "$dir/crates/xberg/src/lib.rs" || return 2
             (cd "$dir" && cargo test --locked -p xberg --features "$features" \
               --test pdf_ocr_caption_2530 -- --exact --show-output --test-threads=1 "$selector") >"$log" 2>&1 || rc=$?
             python3 - "$log" "$rc" "$selector" "$label" <<'PY'
           from pathlib import Path
+          import hashlib
+          import json
           import re
           import sys
 
-          log = Path(sys.argv[1]).read_text(errors="replace")
-          status = int(sys.argv[2])
-          name, label = sys.argv[3:]
+          def valid_hash(value):
+              return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+
+          def nonnegative(value):
+              return type(value) is int and value >= 0
+
+          def valid_fields(value, booleans, counts, optional_booleans=(), optional_counts=(), extra=()):
+              return (
+                  isinstance(value, dict)
+                  and value.keys() == set(booleans) | set(counts) | set(optional_booleans) | set(optional_counts) | set(extra)
+                  and all(type(value[key]) is bool for key in booleans)
+                  and all(nonnegative(value[key]) for key in counts)
+                  and all(value[key] is None or type(value[key]) is bool for key in optional_booleans)
+                  and all(value[key] is None or nonnegative(value[key]) for key in optional_counts)
+              )
+
+          def valid_projection(value):
+              if value is None:
+                  return True
+              if not valid_fields(
+                  value,
+                  ("terminal_line_break", "literal", "equal_except_last_double_quote",
+                   "whitespace_tokens_equal", "alphanumerics_equal"),
+                  ("bytes", "lines", "paragraphs", "straight_double_quotes", "opening_curly_double_quotes",
+                   "closing_curly_double_quotes", "closing_curly_single_quotes"),
+                  extra=("sha256",),
+              ):
+                  return False
+              return valid_hash(value["sha256"])
+
+          def valid_receipt(value):
+              if not valid_fields(
+                  value,
+                  ("ocr_is_tesseract", "document_ends_with_page", "last_node_on_page_nine"),
+                  ("pages", "document_tables", "anchor_count"),
+                  ("prefix_matches_original", "prefix_ends_in_paragraph_break", "page_and_last_node_caption_equal"),
+                  ("ocr_words", "page_nine_tables"),
+                  ("page_caption", "last_node_paragraph"),
+              ):
+                  return False
+              return valid_projection(value["page_caption"]) and valid_projection(value["last_node_paragraph"])
+
+          path, result, name, label = sys.argv[1:]
+          log = Path(path).read_text(errors="replace")
+          status = int(result)
           collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
           hits = re.findall(rf"^test {re.escape(name)} \.\.\. (ok|FAILED)$", log, re.M)
           summary = re.findall(r"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; 0 ignored;", log, re.M)
           exact = "render the six caption lines as one prose block on page nine" in log
           compiled = "Compiling xberg " in log
           codes = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", log, re.M)))
-          print(f"caption_full label={label} compiled={int(compiled)} exit={status} collected={','.join(collected) or 'none'} named={','.join(hits) or 'none'} known_suffix_failure={int(exact)} compiler_codes={','.join(codes) or 'none'}")
-          if collected != ["1"] or not compiled or codes:
+          binaries = re.findall(r"^\s*Running tests/pdf_ocr_caption_2530\.rs \((.+)\)$", log, re.M)
+          binary_sha = None
+          if len(binaries) == 1 and Path(binaries[0]).is_file():
+              with Path(binaries[0]).open("rb") as binary:
+                  binary_sha = hashlib.file_digest(binary, "sha256").hexdigest()
+          receipts = re.findall(r"^caption5856 (.*)$", log, re.M)
+          receipt = None
+          if len(receipts) == 1 and 0 < len(receipts[0]) <= 4096:
+              try:
+                  parsed = json.loads(receipts[0])
+                  if valid_receipt(parsed):
+                      receipt = parsed
+              except (ValueError, RecursionError):
+                  pass
+          print(
+              f"caption_full label={label} compiled={int(compiled)} exit={status} "
+              f"collected={','.join(collected) or 'none'} named={','.join(hits) or 'none'} "
+              f"known_suffix_failure={int(exact)} compiler_codes={','.join(codes) or 'none'} "
+              f"binary_sha256={binary_sha} scalar_receipts={int(receipt is not None)}"
+          )
+          if receipt is not None:
+              print(f"caption_full label={label} scalar={json.dumps(receipt, sort_keys=True)}")
+          if collected != ["1"] or not compiled or codes or not binary_sha or receipt is None:
               raise SystemExit(2)
           if status == 0 and hits == ["ok"] and summary == [("ok", "1", "0")]:
               raise SystemExit(0)
@@ -143,9 +327,21 @@ jobs:
           raise SystemExit(2)
           PY
           }
+
+          parent_dir="$RUNNER_TEMP/caption-scalar-parent"
+          checkout_lane "$BASE" "$parent_dir"
           parent=0
           candidate=0
-          stage "$root" parent "$BASE" || parent=$?
-          stage "$GITHUB_WORKSPACE" candidate "$proof" || candidate=$?
-          printf 'caption_full parent=%s candidate=%s\n' "$parent" "$candidate"
-          [[ "$parent" == 0 && "$candidate" == 0 ]]
+          historical=0
+          historical_label=not_requested
+          stage "$parent_dir" parent "$BASE" b6d9c2793f2ca90995609e376fac0af4d22d1f7e "$new_current_blob" || parent=$?
+          stage "$GITHUB_WORKSPACE" candidate "$GITHUB_SHA" b6d9c2793f2ca90995609e376fac0af4d22d1f7e "$new_current_blob" || candidate=$?
+          if [[ "$INCLUDE_HISTORICAL" == true ]]; then
+            historical_dir="$RUNNER_TEMP/caption-scalar-historical"
+            checkout_lane "$HISTORICAL" "$historical_dir"
+            stage "$historical_dir" historical "$HISTORICAL" 578441ecabdd5089a0ada0fec521d9be67d11b1f \
+              c52b9399ec37f4f38ac2d8c4af3c55a4766254ca || historical=$?
+            historical_label="$historical"
+          fi
+          printf 'caption_full parent=%s candidate=%s historical=%s\n' "$parent" "$candidate" "$historical_label"
+          [[ "$parent" == 0 && "$candidate" == 0 && "$historical" == 0 ]]
