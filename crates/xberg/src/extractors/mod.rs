@@ -155,6 +155,9 @@ pub mod doc;
 pub(crate) mod publisher;
 
 #[cfg(feature = "office")]
+pub(crate) mod works;
+
+#[cfg(feature = "office")]
 pub mod dbf;
 
 #[cfg(feature = "office")]
@@ -550,6 +553,7 @@ fn register_office_extractors(registry: &mut crate::plugins::registry::DocumentE
     registry.register_internal_if_absent(Arc::new(TypstExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(DocExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(publisher::PublisherExtractor))?;
+    registry.register_internal_if_absent(Arc::new(works::WorksExtractor))?;
     registry.register_internal_if_absent(Arc::new(DocxExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(PptExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(PptxExtractor::new()))?;
@@ -673,6 +677,7 @@ mod tests {
             assert_present("iges-extractor");
             assert_present("doc-extractor");
             assert_present("publisher-extractor");
+            assert_present("works-extractor");
             assert_present("docx-extractor");
             assert_present("ppt-extractor");
             assert_present("pptx-extractor");
