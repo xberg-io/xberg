@@ -1093,6 +1093,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &[],
     },
     FormatEntry {
+        extensions: &["mov"],
+        mime_type: "video/quicktime",
+        aliases: &[],
+    },
+    FormatEntry {
         extensions: &["mpeg", "mpg", "mpe"],
         mime_type: "video/mpeg",
         aliases: &[],
@@ -2707,7 +2712,10 @@ fn detect_mime_type_from_bytes_with_inspection(
         return sniffed.map(str::to_string);
     }
 
-    if let Some(kind) = infer::get(content) {
+    // infer also calls isolated moov/mdat atoms QuickTime, but the demuxer requires ftyp. ~keep
+    if let Some(kind) = infer::get(content)
+        .filter(|kind| kind.mime_type() != "video/quicktime" || matches!(content.get(4..12), Some(b"ftypqt  ")))
+    {
         let mime_type = kind.mime_type();
 
         #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
@@ -5053,6 +5061,25 @@ mod tests {
             detect_mime_type_from_bytes(&[0x00, 0x00, 0x01, 0xBA, 0x44, 0x00]).unwrap(),
             "video/mpeg"
         );
+    }
+
+    #[test]
+    fn detects_quicktime_without_claiming_mp4() {
+        let quicktime = b"\0\0\0\x14ftypqt  \0\0\0\0qt  ";
+        let mp4 = b"\0\0\0\x14ftypisom\0\0\0\0isom";
+        assert_eq!(detect_mime_type_from_bytes(quicktime).unwrap(), "video/quicktime");
+        assert_eq!(detect_mime_type_from_bytes(mp4).unwrap(), "video/mp4");
+        assert_eq!(detect_mime_type("recording.mov", false).unwrap(), "video/quicktime");
+
+        for unbranded in [
+            b"\0\0\0\x14moov\0\0\0\0\0\0\0\0\0\0\0\0",
+            b"\0\0\0\x14mdat\0\0\0\0\0\0\0\0\0\0\0\0",
+        ] {
+            assert_ne!(
+                detect_mime_type_from_bytes(unbranded).as_deref().ok(),
+                Some("video/quicktime")
+            );
+        }
     }
 
     #[test]

@@ -769,6 +769,7 @@ owned_paths = [
   "docs-site/src/snippets-generated/rust/format_specific/format_mbox.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_mhtml.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_mkv.md",
+  "docs-site/src/snippets-generated/rust/format_specific/format_mov.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_odg.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_ogg.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_onenote.md",
