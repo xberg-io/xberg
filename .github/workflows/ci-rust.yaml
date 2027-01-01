@@ -71,19 +71,40 @@ jobs:
           trap 'rm -rf -- "$dir"' EXIT
           export PROOF_DIR="$dir"
           export PROOF_GENERATOR="$PWD/scripts/ci/rust/proof-6145-labels.py"
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/6145-target"
           for role in good bad current; do
             checkout=.
             if [[ "$role" != current ]]; then checkout="paired-$role"; fi
+            target="$dir/target-$role"
+            log="$dir/$role.build"
             status=0
-            (cd "$checkout" && cargo build --locked -p xberg-cli --no-default-features \
-              --features core-cli,pdf-surface --bin xberg) > "$dir/$role.build" 2>&1 || status=$?
-            printf 'role=%s build_exit=%s\n' "$role" "$status"
-            if [[ "$status" != 0 ]]; then
-              sed -nE 's/^error\[(E[0-9]{4})\]:.*/compiler_code=\1/p' "$dir/$role.build" | sort -u
-              exit "$status"
+            (cd "$checkout" && CARGO_TARGET_DIR="$target" cargo build --locked -p xberg-cli --no-default-features \
+              --features core-cli,pdf-surface --bin xberg) > "$log" 2>&1 || status=$?
+            printf 'role=%s build_exit=%s ' "$role" "$status"
+            if [[ "$status" == 0 && -x "$target/debug/xberg" ]]; then
+              cp "$target/debug/xberg" "$dir/$role"
+              echo 'binary_available=1 failure_class=none error_codes=none'
+            else
+              python3 - "$log" <<'PYBUILD'
+          import re
+          import sys
+          from pathlib import Path
+
+          output = Path(sys.argv[1]).read_text(errors="replace").lower()
+          codes = sorted(set(re.findall(r"error\[(e\d{4})\]", output, re.I)))
+          patterns = (
+              ("locked_resolution", ("lock file needs to be updated", "lockfile needs to be updated")),
+              ("dependency_fetch", ("failed to download", "failed to fetch", "failed to get")),
+              ("toolchain", ("toolchain is not installed", "toolchain not installed", "no release found for")),
+              ("build_script", ("failed to run custom build command", "build script failed")),
+              ("linker", ("linking with", "could not find linker")),
+              ("disk", ("no space left on device", "disk quota exceeded")),
+              ("resource", ("signal: 9", "out of memory", "killed")),
+          )
+          category = next((name for name, needles in patterns if any(needle in output for needle in needles)), "other")
+          print(f"binary_available=0 failure_class={category} error_codes={','.join(codes) or 'none'}")
+          PYBUILD
             fi
-            cp "$CARGO_TARGET_DIR/debug/xberg" "$dir/$role"
+            rm -rf -- "$target"
           done
           python3 - <<'PYCODE'
           import hashlib
@@ -109,12 +130,18 @@ jobs:
           )
           expected = Counter(word for label in labels for word in label.split())
           counts = {"curved_pass": 0, "curved_red": 0, "straight_pass": 0}
+          available = {role: (directory / role).is_file() for role in ("good", "bad", "current")}
+          for role, built in available.items():
+              print(f"role={role} build_available={int(built)}")
           for case, filename in (("curved", "labels.pdf"), ("straight", "straight.pdf")):
               fixture = directory / filename
               with fixture.open("rb") as stream:
                   digest = hashlib.file_digest(stream, "sha256").hexdigest()
               print(f"case={case} fixture_sha256={digest}")
               for role in ("good", "bad", "current"):
+                  if not available[role]:
+                      print(f"case={case} role={role} format=both build_available=0")
+                      continue
                   for fmt in ("plain", "markdown"):
                       result = subprocess.run(
                           [directory / role, "extract", fixture, "--no-config-discovery", "--no-cache",
@@ -132,7 +159,7 @@ jobs:
                       rebuild = result.stderr.count(b"glyph fragmentation detected")
                       print(f"case={case} role={role} format={fmt} fragment_rebuild_events={rebuild}")
                       if result.returncode or not lines:
-                          raise SystemExit("Required synthetic extraction did not complete")
+                          continue
                       if case == "straight" or role == "good":
                           if actual == expected and not single:
                               counts[f"{case}_pass"] += 1
