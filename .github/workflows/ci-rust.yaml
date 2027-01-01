@@ -38,6 +38,11 @@ on:
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      proof_tree:
+        description: Exact tree of the signed proof overlay
+        required: false
+        type: string
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -57,3 +62,156 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  adjacent-table-row-ownership:
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5993-source-word-identity' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      XBERG_PROOF_5993_SOURCE_IDENTITY: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      HF_HUB_OFFLINE: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      FIXTURE_SHA256: 420a91c487f745d2b874d405d6140ad4f9f0597d380477f2725bf36d15ec915f
+      ENGLISH_SHA256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Verify the exact candidate and diagnostic overlay
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          product=40ecfc76566cbd430f41a50b500e68868cf7ef24
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 663f0bddbb949fd7ff1484e72ff3035300c79e2a
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git rev-parse HEAD:crates/xberg/tests/ocr_table_words_printed_once.rs)" = 677f6986594e7ef621cd783ef046af1514474ce0
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git diff --name-only "$product^" "$product" | wc -l)" = 2
+          git diff --check "$product^" "$product"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5993-adjacent-row-ownership
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Stage and verify the English model
+        shell: bash
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/ownership-tessdata"
+          mkdir -p "$directory"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$directory/eng.traineddata"
+          printf '%s  %s\n' "$ENGLISH_SHA256" "$directory/eng.traineddata" | sha256sum --check --status
+          printf 'TESSDATA_PREFIX=%s\nXBERG_PROOF_TESSDATA=%s\n' "$directory" "$directory" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the public fixture manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          jq -e --arg sha "$FIXTURE_SHA256" \
+            '.objects["pdf/regression_pages/fr-2025-04604-nofa-p5.pdf"] == {"sha256": $sha, "size": 76493}' \
+            test_documents/corpus.lock.json >/dev/null
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: test_documents
+          include: pdf/regression_pages/fr-2025-04604-nofa-p5.pdf
+          cache: "false"
+
+      - name: Verify the public Federal Register page
+        shell: bash
+        run: printf '%s  %s\n' "$FIXTURE_SHA256" "test_documents/pdf/regression_pages/fr-2025-04604-nofa-p5.pdf" | sha256sum --check
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the layout models in the effective cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          echo verified_layout_models=2
+
+      - name: Measure the exact public Force failure with Auto and both grid controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/5993-lines.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          features=pdf,ocr,tokio-runtime,layout-detection,ort-dynamic,bundle-tessdata-eng,quality
+          selector=forced_ocr_keeps_the_borderless_table_words_out_of_prose
+          status=0
+          cargo test --locked -p xberg --no-default-features --features "$features" \
+            --test ocr_table_words_printed_once -- --exact "$selector" --ignored --show-output --test-threads=1 \
+            > "$log" 2>&1 || status=$?
+          python3 - "$log" "$status" "$selector" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          raw, status, selector = sys.argv[1:]
+          log = Path(raw).read_text(errors="replace")
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          exact = re.findall(r"^test ([a-z0-9_]+) \.\.\. FAILED$", log, re.M) == [selector]
+          target = re.search(
+              r"^assertion `left == right` failed: Ocr duplicate prose anchors\n"
+              r" *left: \[1, 1, 1, 1\]\n *right: \[0, 0, 0, 0\]$", log, re.M,
+          )
+          flag = r"(?:true|false)"
+          pattern = (
+              rf"proof5993_identity anchors=(3|12) paragraph=\d+ line=\d+ body=\d+ placed=\d+ rows=\d+ "
+              rf"exact={flag} nfc={flag} nfc_available=true boundary={flag} reorder={flag} "
+              rf"x_order={flag} concat={flag} segment_exact=\d+ missing_in_row_outside=\d+ ids=unavailable"
+          )
+          receipts = [match for line in log.splitlines() if (match := re.fullmatch(pattern, line))]
+          codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]", log, re.M)))
+          qualified = (
+              int(status) == 101 and collected == ["1"] and exact and target and not codes
+              and re.search(r"^test result: FAILED\. 0 passed; 1 failed; 0 ignored;", log, re.M)
+              and 2 <= len(receipts) <= 64
+              and {match.group(1) for match in receipts} == {"3", "12"}
+          )
+          print(f"cargo_exit={status} collected={','.join(collected) or 'none'} "
+                f"named_failure={int(exact)} known_failure={int(bool(target))} "
+                f"receipt_rows={len(receipts)} codes={','.join(codes) or 'none'}")
+          if not qualified:
+              raise SystemExit("Required public RED and both source-word receipts did not qualify")
+          for match in receipts:
+              print(match.group())
+          PYCODE
