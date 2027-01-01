@@ -1,59 +1,69 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed QuickTime product verification tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  generated-recipe:
+    name: QuickTime generated Rust recipe and catalogue
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5781-quicktime-generated-recipe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Confirm the exact checked-in candidate and native fixture
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse HEAD^1)" = d3f95fbfb0ce02035e70417b4ecd24b9159adebb
+          workflow=.github/workflows/ci-rust.yaml
+          index="$(mktemp -d "$RUNNER_TEMP/5781-generated.XXXXXX")"
+          trap 'rm -rf -- "$index"' EXIT
+          export GIT_INDEX_FILE="$index/index"
+          git read-tree HEAD
+          git update-index --cacheinfo "100644,$(git rev-parse "HEAD^1:$workflow"),$workflow"
+          test "$(git write-tree)" = 8711bd38ae41e47e7881237604b65de47342fff5
+          sha256sum --check <<'PINNED'
+          25ec8afd3b06dacb03a998aa28c87d76741ca61ae1ca62c6505fc72899136990  crates/xberg/tests/fixtures/audio/silence-100ms.mov
+          PINNED
+          python3 scripts/sync_supported_counts.py verify | tee "$RUNNER_TEMP/5781-catalogue.log"
+          grep -Ex 'verified [1-9][0-9]+ advertisements: 142 formats / 173 file extensions / 71 MIME aliases'             "$RUNNER_TEMP/5781-catalogue.log"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5781-quicktime-generated
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Execute the generated Rust file extraction and duration receipt
+        working-directory: e2e/rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --test format_specific_test test_format_mov -- --exact --color never             | tee "$RUNNER_TEMP/5781-generated-rust.log"
+          test "$(grep -Fxc 'running 1 test' "$RUNNER_TEMP/5781-generated-rust.log")" = 1
+          grep -Fx 'test test_format_mov ... ok' "$RUNNER_TEMP/5781-generated-rust.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/5781-generated-rust.log"

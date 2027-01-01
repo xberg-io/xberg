@@ -154,6 +154,64 @@ fn reports_a_program_stream_without_audio() {
 }
 
 #[test]
+fn decodes_the_default_aac_track_in_a_dual_track_quicktime_file() {
+    // Two synthetic tracks: default AAC at 440 Hz, nondefault PCM at 997 Hz. ~keep
+    let name = "dual-track-aac-pcm.mov";
+    let bytes = fixture(name);
+    assert_eq!(detect_mime_type_from_bytes(&bytes).unwrap(), "video/quicktime");
+    let pcm = decode_tone(name);
+    assert!(tone_share(&pcm.samples, 997.0) < 0.02);
+}
+
+#[test]
+fn rejects_partial_quicktime_and_enforces_its_input_byte_limit() {
+    let bytes = fixture("silence-100ms.mov");
+    let limit = bytes.len() as u64;
+    let pcm = decode_audio_to_pcm(&bytes, Some(limit)).expect("the fixture fits the exact input byte limit");
+    assert_eq!(pcm.duration_ms, 100);
+    let error = decode_audio_to_pcm(&bytes, Some(limit - 1)).expect_err("one byte over the input limit");
+    assert!(matches!(error, XbergError::Transcription { message, .. } if message.contains("Audio input size")));
+
+    let header_only = &bytes[..20];
+    assert!(matches!(
+        decode_audio_to_pcm(header_only, None),
+        Err(XbergError::Transcription { .. })
+    ));
+}
+
+#[tokio::test]
+async fn quicktime_extraction_routes_bytes_and_local_file_to_the_duration_limit() {
+    use xberg::core::config::transcription::TranscriptionConfig;
+    use xberg::{ExtractInput, ExtractionConfig, extract};
+
+    let bytes = fixture("silence-100ms.mov");
+    let mime = detect_mime_type_from_bytes(&bytes).expect("the QuickTime brand is recognized");
+    assert_eq!(mime, "video/quicktime");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio/silence-100ms.mov");
+    let config = ExtractionConfig {
+        use_cache: false,
+        transcription: Some(TranscriptionConfig {
+            enabled: true,
+            allow_network: false,
+            max_duration_ms: Some(50),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    for input in [
+        ExtractInput::from_bytes(bytes, mime, None),
+        ExtractInput::from_uri(path.to_string_lossy()),
+    ] {
+        let error = extract(input, &config)
+            .await
+            .expect_err("the 100 ms input exceeds 50 ms");
+        assert!(matches!(error, XbergError::Transcription { message, .. } if
+                message == "Decoded audio duration exceeds transcription.max_duration_ms limit of 50"));
+    }
+}
+
+#[test]
 fn detects_every_fixture_from_its_bytes() {
     for (name, mime_type) in [
         ("tone-vorbis.ogg", "audio/ogg"),

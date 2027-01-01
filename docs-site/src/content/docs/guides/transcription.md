@@ -26,12 +26,18 @@ duration limit stops extraction before model loading, with network access disabl
 | `audio/webm`       | `.webm`                          | WebM with Vorbis or Opus                                           |
 | `video/x-matroska` | `.mkv`                           | Matroska (audio track only)                                        |
 | `video/mp4`        | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | MP4 video (audio track only)                                       |
+| `video/quicktime`  | `.mov`                           | Standard QuickTime with a `qt  ` file brand (audio track only)     |
 | `video/mpeg`       | `.mpeg`, `.mpg`, `.mpe`          | MPEG-1 or MPEG-2 program stream with MPEG audio (audio track only) |
 | `video/webm`       | `.webm`                          | WebM video (audio track only)                                      |
 
 `audio/x-flac` is accepted as an alias of `audio/flac`. `audio/opus` and `application/ogg` are accepted as aliases of `audio/ogg`. In an MPEG program stream
 only MPEG audio (MP1, MP2, MP3) is decoded: AC-3, DTS and LPCM audio, common on DVDs, is reported as
 an unsupported codec. The video-only streams `.m1v` and `.m2v` are not supported.
+
+QuickTime transcription reads the default audio track through the ISO media demuxer. The native
+decoder handles supported audio such as PCM and AAC. A video-only file or an unsupported audio
+codec cannot produce a transcript. The QuickTime regressions cover a single PCM track, default AAC
+selection in a two-track file, and the duration limit before model loading.
 
 ## Model sizes
 
