@@ -240,7 +240,13 @@ async fn reread_if_eligible(
                 return Ok(primary);
             }
             let mut merged = primary;
-            if merge(&mut merged, &candidate, read.processed_size, keep_first) {
+            if merge(
+                &mut merged,
+                &candidate,
+                read.processed_size,
+                keep_first,
+                MergeMode::Replace,
+            ) {
                 tracing::debug!("Added words read only without binarization to the scanned page");
                 for warning in candidate.processing_warnings {
                     crate::core::diagnostics::push_warning_deduped(&mut merged.processing_warnings, warning);
@@ -790,14 +796,16 @@ fn sample_anchors<T: Copy>(anchors: &[T]) -> Vec<T> {
         .collect()
 }
 
-fn least_squares_axis(anchors: &[(f64, f64)]) -> Option<AxisFit> {
+/// Least-squares line through the anchors. Anchors that do not span the axis, such as the words of one
+/// column, say nothing about its scale, which then stays `known_scale`.
+fn least_squares_axis(anchors: &[(f64, f64)], known_scale: f64) -> Option<AxisFit> {
     if anchors.is_empty() {
         return None;
     }
     if anchors.len() == 1 {
         return Some(AxisFit {
-            scale: 1.0,
-            offset: anchors[0].1 - anchors[0].0,
+            scale: known_scale,
+            offset: anchors[0].1 - known_scale * anchors[0].0,
         });
     }
     let count = anchors.len() as f64;
@@ -811,11 +819,15 @@ fn least_squares_axis(anchors: &[(f64, f64)]) -> Option<AxisFit> {
         .iter()
         .map(|(candidate, primary)| (candidate - mean_candidate) * (primary - mean_primary))
         .sum::<f64>();
-    let scale = if variance > 1.0 { covariance / variance } else { 1.0 };
+    let scale = if variance > 1.0 {
+        covariance / variance
+    } else {
+        known_scale
+    };
     if !scale.is_finite() || !(0.2..=5.0).contains(&scale) {
         return Some(AxisFit {
-            scale: 1.0,
-            offset: mean_primary - mean_candidate,
+            scale: known_scale,
+            offset: mean_primary - known_scale * mean_candidate,
         });
     }
     Some(AxisFit {
@@ -826,7 +838,7 @@ fn least_squares_axis(anchors: &[(f64, f64)]) -> Option<AxisFit> {
 
 /// Estimate one axis with a Theil-Sen line so a stray pair cannot bend the whole frame, then
 /// refine the least-squares fit over the anchors that agree with it.
-fn robust_axis(anchors: &[(f64, f64)]) -> AxisFit {
+fn robust_axis(anchors: &[(f64, f64)], known_scale: f64) -> AxisFit {
     let sample = sample_anchors(anchors);
     let mut slopes = Vec::new();
     for (index, (candidate, primary)) in sample.iter().enumerate() {
@@ -841,11 +853,11 @@ fn robust_axis(anchors: &[(f64, f64)]) -> AxisFit {
         }
     }
     let scale = if slopes.is_empty() {
-        1.0
+        known_scale
     } else {
         let slope = median(&mut slopes);
         if !slope.is_finite() || !(0.2..=5.0).contains(&slope) {
-            1.0
+            known_scale
         } else {
             slope
         }
@@ -868,7 +880,7 @@ fn robust_axis(anchors: &[(f64, f64)]) -> AxisFit {
         .filter(|(_, residual)| **residual <= tolerance)
         .map(|(anchor, _)| *anchor)
         .collect();
-    least_squares_axis(&inliers).unwrap_or(robust)
+    least_squares_axis(&inliers, known_scale).unwrap_or(robust)
 }
 
 fn fit_axis(anchors: &[(f64, f64)], fallback: AxisFit) -> AxisFit {
@@ -878,8 +890,8 @@ fn fit_axis(anchors: &[(f64, f64)], fallback: AxisFit) -> AxisFit {
             scale: fallback.scale,
             offset: anchors[0].1 - fallback.scale * anchors[0].0,
         },
-        2 => least_squares_axis(anchors).unwrap_or(fallback),
-        _ => robust_axis(anchors),
+        2 => least_squares_axis(anchors, fallback.scale).unwrap_or(fallback),
+        _ => robust_axis(anchors, fallback.scale),
     }
 }
 
@@ -950,6 +962,9 @@ struct NewLine {
     words: Vec<AddedWord>,
     after_line: Option<usize>,
     before_line: Option<usize>,
+    /// The two lines are neighbors, and every view of the page puts this one behind the first. Set in a read
+    /// that only gains words; otherwise each view picks one of the two.
+    in_gap: bool,
 }
 
 struct NewLineMerge {
@@ -963,6 +978,16 @@ struct SecondReading {
     line_index: usize,
     candidate_index: usize,
     word: AddedWord,
+}
+
+/// What the second read may do to the words of the first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MergeMode {
+    /// A scanned page: a better reading takes the place of a word, and a changed line is ordered from left
+    /// to right.
+    Replace,
+    /// A photo: every word of the first read keeps its spelling and its place in the reading order.
+    AddOnly,
 }
 
 enum NewLineWordPlacement {
@@ -1408,6 +1433,7 @@ fn assemble_line_words(
     primary_line: &TextLine,
     added: &[AddedWord],
     replaced: &BTreeMap<usize, ReplacedWord>,
+    mode: MergeMode,
 ) -> Vec<Word> {
     let mut words: Vec<Word> = primary_line
         .words
@@ -1419,8 +1445,18 @@ fn assemble_line_words(
                 .map_or_else(|| word.clone(), |replacement| replacement.word.clone())
         })
         .collect();
-    words.extend(added.iter().map(added_as_word));
-    sort_words(&mut words);
+    let mut added: Vec<Word> = added.iter().map(added_as_word).collect();
+    if mode == MergeMode::Replace {
+        words.extend(added);
+        sort_words(&mut words);
+        return words;
+    }
+    words.sort_by_key(|word| word.element_index);
+    sort_words(&mut added);
+    for word in added {
+        let after = words.iter().rposition(|known| known.bounds.left <= word.bounds.left);
+        words.insert(after.map_or(0, |index| index + 1), word);
+    }
     words
 }
 
@@ -1430,8 +1466,9 @@ fn build_line_change(
     added: Vec<AddedWord>,
     replaced: BTreeMap<usize, ReplacedWord>,
     table_cell: Option<TableCellLocation>,
+    mode: MergeMode,
 ) -> Option<LineChange> {
-    let words = assemble_line_words(primary_line, &added, &replaced);
+    let words = assemble_line_words(primary_line, &added, &replaced, mode);
     if words.is_empty() {
         return None;
     }
@@ -1582,11 +1619,12 @@ fn was_turned(primary: &ExtractedDocument) -> bool {
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
 /// word was added; when it returns false `primary` is unchanged. With `keep_first` a changed `primary`
 /// holds a copy of itself as it was.
-fn merge(
+pub(super) fn merge(
     primary: &mut ExtractedDocument,
     candidate: &ExtractedDocument,
     candidate_size: Option<(u32, u32)>,
     keep_first: bool,
+    mode: MergeMode,
 ) -> bool {
     let primary_elements = primary.ocr_elements.as_slice();
     let candidate_elements = candidate.ocr_elements.as_slice();
@@ -1617,12 +1655,19 @@ fn merge(
                     fit,
                     table_cells[primary_index].clone(),
                     &mut second_readings,
+                    mode,
                 ) {
                     changes.push(change);
                 }
             }
             None => {
-                let merged = merge_new_line(candidate_index, candidate_line, &primary_lines, fit, &table_cells);
+                let merged = merge_new_line(
+                    (candidate_index, candidate_line),
+                    &primary_lines,
+                    fit,
+                    &table_cells,
+                    mode,
+                );
                 if let Some(new_line) = merged.new_line {
                     new_lines.push(new_line);
                 }
@@ -1650,16 +1695,22 @@ fn merge(
         &mut changes,
         &mut new_lines,
         second_readings,
+        mode,
     );
     merge_same_row_new_lines(&mut new_lines);
     if changes.is_empty() && new_lines.is_empty() {
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
+    if mode == MergeMode::AddOnly {
+        for new_line in &mut new_lines {
+            put_in_gap(new_line, &primary_lines);
+        }
+    }
     if keep_first {
         primary.ocr_first_read = Some(Box::new(primary.clone()));
     }
-    apply::apply_changes(primary, &primary_lines, &changes, &new_lines);
+    apply::apply_changes(primary, &primary_lines, &changes, &new_lines, mode);
     true
 }
 
@@ -1691,7 +1742,7 @@ fn merge_replacements(
         let added: Vec<AddedWord> = existing_index
             .map(|index| changes[index].added_words.clone())
             .unwrap_or_default();
-        let words = assemble_line_words(primary_line, &added, &collapsed);
+        let words = assemble_line_words(primary_line, &added, &collapsed, MergeMode::Replace);
         if words.is_empty() {
             continue;
         }
@@ -1734,6 +1785,7 @@ fn place_second_readings(
     changes: &mut Vec<LineChange>,
     new_lines: &mut Vec<NewLine>,
     readings: Vec<SecondReading>,
+    mode: MergeMode,
 ) {
     let mut by_line: BTreeMap<usize, Vec<AddedWord>> = BTreeMap::new();
     for reading in readings {
@@ -1766,6 +1818,7 @@ fn place_second_readings(
             added,
             replaced,
             table_cell,
+            mode,
         ));
     }
     changes.sort_by_key(|change| change.line_index);
@@ -1778,6 +1831,7 @@ fn merge_line(
     fit: WordFit,
     table_cell: Option<TableCellLocation>,
     second_readings: &mut Vec<SecondReading>,
+    mode: MergeMode,
 ) -> Option<LineChange> {
     let primary_line = &primary_lines[primary_index];
     let replaces_conflicts = table_cell.is_some();
@@ -1788,7 +1842,8 @@ fn merge_line(
             continue;
         }
         let mapped = fit.map_word(candidate_word);
-        if (replaces_conflicts || candidate_word.corroborated)
+        if mode == MergeMode::Replace
+            && (replaces_conflicts || candidate_word.corroborated)
             && let Some(replacement) = replacement_candidate(primary_line, candidate_word, mapped)
             && !replaced.contains_key(&replacement.primary_word_index)
         {
@@ -1822,19 +1877,20 @@ fn merge_line(
     if added.is_empty() && replaced.is_empty() {
         return None;
     }
-    build_line_change(primary_index, primary_line, added, replaced, table_cell)
+    build_line_change(primary_index, primary_line, added, replaced, table_cell, mode)
 }
 
 fn classify_new_line_word(
-    candidate_index: usize,
-    candidate_word: &Word,
+    (candidate_index, candidate_word): (usize, &Word),
     mapped: BoxBounds,
     holding: &[(usize, &TextLine)],
     table_cells: &[Option<TableCellLocation>],
     keeps_partial_duplicates: bool,
+    mode: MergeMode,
 ) -> NewLineWordPlacement {
     for (primary_index, line) in holding {
-        if (table_cells[*primary_index].is_some() || candidate_word.corroborated)
+        if mode == MergeMode::Replace
+            && (table_cells[*primary_index].is_some() || candidate_word.corroborated)
             && let Some(replacement) = replacement_candidate(line, candidate_word, mapped)
         {
             return NewLineWordPlacement::Replacement(*primary_index, Box::new(replacement));
@@ -1885,15 +1941,16 @@ fn new_line_from_words(candidate_index: usize, mut words: Vec<AddedWord>) -> Opt
         words,
         after_line: None,
         before_line: None,
+        in_gap: false,
     })
 }
 
 fn merge_new_line(
-    candidate_index: usize,
-    candidate_line: &TextLine,
+    (candidate_index, candidate_line): (usize, &TextLine),
     primary: &[TextLine],
     fit: WordFit,
     table_cells: &[Option<TableCellLocation>],
+    mode: MergeMode,
 ) -> NewLineMerge {
     let holding = primary
         .iter()
@@ -1914,12 +1971,12 @@ fn merge_new_line(
         }
         let mapped = fit.map_word(candidate_word);
         match classify_new_line_word(
-            candidate_index,
-            candidate_word,
+            (candidate_index, candidate_word),
             mapped,
             &holding,
             table_cells,
             keeps_partial_duplicates,
+            mode,
         ) {
             NewLineWordPlacement::Suppress => {}
             NewLineWordPlacement::SuppressDuplicate => {
@@ -1939,7 +1996,8 @@ fn merge_new_line(
             }
         }
     }
-    if has_added {
+    // A read that only gains words already prints the repeated ones in its own line. ~keep
+    if has_added && mode == MergeMode::Replace {
         words.extend(suppressed_duplicates);
     }
     NewLineMerge {
@@ -1997,6 +2055,21 @@ fn annotate_new_line_anchors(new_lines: &mut [NewLine], matches: &[Option<usize>
             .iter()
             .find_map(|matched| *matched);
     }
+}
+
+/// Put the new line in one gap between neighboring lines: behind the line it follows or before the line it
+/// precedes, whichever is nearer. New lines that share a gap then share both anchors, so they keep their order.
+fn put_in_gap(new_line: &mut NewLine, primary_lines: &[TextLine]) {
+    let distance = |index: usize| apply::gap_within_or_outside(&new_line.bounds, &primary_lines[index].bounds);
+    let gap = match (new_line.after_line, new_line.before_line) {
+        (Some(after), Some(before)) if distance(before) < distance(after) => before,
+        (Some(after), _) => after + 1,
+        (None, Some(before)) => before,
+        (None, None) => return,
+    };
+    new_line.after_line = gap.checked_sub(1);
+    new_line.before_line = (gap < primary_lines.len()).then_some(gap);
+    new_line.in_gap = true;
 }
 
 #[path = "image_unbinarized_retry/apply.rs"]

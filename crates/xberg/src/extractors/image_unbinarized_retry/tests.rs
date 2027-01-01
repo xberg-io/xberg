@@ -13,7 +13,11 @@ type LineSpec<'a> = (&'a str, [u32; 4], &'a [(&'a str, [u32; 4])]);
 type OwnedLineSpec = (String, [u32; 4], Vec<(String, [u32; 4])>);
 
 fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_first: bool) -> bool {
-    super::merge(primary, candidate, None, keep_first)
+    super::merge(primary, candidate, None, keep_first, MergeMode::Replace)
+}
+
+fn apply_changes(primary: &mut ExtractedDocument, lines: &[TextLine], changes: &[LineChange], new_lines: &[NewLine]) {
+    apply::apply_changes(primary, lines, changes, new_lines, MergeMode::Replace);
 }
 
 fn element(text: &str, bounds: [u32; 4], level: OcrElementLevel) -> OcrElement {
@@ -1082,7 +1086,7 @@ fn a_table_change_updates_only_its_cell_and_markdown_occurrence() {
         table_cell: Some(table_cell_location(1, 0, 0)),
         words: lines[0].words.clone(),
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    apply_changes(&mut primary, &lines, &[change], &[]);
     assert_eq!(
         primary.tables[0].cells,
         [
@@ -1144,7 +1148,7 @@ fn a_line_change_without_table_provenance_leaves_table_cells_alone() {
         table_cell: None,
         words: lines[0].words.clone(),
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    apply_changes(&mut primary, &lines, &[change], &[]);
     assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
     assert_eq!(primary.content, crate::table_to_markdown(&primary.tables[0]).trim_end());
 }
@@ -1175,7 +1179,7 @@ fn a_table_change_ignores_a_location_with_another_table_identity() {
         table_cell: Some(table_cell_location(0, 0, 0)),
         words: lines[0].words.clone(),
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    apply_changes(&mut primary, &lines, &[change], &[]);
     assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
 }
 
@@ -2492,7 +2496,7 @@ fn of_two_rows_alike_only_the_changed_one_takes_new_word_boxes() {
         table_cell: None,
         words,
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    apply_changes(&mut primary, &lines, &[change], &[]);
     let sizes: Vec<usize> = word_lines_of(&primary).iter().map(Vec::len).collect();
     assert_eq!(sizes, [2, 3], "{:?}", word_lines_of(&primary));
 }
@@ -2820,7 +2824,7 @@ fn a_changed_line_outside_a_table_is_added_even_when_it_is_matched_to_a_cell() {
         table_cell: Some(location),
         words: lines[0].words.clone(),
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    apply_changes(&mut primary, &lines, &[change], &[]);
     assert_eq!(
         primary.content.lines().filter(|line| *line == "Delta").count(),
         1,
@@ -2845,13 +2849,14 @@ fn a_line_only_the_second_read_has_stays_out_of_the_rows_of_a_table() {
         words: Vec::new(),
         after_line,
         before_line: None,
+        in_gap: false,
     };
     let new_lines = [
         new_line("above", Some(0)),
         new_line("below one", None),
         new_line("below two", None),
     ];
-    apply::apply_changes(&mut primary, &lines, &[], &new_lines);
+    apply_changes(&mut primary, &lines, &[], &new_lines);
     assert_eq!(
         primary.content,
         format!("intro\nabove\n\n{markdown}\n\nbelow one\nbelow two")
@@ -3506,6 +3511,212 @@ fn a_less_sure_second_number_without_the_first_digits_is_not_added() {
         "Total Revenues 90,772,900 0,712,900",
         "another digit is another number"
     );
+}
+
+#[test]
+fn words_of_one_column_keep_the_known_scale_of_the_frame() {
+    let known = AxisFit {
+        scale: 0.5,
+        offset: 0.0,
+    };
+    for anchors in [vec![(300.0, 150.0); 2], vec![(300.0, 150.0); 5]] {
+        let fit = fit_axis(&anchors, known);
+        assert_eq!((fit.map(1000.0), fit.map(1200.0)), (500.0, 600.0));
+    }
+}
+
+/// The first read orders this line from right to left, so `2` stands left of `1`.
+#[test]
+fn an_added_word_leaves_the_reading_order_of_the_first_read_as_it_is() {
+    let word = |text: &str, left: f64, element_index| Word {
+        key: word_key(text),
+        text: text.to_owned(),
+        bounds: BoxBounds {
+            left,
+            top: 0.0,
+            right: left + 50.0,
+            bottom: 20.0,
+        },
+        confidence: 0.9,
+        corroborated: false,
+        element_index,
+        original: None,
+    };
+    let words = vec![word("2", 0.0, Some(3)), word("1", 300.0, Some(2))];
+    let line = TextLine {
+        bounds: union_word_bounds(&words),
+        words,
+        line_element_index: Some(1),
+        page_number: None,
+        original_text: "1 2".to_owned(),
+    };
+    let added = word("new", 100.0, None);
+    let added = AddedWord {
+        key: added.key,
+        text: added.text,
+        bounds: added.bounds,
+        confidence: added.confidence,
+        original: OcrElement::default(),
+    };
+    let text = |mode| {
+        join_words(&assemble_line_words(
+            &line,
+            std::slice::from_ref(&added),
+            &BTreeMap::new(),
+            mode,
+        ))
+    };
+    assert_eq!(text(MergeMode::AddOnly), "1 2 new");
+    assert_eq!(
+        text(MergeMode::Replace),
+        "2 new 1",
+        "scanned pages are ordered as before"
+    );
+}
+
+/// The second reading is narrower than the word it re-reads, so its middle lies before that word's.
+#[test]
+fn added_words_stand_at_the_same_place_in_the_text_and_in_the_elements() {
+    let total = [100, 10, 300, 40];
+    let (change, due) = (("CHANGE", [400, 10, 600, 40]), ("DUE", [700, 10, 800, 40]));
+    let mut primary = document(&[("rOTAL CHANGE DUE", [100, 10, 800, 40], &[("rOTAL", total), change, due])]);
+    for element in &mut primary.ocr_elements {
+        if element.text == "rOTAL" {
+            element.confidence.recognition = 0.4;
+        }
+    }
+    let candidate = document(&[(
+        "TOTAL CHANGE DUE",
+        [100, 10, 800, 40],
+        &[("TOTAL", [100, 10, 250, 40]), change, due],
+    )]);
+    assert!(super::merge(&mut primary, &candidate, None, false, MergeMode::AddOnly));
+    assert_eq!(primary.content.trim_end(), "rOTAL TOTAL CHANGE DUE");
+    assert_eq!(words_of(&primary), ["rOTAL", "TOTAL", "CHANGE", "DUE"]);
+}
+
+/// The second read holds a new line and any of the three lines of the first read, so the new line has a
+/// shared line before it, behind it, or both, and not always the one next to it.
+#[test]
+fn an_added_line_stands_at_the_same_place_in_the_text_and_in_the_elements() {
+    let row = |top: u32| [100, top, 300, top + 30];
+    let rows = [("alpha", row(100)), ("bravo", row(300)), ("charlie", row(400))];
+    let page = |rows: &[(&str, [u32; 4])]| {
+        let lines: Vec<OwnedLineSpec> = rows
+            .iter()
+            .map(|(text, bounds)| ((*text).to_owned(), *bounds, vec![((*text).to_owned(), *bounds)]))
+            .collect();
+        document_owned(&lines)
+    };
+    let texts = |document: &ExtractedDocument, level| -> Vec<String> {
+        let elements = document.ocr_elements.iter().filter(|element| element.level == level);
+        elements.map(|element| element.text.clone()).collect()
+    };
+    for (top, shared, with_internal) in [50, 200, 350, 500]
+        .into_iter()
+        .flat_map(|top| (1..8_u8).flat_map(move |shared| [(top, shared, true), (top, shared, false)]))
+    {
+        let case = format!("new line at {top}, shared lines {shared:03b}, internal document {with_internal}");
+        let mut primary = page(&rows);
+        if !with_internal {
+            primary.ocr_internal_document = None;
+        }
+        let mut candidate: Vec<_> = (0..3)
+            .filter(|index| shared >> index & 1 == 1)
+            .map(|index| rows[index])
+            .collect();
+        candidate.push(("NEW", row(top)));
+        candidate.sort_by_key(|(_, bounds)| bounds[1]);
+        assert!(
+            super::merge(&mut primary, &page(&candidate), None, false, MergeMode::AddOnly),
+            "{case}"
+        );
+        let text: Vec<_> = primary.content.split_whitespace().collect();
+        assert_eq!(text.len(), 4, "{case}: {text:?}");
+        assert_eq!(texts(&primary, OcrElementLevel::Line), text, "{case}");
+        assert_eq!(texts(&primary, OcrElementLevel::Word), text, "{case}");
+        if shared == 0b111 || [(350, 0b101), (200, 0b110)].contains(&(top, shared)) {
+            let above = rows.iter().filter(|(_, bounds)| bounds[1] < top).count();
+            assert_eq!(text[above], "NEW", "{case}: {text:?}");
+        }
+    }
+}
+
+/// Two new lines between the same two lines, each nearer to another one of them, keep the order of the
+/// second read in every view.
+#[test]
+fn two_lines_added_in_one_gap_keep_their_order_in_every_view() {
+    let rows = [
+        ("alpha", [0, 100, 100, 130]),
+        ("first", [1000, 150, 1100, 180]),
+        ("second", [0, 250, 100, 280]),
+        ("charlie", [1000, 300, 1100, 330]),
+    ];
+    let page = |rows: &[(&str, [u32; 4])]| {
+        let lines: Vec<OwnedLineSpec> = rows
+            .iter()
+            .map(|(text, bounds)| ((*text).to_owned(), *bounds, vec![((*text).to_owned(), *bounds)]))
+            .collect();
+        document_owned(&lines)
+    };
+    for (separator, with_internal) in [("\n", true), ("\n", false), ("\n\n", false)] {
+        let mut primary = page(&[rows[0], rows[3]]);
+        if !with_internal {
+            primary.ocr_internal_document = None;
+            primary.content = ["alpha", "charlie"].join(separator);
+        }
+        assert!(super::merge(
+            &mut primary,
+            &page(&rows),
+            None,
+            false,
+            MergeMode::AddOnly
+        ));
+        let expected = ["alpha", "first", "second", "charlie"];
+        let text: Vec<_> = primary.content.split_whitespace().collect();
+        assert_eq!(text, expected, "{separator:?}, internal document {with_internal}");
+        for level in [OcrElementLevel::Line, OcrElementLevel::Word] {
+            let elements = primary.ocr_elements.iter().filter(|element| element.level == level);
+            let texts: Vec<_> = elements.map(|element| element.text.as_str()).collect();
+            assert_eq!(texts, expected, "{separator:?}, internal document {with_internal}");
+        }
+    }
+}
+
+/// Too few words are shared for the two lines to match, so the second line counts as new, but the word it
+/// shares is printed already.
+#[test]
+fn a_line_added_to_a_photo_does_not_repeat_a_word_of_the_first_read() {
+    let mut primary = document(&[(
+        "alpha bravo charlie",
+        [100, 10, 900, 40],
+        &[
+            ("alpha", [100, 10, 200, 40]),
+            ("bravo", [500, 10, 600, 40]),
+            ("charlie", [800, 10, 900, 40]),
+        ],
+    )]);
+    primary = with_recognition_confidence(primary, 0.4);
+    let candidate = with_recognition_confidence(
+        document(&[(
+            "alpha NEW EXTRA",
+            [100, 10, 400, 40],
+            &[
+                ("alpha", [100, 10, 200, 40]),
+                ("NEW", [210, 10, 290, 40]),
+                ("EXTRA", [300, 10, 400, 40]),
+            ],
+        )]),
+        0.9,
+    );
+    assert!(super::merge(&mut primary, &candidate, None, false, MergeMode::AddOnly));
+    let expected = ["EXTRA", "NEW", "alpha", "bravo", "charlie"];
+    let mut words = words_of(&primary);
+    words.sort_unstable();
+    assert_eq!(words, expected);
+    let mut text: Vec<_> = primary.content.split_whitespace().collect();
+    text.sort_unstable();
+    assert_eq!(text, expected);
 }
 
 /// The cells of Mach 3.31 and 3.32 of a tilted table. The second read holds `55.` of the upper row in the line
