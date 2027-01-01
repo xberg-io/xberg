@@ -1,49 +1,307 @@
-name: CI E2E
+name: OneNote exact Elixir resource-bounded retry
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
+    inputs:
+      product_commit:
+        description: Exact two-parent merge projection commit to verify
+        type: string
+        required: true
 
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+      product_base:
+        description: Signed main parent of the merge projection
+        type: string
+        required: true
+      onenote_head:
+        description: Exact contributor parent of the merge projection
+        type: string
+        required: true
+      product_tree:
+        description: Exact signed merge projection tree
+        type: string
+        required: true
+      proof_tree:
+        description: Exact signed workflow-only proof tree
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+  elixir-onenote:
+    if: ${{ github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/6100-b2f-selector' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CRAWLBERG_ALLOW_PRIVATE_NETWORK: "true"
+      RUST_MIN_STACK: "16777216"
+      RUSTFLAGS: ""
+      ORT_VERSION: "1.32.0"
+      XBERG_BUILD: "1"
+      NO_COLOR: "1"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the exact current-main plus OneNote projection
+        shell: bash
+        env:
+          PRODUCT_COMMIT: ${{ inputs.product_commit }}
+          PRODUCT_BASE: ${{ inputs.product_base }}
+          ONENOTE_HEAD: ${{ inputs.onenote_head }}
+          PRODUCT_TREE: ${{ inputs.product_tree }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          sha='^[0-9a-f]{40}$'
+          for value in "$PRODUCT_COMMIT" "$PRODUCT_BASE" "$ONENOTE_HEAD" "$PRODUCT_TREE" "$PROOF_TREE"; do
+            [[ "$value" =~ $sha ]]
+          done
+          test "$PRODUCT_BASE" = b2fba78e80278ff77ef63b77d1a4fffb3bc2992f
+          test "$ONENOTE_HEAD" = 71190e24140b6dca339bcb65a609431133400b7b
+          test "$PRODUCT_TREE" = 5233e7b50d5007ac1d46f256e680cb633dd83d5f
+          test "$(git rev-parse "$PRODUCT_BASE^{tree}")" = 3a37da6b2efdcd3a4ccc31ddd48df72414d67344
+          test "$(git rev-parse "$ONENOTE_HEAD^{tree}")" = 5300346f7cf5c27e83b2220d2ae6d1897f65a921
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_COMMIT"
+          test "$(git diff --name-only "$PRODUCT_COMMIT" HEAD)" = .github/workflows/ci-e2e.yaml
+          test "$(git show -s --format=%P "$PRODUCT_COMMIT")" = "$PRODUCT_BASE $ONENOTE_HEAD"
+          test "$(git show -s --format=%T "$PRODUCT_COMMIT")" = "$PRODUCT_TREE"
+          test "$(git rev-parse "$PRODUCT_COMMIT:e2e/elixir/test/test_helper.exs")" = 4b4a1423d43808849dc23ef1cba3f3a4faa164de
+          test "$(git rev-parse "$PRODUCT_COMMIT:e2e/elixir/mix.lock")" = 0f81dcb342133843218800d292902135f58e0432
+          test "$(git rev-parse "$PRODUCT_COMMIT:e2e/rust/src/main.rs")" = b1f17b28ac494edde560c70ded3ab0fcc8ed2c99
+          test "$(git rev-parse "$PRODUCT_COMMIT:e2e/rust/Cargo.toml")" = d1733488100dfa5a325677e33c55e9b4b4a0a620
+          test "$(git rev-parse "$PRODUCT_COMMIT:e2e/rust/Cargo.lock")" = 654b629cb757a32362e84fc0c19d280b4e50ba2e
+          test "$(git rev-parse "$PRODUCT_COMMIT:e2e/elixir/test/format_specific_test.exs")" = 0e5b46233e6fe517c39892e2a0512f106c1b27da
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/lib/xberg.ex")" = "0f69f3a6aad6011d120a91419a4d6d0e7baf813b"
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/native/xberg_nif/src/lib.rs")" = "5812d98ae81cd80a648e68b611479f9b160997e8"
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/lib/xberg/extract_input.ex")" = "1e2824bc50ee02bc6feb02d581948b5d3ebf005e"
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/lib/xberg/extraction_result.ex")" = "e87358e2674f64397ad2d863c008c01465273f83"
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/lib/xberg/extracted_document.ex")" = "dde08da666c8a47a9434337bcea864be1b1fde6f"
+          test "$(git rev-parse "$PRODUCT_COMMIT:Cargo.lock")" = 2c1d1332b69a6a6b7a3ca50efabc545817da9b07
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/native/xberg_nif/Cargo.lock")" = 8328365d147ff405944d0f28428912051d9c410c
+          generated_test="$RUNNER_TEMP/6100-format-specific-test.exs"
+          git show "$PRODUCT_COMMIT:e2e/elixir/test/format_specific_test.exs" >"$generated_test"
+          grep -Fq 'test "format_onenote" do' <"$generated_test"
+          git switch --detach "$PRODUCT_COMMIT"
+          test -z "$(git status --porcelain)"
+          printf 'product_commit=%s product_tree=%s main=%s onenote_head=%s\n' \
+            "$PRODUCT_COMMIT" "$(git show -s --format=%T HEAD)" "$PRODUCT_BASE" "$ONENOTE_HEAD"
+
+      - name: Check out the mock fixture corpus at the product gitlink
+        uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Verify the fixture corpus and mock startup body
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:test_documents)" = "$(git -C test_documents rev-parse HEAD)"
+          echo 'f54e68281e2018cc3200626aa3cc970c63b4ff2f3afb89a4204207a66f5a2aeb  test_documents/pdf/fake_memo.pdf' | sha256sum --check
+          sha256sum --check --status <<'FIXTURES'
+          83a8d47025dc5329420c48066ed96453aaf98568ee917454d00329d9f53655f2  crates/xberg/tests/fixtures/onenote/testOneNote3.one
+          8cd245ed549043534118a00ce29715147c880c38ca88c3481acc19ae28e980c2  crates/xberg/tests/fixtures/onenote/testOneNoteFromOffice365-2.one
+          FIXTURES
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6100-elixir
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Setup Elixir
+        uses: xberg-io/actions/setup-elixir@v1
+        with:
+          elixir-version: "1.19"
+          otp-version: "28"
+
+      - name: Install locked E2E dependencies
+        working-directory: e2e/elixir
+        run: |
+          mix deps.get
+          git diff --exit-code -- mix.lock
+
+      - name: Build and verify the stock E2E mock executable
+        shell: bash
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+          CARGO_TERM_COLOR: never
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6100-mock.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          target="$GITHUB_WORKSPACE/e2e/rust/target"
+          test ! -e "$target/release/mock-server"
+          status=0
+          cargo build --locked --release --jobs 2 --manifest-path e2e/rust/Cargo.toml \
+            --target-dir "$target" --bin mock-server --message-format=json \
+            >"$dir/cargo.jsonl" 2>"$dir/cargo.stderr" || status=$?
+          python3 - "$dir" "$target/release/mock-server" "$status" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import sys
+
+          folder, binary = map(Path, sys.argv[1:3])
+          status = int(sys.argv[3])
+          messages = [json.loads(line) for line in (folder / "cargo.jsonl").read_text().splitlines() if line.startswith("{")]
+          build_ok = sum(m.get("reason") == "build-finished" and m.get("success") is True for m in messages)
+          manifest = Path("e2e/rust/Cargo.toml").resolve()
+          source = Path("e2e/rust/src/main.rs").resolve()
+          artifacts = [
+              m for m in messages if m.get("reason") == "compiler-artifact" and m["target"]["name"] == "mock-server"
+              and "bin" in m["target"]["kind"] and Path(m["manifest_path"]).resolve() == manifest
+              and Path(m["target"]["src_path"]).resolve() == source
+              and m.get("executable") and Path(m["executable"]).resolve() == binary.resolve()
+              and not m["profile"]["test"] and m["profile"]["opt_level"] == "1" and m["fresh"] is False
+          ]
+          codes = sorted({
+              code for m in messages if m.get("reason") == "compiler-message" and m["message"]["level"] == "error"
+              if re.fullmatch(r"E[0-9]{4}", code := (m["message"].get("code") or {}).get("code", ""))
+          })
+          stderr = (folder / "cargo.stderr").read_text(errors="replace")
+          cause = next((name for needle, name in (
+              ("No space left on device", "disk"), ("signal:", "signal"), ("linking with", "linker"),
+              ("failed to download", "registry"),
+          ) if needle in stderr), "none")
+          print(f"proof6100 mock_exit={status} cargo_finished={build_ok} selected_binary={len(artifacts)} "
+                f"compiler_codes={','.join(codes) or 'none'} failure_category={cause}")
+          if not (status == 0 and build_ok == len(artifacts) == 1 and not binary.is_symlink()
+                  and binary.is_file() and os.access(binary, os.X_OK) and binary.stat().st_size > 0):
+              raise SystemExit("proof6100 mock_guard=failed")
+          with binary.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.write(f"PROOF_MOCK_SHA256={digest}\n")
+          print(f"proof6100 mock_guard=passed sha256={digest}")
+          PY
+          git diff --exit-code -- e2e/rust/Cargo.lock
+
+      - name: Run the generated OneNote Elixir example test
+        working-directory: e2e/elixir
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v grep >/dev/null
+          command -v mix >/dev/null
+          printf 'proof6100 preflight=tools passed=1\n'
+          test -x ../rust/target/release/mock-server
+          printf '%s  %s\n' "$PROOF_MOCK_SHA256" ../rust/target/release/mock-server | sha256sum --check --status
+          test -z "${MOCK_SERVER_URL:-}"
+          printf 'proof6100 preflight=mock_executable_and_local_transport passed=1\n'
+          test "$(git hash-object test/format_specific_test.exs)" = 0e5b46233e6fe517c39892e2a0512f106c1b27da
+          matches="$(grep -nxF '    test "format_onenote" do' test/format_specific_test.exs || true)"
+          if [[ ! "$matches" =~ ^([1-9][0-9]*): ]]; then
+            echo 'proof6100 preflight=selector passed=0'
+            exit 1
+          fi
+          line="${BASH_REMATCH[1]}"
+          if [[ "$matches" == *$'\n'* ]]; then
+            echo 'proof6100 preflight=selector passed=0'
+            exit 1
+          fi
+          printf 'proof6100 preflight=selector passed=1 matches=1 line=%s\n' "$line"
+          log="$RUNNER_TEMP/6100-format-onenote-test.log"
+          result=0
+          echo 'proof6100 stage=mix starting=1'
+          env MIX_ENV=test mix test --trace --no-color "test/format_specific_test.exs:$line" >"$log" 2>&1 || result=$?
+          printf 'proof6100 stage=mix exit=%s\n' "$result"
+          tr '\r' '\n' <"$log" >"$log.lines"
+          if [[ "$result" != 0 ]]; then
+            printf 'proof6100 mix_exit=%s\n' "$result"
+            grep -Eo 'Compilation error|mock-server startup timeout|error\[E[0-9]{4}\]' "$log.lines" | sort -u || true
+            exit "$result"
+          fi
+          test "$(grep -Ec '^[[:space:]]*\* test format_onenote format_onenote \([0-9.]+ms\)([[:space:]]+\[L#[0-9]+\])?[[:space:]]*$' "$log.lines")" = 1
+          grep -Ex '[0-9]+ tests?, 0 failures(, [0-9]+ excluded)?' "$log.lines"
+          echo 'proof6100 generated_named_pass=1'
+
+      - name: Write the real-fixture extraction example
+        shell: bash
+        run: |
+          cat >"$RUNNER_TEMP/6100-real-fixture-smoke.exs" <<'EXS'
+          expected = %{
+            "testOneNote3.one" => {"neat info about totally killin it bro", "horrible things"},
+            "testOneNoteFromOffice365-2.one" => {"Section1Page2Content", "cool notes here"}
+          }
+          paths = System.argv() |> Enum.map(&Path.expand/1)
+          unless Enum.sort(Enum.map(paths, &Path.basename/1)) == Enum.sort(Map.keys(expected)) do
+            raise "the smoke must receive exactly the two pinned OneNote fixture paths"
+          end
+          config = %Xberg.ExtractionConfig{use_cache: false}
+          for path <- paths do
+            filename = Path.basename(path)
+            {current_text, superseded_text} = Map.fetch!(expected, filename)
+            bytes = File.read!(path)
+            inputs = [
+              {:path, %Xberg.ExtractInput{kind: :uri, uri: path}},
+              {:bytes, %Xberg.ExtractInput{kind: :bytes, bytes: bytes, mime_type: "application/msonenote", filename: filename}}
+            ]
+            for {transport, input} <- inputs do
+              {:ok, %Xberg.ExtractionResult{results: [document]}} = Xberg.extract(input: input, config: config)
+              unless document.mime_type == "application/onenote" do
+                raise "#{filename} #{transport}: wrong canonical MIME type"
+              end
+              unless is_binary(document.content) and String.contains?(document.content, current_text) do
+                raise "#{filename} #{transport}: current saved text missing"
+              end
+              if String.contains?(document.content, superseded_text) do
+                raise "#{filename} #{transport}: superseded text leaked into output"
+              end
+              IO.puts("fixture=#{filename} transport=#{transport} mime=application/onenote current=present superseded=absent")
+            end
+          end
+          EXS
+
+      - name: Run public extraction smoke on both real OneNote fixtures
+        working-directory: e2e/elixir
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          result=0
+          log="$RUNNER_TEMP/6100-real-transport.log"
+          env MIX_ENV=test mix run --no-compile "$RUNNER_TEMP/6100-real-fixture-smoke.exs" -- \
+            ../../crates/xberg/tests/fixtures/onenote/testOneNote3.one \
+            ../../crates/xberg/tests/fixtures/onenote/testOneNoteFromOffice365-2.one >"$log" 2>&1 || result=$?
+          count=0
+          for fixture in testOneNote3.one testOneNoteFromOffice365-2.one; do
+            for transport in path bytes; do
+              receipt="fixture=$fixture transport=$transport mime=application/onenote current=present superseded=absent"
+              seen=$(grep -Fxc "$receipt" "$log" || true)
+              if [[ "$seen" == 1 ]]; then
+                printf '%s\n' "$receipt"
+                count=$((count + 1))
+              fi
+            done
+          done
+          printf 'proof6100 real_transport_exit=%s qualified=%s expected=4\n' "$result" "$count"
+          test "$result" -eq 0
+          test "$count" -eq 4
