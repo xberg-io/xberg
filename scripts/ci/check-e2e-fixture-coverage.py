@@ -14,17 +14,34 @@ import json
 import sys
 import tomllib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import bindings_surface
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
+BACKEND_LANGUAGE = {
+    "brew": "homebrew",
+    "extendr": "r",
+    "ffi": "c",
+    "magnus": "ruby",
+    "napi": "node",
+    "pyo3": "python",
+    "rustler": "elixir",
+}
+
+
+def language_names(targets: Iterable[str]) -> set[str]:
+    return {BACKEND_LANGUAGE.get(target, target) for target in targets}
 
 
 def supported_languages(crate: dict, call: dict, languages: set[str]) -> set[str]:
     """Apply the validated binding exclusions and the configured call profile."""
     function = call["function"]
     bridges = {
-        bridge[key]: (key, set(bridge.get("exclude_languages", [])))
+        bridge[key]: (key, language_names(bridge.get("exclude_languages", [])))
         for bridge in crate.get("trait_bridges", [])
         for key in ("register_fn", "unregister_fn", "clear_fn")
         if key in bridge
@@ -32,12 +49,13 @@ def supported_languages(crate: dict, call: dict, languages: set[str]) -> set[str
     bridge = bridges.get(function)
     shared = set(crate["exclude"].get("functions", []))
     selected = set()
-    for language in languages - set(call.get("skip_languages", [])):
-        excluded = function in shared or function in crate.get(language, {}).get("exclude_functions", [])
-        bridge_key, bridge_exclusions = bridge or ("", set())
+    skipped = language_names(call.get("skip_languages", [])) | language_names(call.get("unsupported_in", {}))
+    bridge_key, bridge_exclusions = bridge or ("", set())
+    for language in languages - skipped - bridge_exclusions:
         if bridge_key == "register_fn" and f"{language}:callbacks" in bridge_exclusions:
             continue
-        if not excluded or (bridge and function not in shared and language not in bridge_exclusions):
+        excluded = function in shared or function in crate.get(language, {}).get("exclude_functions", [])
+        if not excluded or (bridge and function not in shared):
             selected.add(language)
     return selected
 
