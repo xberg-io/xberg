@@ -239,6 +239,13 @@ impl PageOcrContext<'_> {
         let document_page_idx = page_index_offset + page_idx;
         let document_page_number = (document_page_idx + 1) as u32;
         let ocr_result = reads.results[offset].take().expect("OCR result missing for page");
+        #[cfg(pdf_ocr)]
+        crate::extractors::pdf::native_routing::proof_5991_numeric_read(
+            &config,
+            "backend_read",
+            document_page_number,
+            &ocr_result.content,
+        );
         #[cfg(all(
             test,
             paddle_ocr,

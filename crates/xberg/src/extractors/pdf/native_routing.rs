@@ -347,6 +347,99 @@ async fn read_symbol_layer_pages(
     }
 }
 
+pub(super) fn proof_5991_enabled() -> bool {
+    std::env::var_os("XBERG_PROOF_5991_OWNERSHIP").is_some()
+}
+
+pub(super) fn proof_5991_context(config: &ExtractionConfig) -> (&'static str, &'static str, bool) {
+    let mode = if config.ocr_mode.forces_all() {
+        "force"
+    } else if config.requests_scanned_pages() {
+        "scanned"
+    } else {
+        "other"
+    };
+    let format = match config.output_format {
+        crate::core::config::OutputFormat::Plain => "plain",
+        crate::core::config::OutputFormat::Markdown => "markdown",
+        _ => "other",
+    };
+    let explicit = config.ocr.as_ref().is_some_and(|ocr| ocr.quality_thresholds.is_some());
+    (mode, format, explicit)
+}
+
+#[allow(clippy::print_stderr)]
+pub(super) fn proof_5991_document(config: &ExtractionConfig, stage: &str, doc: Option<&InternalDocument>) {
+    if !proof_5991_enabled() {
+        return;
+    }
+    let (mode, format, explicit) = proof_5991_context(config);
+    let count_numbers = |text: &str| {
+        text.split_whitespace()
+            .filter(|word| word.bytes().any(|byte| byte.is_ascii_digit()))
+            .count()
+    };
+    let (mut body_numbers, mut other_numbers, mut table_numbers, mut rows, mut tables) = (0, 0, 0, 0, 0);
+    if let Some(doc) = doc {
+        use crate::types::{document_structure::ContentLayer, internal::ElementKind};
+        for element in &doc.elements {
+            if matches!(element.kind, ElementKind::Table { .. }) {
+                continue;
+            }
+            if element.layer == ContentLayer::Body {
+                body_numbers += count_numbers(&element.text);
+            } else {
+                other_numbers += count_numbers(&element.text);
+            }
+        }
+        tables = doc.tables.len();
+        for table in &doc.tables {
+            rows += table.cells.len();
+            table_numbers += table
+                .cells
+                .iter()
+                .flatten()
+                .map(|cell| count_numbers(cell))
+                .sum::<usize>();
+        }
+    }
+    eprintln!(
+        "proof5991_document mode={mode} format={format} explicit={explicit} stage={stage} present={} body_numbers={body_numbers} other_numbers={other_numbers} table_numbers={table_numbers} rows={rows} tables={tables}",
+        doc.is_some(),
+    );
+}
+
+#[allow(clippy::print_stderr)]
+pub(in crate::extractors::pdf) fn proof_5991_numeric_read(
+    config: &ExtractionConfig,
+    stage: &str,
+    page: u32,
+    text: &str,
+) {
+    if std::env::var_os("XBERG_PROOF_5991_OWNERSHIP").is_none() {
+        return;
+    }
+    use sha2::{Digest, Sha256};
+
+    let (mode, format, explicit_thresholds) = proof_5991_context(config);
+    let mut digest = Sha256::new();
+    let mut count = 0;
+    for word in text.split_whitespace() {
+        let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-' | '+'));
+        if word.bytes().any(|byte| byte.is_ascii_digit()) {
+            if count > 0 {
+                digest.update(b"\0");
+            }
+            digest.update(word.as_bytes());
+            count += 1;
+        }
+    }
+    eprintln!(
+        "proof5991_ownership mode={mode} format={format} stage={stage} page={page} explicit_thresholds={explicit_thresholds} numbers={count} order_sha={}",
+        hex::encode(digest.finalize())
+    );
+}
+
 async fn route_force_ocr(
     route: &mut OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
@@ -422,6 +515,11 @@ fn adopt_forced_ocr_run(
         layout_render_warnings: layout_glyph_drop_warnings,
         discarded_visible_native_page: _,
     } = run;
+    for (index, text) in ocr_pts.iter().enumerate() {
+        proof_5991_numeric_read(route.config, "whole_read", (index + 1) as u32, text);
+    }
+    proof_5991_numeric_read(route.config, "whole_text", 0, &ocr_text);
+    proof_5991_document(route.config, "adopted", ocr_doc.as_ref());
     if let Some(warning) = layout_warning {
         crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
     }
@@ -538,6 +636,7 @@ async fn route_force_ocr_pages(
     })
 }
 
+#[allow(clippy::print_stderr)]
 async fn route_scanned_pages(
     route: &OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
@@ -550,6 +649,17 @@ async fn route_scanned_pages(
     scanned_pages.extend(routing.refused_layer_pages.iter().copied());
     scanned_pages.sort_unstable();
     scanned_pages.dedup();
+    if proof_5991_enabled() {
+        let (_, format, explicit) = proof_5991_context(route.config);
+        for page in &scanned_pages {
+            let outlined = &route.outlined_ocr_pages;
+            eprintln!(
+                "proof5991_layer format={format} explicit={explicit} page={page} intrinsic={} covered={}",
+                outlined.hidden_layer.contains(page) || outlined.long_hidden_layer.contains(page),
+                outlined.covered_layer.contains(page),
+            );
+        }
+    }
     Ok(
         // A scanner's invisible sidecar passes the gate below, so detected
         // pages are selected before it runs. ~keep
@@ -606,7 +716,13 @@ async fn read_scanned_pages(
     )
     .await;
     Ok(match selected_run {
-        Ok(mixed_run) => adopt_scanned_run(routing, mixed_run, scanned_pages),
+        Ok(mixed_run) => {
+            for (&page, text) in &mixed_run.pages.results_map {
+                proof_5991_numeric_read(config, "scanned_selected", page, text);
+            }
+            proof_5991_numeric_read(config, "scanned_joined", 0, &mixed_run.pages.text);
+            adopt_scanned_run(routing, mixed_run, scanned_pages)
+        }
         Err(e @ crate::XbergError::Cancelled) => return Err(e),
         Err(e) => scanned_pages_failed(routing, native_text, bounds, scanned_pages, e)?,
     })

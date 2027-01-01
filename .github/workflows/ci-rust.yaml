@@ -1,59 +1,208 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact diagnostic source tree before the workflow overlay
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  ownership:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5991-scanned-numeric-publication' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      HF_HUB_OFFLINE: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      XBERG_PROOF_5991_OWNERSHIP: "1"
+      EXPECTED_PARENT: 7a8732e12b971f207b285aab334f07e61f6ceab7
+      EXPECTED_PARENT_TREE: 269ae78ea3454fb0a2380c6f02063de67541d94c
+      EXPECTED_PROOF_TREE: 2a49ca80d4603d25975ba56ba4e88563aff9daf2
+      DISPATCH_PROOF_TREE: ${{ inputs.proof_tree }}
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      FIXTURE_SHA256: 1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0
+      ENGLISH_SHA256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+      SELECTOR: scanned_pages_should_emit_one_ordered_numeric_read_on_the_pinned_nasa_page
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact product and diagnostic blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$DISPATCH_PROOF_TREE" = "$EXPECTED_PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$EXPECTED_PARENT"
+          test "$(git rev-parse "$EXPECTED_PARENT^{tree}")" = "$EXPECTED_PARENT_TREE"
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          diff -u <(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/extractors/pdf/mod.rs
+          crates/xberg/src/extractors/pdf/native_routing.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages.rs
+          crates/xberg/src/extractors/pdf/reconcile.rs
+          crates/xberg/tests/pdf_scanned_numeric_layer_5991.rs
+          PATHS
+          ) <(git diff --name-only "$EXPECTED_PARENT" HEAD)
+          while read -r blob file; do
+            test "$(git rev-parse "HEAD:$file")" = "$blob"
+          done <<'BLOBS'
+          9c1c2b5d55042d0c1399d8b11742729178ba43b1 crates/xberg/src/extractors/pdf/mod.rs
+          cf78b519d20971ccd6947deb77773ae31ac3c295 crates/xberg/src/extractors/pdf/native_routing.rs
+          694db83531642333fb7510c44e6e706f66ce9e44 crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+          07ba9e431afa53507f2482361702b6fe5ce6c589 crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages.rs
+          71ed81453b90279340667571ce9b92abcd1d9d05 crates/xberg/src/extractors/pdf/reconcile.rs
+          2c2a318b4bfdc453f621db1ee38a43f1fffc6653 crates/xberg/tests/pdf_scanned_numeric_layer_5991.rs
+          BLOBS
+          source_index="$RUNNER_TEMP/ownership-source.index"
+          GIT_INDEX_FILE="$source_index" git read-tree HEAD
+          GIT_INDEX_FILE="$source_index" git update-index --cacheinfo 100644,93797e9a3192852d2bf28644163b0f52901f8981,.github/workflows/ci-rust.yaml
+          test "$(GIT_INDEX_FILE="$source_index" git write-tree)" = "$EXPECTED_PROOF_TREE"
+          printf 'parent=%s proof_tree=%s\n' "$EXPECTED_PARENT" "$EXPECTED_PROOF_TREE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-ownership-5991
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Stage and verify the English model
+        shell: bash
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/ownership-tessdata"
+          mkdir -p "$directory"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$directory/eng.traineddata"
+          printf '%s  %s\n' "$ENGLISH_SHA256" "$directory/eng.traineddata" | sha256sum --check --status
+          printf 'TESSDATA_PREFIX=%s\nXBERG_PROOF_TESSDATA=%s\n' "$directory" "$directory" >> "$GITHUB_ENV"
+
+      - name: Stage the tracked public NASA page
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=crates/xberg/tests/fixtures/pdf_read_page_tables/nasa-naca-report-1135-p25.pdf.gz
+          test "$(git rev-parse "HEAD:$fixture")" = 7bb6bfd1f19ed0ec1fd5a8095fee5deda827b840
+          output="$RUNNER_TEMP/ownership-nasa-p25.pdf"
+          gzip -dc "$fixture" > "$output"
+          printf '%s  %s\n' "$FIXTURE_SHA256" "$output" | sha256sum --check
+          printf 'XBERG_PROOF_5991_PDF=%s\n' "$output" >> "$GITHUB_ENV"
+
+      - name: Require one collected public test and its exact expected failure
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/ownership-5991.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          status=0
+          cargo test --locked -p xberg --no-default-features \
+            --features pdf,ocr,bundle-tessdata-eng \
+            --test pdf_scanned_numeric_layer_5991 -- --ignored --exact --show-output --test-threads=1 "$SELECTOR" \
+            > "$log" 2>&1 || status=$?
+          python3 - "$log" "$status" <<'PYCODE'
+          import collections
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          selector = os.environ["SELECTOR"]
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.MULTILINE)
+          named_failure = re.search(r"^\s{4}" + re.escape(selector) + r"$", log, re.MULTILINE) is not None
+          failed_summary = "test result: FAILED. 0 passed; 1 failed; 0 ignored;" in log
+          codes = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", log, re.MULTILINE)))
+          classes = {
+              "no_space": r"No space left|not enough space",
+              "dependency": r"failed to (?:download|get|fetch)",
+              "link": r"linking with|undefined reference",
+              "compiler": r"^error(?:\[[A-Z]\d+\])?:",
+              "model": r"model .*not (?:available|found)|failed to load.*model",
+              "killed": r"signal: 9|SIGKILL|killed",
+          }
+          flags = [name for name, pattern in classes.items() if re.search(pattern, log, re.MULTILINE)]
+          print(f"exit={status} collected={','.join(collected) or 'none'} named_failure={int(named_failure)} "
+                f"failed_summary={int(failed_summary)} compiler_codes={','.join(codes) or 'none'} "
+                f"diagnostic_classes={','.join(flags) or 'none'}")
+          assertion = re.search(
+              r"^assertion `left == right` failed: expected two real OCR routes with forced-read numeric counts and order\n"
+              r"  left: \[\(true, false, false\), \(true, false, false\)\]\n"
+              r" right: \[\(true, true, true\), \(true, true, true\)\]$", log, re.MULTILINE,
+          )
+          final_pattern = re.compile(
+              r"proof5991 format=(plain|markdown) mode=(native|force|scanned|scanned_fragmentation_threshold_one) "
+              r"method=Some\((Native|Ocr|Mixed)\) words=[1-9]\d* numbers=[1-9]\d* anchors=\[\d+, \d+\] "
+              r"fragmentation_warnings=\d+ tables=\d+ rows=\d+ text_sha=[0-9a-f]{64} number_order_sha=[0-9a-f]{64}$"
+          )
+          trace_pattern = re.compile(
+              r"proof5991_ownership mode=(force|scanned|other) format=(plain|markdown|other) "
+              r"stage=(backend_read|whole_read|whole_text|mixed_read|mixed_accepted|mixed_layer_assembled|"
+              r"scanned_selected|scanned_joined|before_prepend|reconciled_mixed_text) page=\d+ explicit_thresholds=(true|false) numbers=(\d+) order_sha=([0-9a-f]{64})$"
+          )
+          source_patterns = [
+              re.compile(r"^proof5991_trigger format=(plain|markdown) explicit=(true|false) page=1 scanner=(true|false) quality=(true|false)$"),
+              re.compile(r"^proof5991_layer format=(plain|markdown) explicit=(true|false) page=1 intrinsic=(true|false) covered=(true|false)$"),
+          ]
+          doc_pattern = re.compile(
+              r"^proof5991_document mode=(force|scanned) format=(plain|markdown) explicit=(true|false) "
+              r"stage=(adopted|selected|published) present=(true|false) body_numbers=\d+ other_numbers=\d+ "
+              r"table_numbers=\d+ rows=\d+ tables=\d+$"
+          )
+          lines = log.splitlines()
+          final = [match for line in lines if (match := final_pattern.search(line))]
+          traces = [match for line in lines if (match := trace_pattern.search(line))]
+          expected = [(fmt, mode, method) for fmt in ("plain", "markdown") for mode, method in (
+              ("native", "Native"), ("force", "Ocr"), ("scanned", "Mixed"),
+              ("scanned_fragmentation_threshold_one", "Mixed"),
+          )]
+          sources = [[m for line in lines if (m := pattern.fullmatch(line))] for pattern in source_patterns]
+          docs = [m for line in lines if (m := doc_pattern.fullmatch(line))]
+          print(f"target_assertion={int(bool(assertion))} public_reads={len(final)} trace_rows={len(traces)} "
+                f"trigger_rows={len(sources[0])} layer_rows={len(sources[1])} document_rows={len(docs)}")
+          for match in final + traces[:256] + (sources[0] + sources[1] + docs)[:64]:
+              print(match.group())
+          expected_source_keys = sorted((fmt, explicit) for fmt in ("plain", "markdown")
+                                        for explicit in ("false", "true"))
+          source_covered = all(sorted((m[1], m[2]) for m in group) == expected_source_keys
+                               for group in sources)
+          modes = (("force", "false"), ("scanned", "false"), ("scanned", "true"))
+          expected_doc_keys = sorted((mode, fmt, explicit, stage) for fmt in ("plain", "markdown")
+                                     for mode, explicit in modes for stage in ("adopted", "selected", "published"))
+          publication_covered = sorted(tuple(m.groups()[:4]) for m in docs) == expected_doc_keys
+          def receipt(mode, fmt, stage, explicit):
+              return [(int(m[5]), m[6]) for m in traces if m.groups()[:4] == (mode, fmt, stage, explicit)]
+          covered = True
+          for fmt in ("plain", "markdown"):
+              control = receipt("force", fmt, "whole_read", "false")
+              covered &= len(control) == 1 and control[0][0] > 0
+              for explicit in ("false", "true"):
+                  covered &= receipt("scanned", fmt, "mixed_accepted", explicit) == control
+                  covered &= receipt("scanned", fmt, "before_prepend", explicit) == control
+                  covered &= len(receipt("scanned", fmt, "mixed_layer_assembled", explicit)) == 1
+                  covered &= len(receipt("scanned", fmt, "reconciled_mixed_text", explicit)) == 1
+          if not (status == 101 and collected == ["1"] and named_failure and failed_summary and not codes
+                  and assertion and sorted(m.groups() for m in final) == sorted(expected) and covered and source_covered and publication_covered):
+              raise SystemExit("Required scanned/forced divergence, all eight public reads and ownership traces were missing")
+
+          PYCODE

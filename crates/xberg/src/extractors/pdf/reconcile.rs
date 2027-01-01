@@ -356,6 +356,8 @@ fn finalize_selection(
         hidden_form_fields,
     } = inputs;
     let mut selected = select_document(state, mime_type, config, coordinate_frames);
+    #[cfg(pdf_ocr)]
+    super::native_routing::proof_5991_document(config, "selected", Some(&selected.doc));
     #[cfg(feature = "ocr-pipeline")]
     let rejected_text_layer_pages: ahash::AHashSet<u32> = {
         let specific = &pdf_metadata.pdf_specific;
@@ -416,6 +418,8 @@ fn finalize_selection(
         &rejected_text_layer_pages,
     );
 
+    #[cfg(pdf_ocr)]
+    super::native_routing::proof_5991_document(config, "published", Some(&selected.doc));
     selected.doc
 }
 
@@ -537,6 +541,10 @@ fn render_accepted_mixed_pages(state: &mut PageContentState, config: &Extraction
             documents,
             &config.output_format,
         );
+    }
+    #[cfg(pdf_ocr)]
+    if state.extraction_method == ExtractionMethod::Mixed && super::native_routing::proof_5991_enabled() {
+        super::native_routing::proof_5991_numeric_read(config, "reconciled_mixed_text", 0, &state.text);
     }
 }
 

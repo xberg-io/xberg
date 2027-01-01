@@ -5303,6 +5303,9 @@ impl MixedOcrContext<'_> {
             });
         }
 
+        for (&page, text) in &self.ocr_results {
+            super::super::native_routing::proof_5991_numeric_read(self.config, "mixed_read", page, text);
+        }
         self.assess_direct_backend_reads();
         self.apply_recovery_claims();
         self.repair_page_texts();
@@ -5314,6 +5317,9 @@ impl MixedOcrContext<'_> {
         let ink_proof_layout_free = true;
 
         let mut accepted_replacements = self.decide_replacements();
+        for (&page, text) in &accepted_replacements {
+            super::super::native_routing::proof_5991_numeric_read(self.config, "mixed_accepted", page, text);
+        }
         self.prune_noise_lines(&mut accepted_replacements);
         // The restored footer cannot turn a discarded body read into a replacement.
         accepted_replacements.retain(|page, text| {
@@ -5368,7 +5374,20 @@ impl MixedOcrContext<'_> {
 
         #[cfg(ocr_native)]
         self.emit_type0_retention_warnings(&type0_loss_pages, &accepted_replacements);
+        if super::super::native_routing::proof_5991_enabled() {
+            for (&page, text) in &accepted_replacements {
+                super::super::native_routing::proof_5991_numeric_read(self.config, "before_prepend", page, text);
+            }
+        }
         self.finish_layer_prepend(&mut accepted_replacements, page_layers_first);
+        for (&page, text) in &accepted_replacements {
+            super::super::native_routing::proof_5991_numeric_read(self.config, "mixed_layer_assembled", page, text);
+            super::super::native_routing::proof_5991_document(
+                self.config,
+                "adopted",
+                self.structured_ocr_pages.get(&page),
+            );
+        }
         self.validate_visible_margin_replacements(&mut accepted_replacements);
         self.emit_empty_text_warnings();
         self.apply_caption_rewrites(&mut accepted_replacements);

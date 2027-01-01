@@ -1506,6 +1506,7 @@ fn near_empty_ocr_fallback_applies(config: &ExtractionConfig, native_text: &str)
 /// `None` means fall through to the `Auto` gate: wrong strategy, no page
 /// qualifies, or the gate wants the whole document rather than a page subset.
 #[cfg(feature = "ocr-pipeline")]
+#[allow(clippy::print_stderr)]
 fn scanned_pages_to_ocr(
     config: &ExtractionConfig,
     pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
@@ -1530,6 +1531,19 @@ fn scanned_pages_to_ocr(
             pdf_metadata.pdf_specific.page_count,
             &ocr_config.effective_thresholds(),
         );
+        #[cfg(pdf_ocr)]
+        if native_routing::proof_5991_enabled() {
+            let (_, format, explicit) = native_routing::proof_5991_context(config);
+            for page in 1..=pdf_metadata.pdf_specific.page_count.unwrap_or(0) {
+                let scanner = pages.contains(&page);
+                let quality = decision.whole_doc_failure || decision.failing_pages.contains(&page);
+                if scanner || quality {
+                    eprintln!(
+                        "proof5991_trigger format={format} explicit={explicit} page={page} scanner={scanner} quality={quality}"
+                    );
+                }
+            }
+        }
         if decision.whole_doc_failure {
             // A whole-document failure is itself a `ScannedPages` signal (see
             // discarding the signal and relying on the caller's `Auto` fallthrough.
