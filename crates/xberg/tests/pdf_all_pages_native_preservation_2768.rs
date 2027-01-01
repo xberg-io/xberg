@@ -14,6 +14,9 @@ mod document_scope;
 mod helpers;
 #[path = "pdf_all_pages_native_preservation_2768/mixed_tables.rs"]
 mod mixed_tables;
+#[cfg(not(any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+#[path = "pdf_all_pages_native_preservation_2768/no_rotation_model.rs"]
+mod no_rotation_model;
 #[path = "pdf_all_pages_native_preservation_2768/plain_contract.rs"]
 mod plain_contract;
 #[path = "pdf_all_pages_native_preservation_2768/structured_output.rs"]

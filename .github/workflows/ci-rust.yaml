@@ -1,59 +1,135 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  layout-controls:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5749-5986-layout-controls' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      HF_HUB_OFFLINE: "1"
+      PRODUCT: 7a8732e12b971f207b285aab334f07e61f6ceab7
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact product and proof paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = 269ae78ea3454fb0a2380c6f02063de67541d94c
+          diff -u <(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/tests/ocr_table_page_projection_5749.rs
+          crates/xberg/tests/pdf_all_pages_native_preservation_2768.rs
+          crates/xberg/tests/pdf_all_pages_native_preservation_2768/no_rotation_model.rs
+          PATHS
+          ) <(git diff --name-only "$PRODUCT" HEAD)
+          test "$(git rev-parse "$PRODUCT:test_documents")" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: |
+            pdf/regression_pages/budget-fy1997-historical-tables-p26.pdf
+            pdf/regression_pages/irs-i1040tt--2024-p19.pdf
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: layout-controls-5749-5986
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the two external PDFs and exact layout models
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          sha256sum --check <<'PINNED'
+          4a325da9843c28f6ff6075d62ce61d7865dc5daf0bc3da734109d6328334eade  test_documents/pdf/regression_pages/budget-fy1997-historical-tables-p26.pdf
+          d07c087c1787b82c5b33ec74a9124750b20f819c5ee76be9a9fb4f18825abdb3  test_documents/pdf/regression_pages/irs-i1040tt--2024-p19.pdf
+          PINNED
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          tessdata="$RUNNER_TEMP/5749-5986-tessdata"
+          mkdir "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 "$tessdata/eng.traineddata" |
+            sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\nXBERG_TESSDATA_SYSTEM_PATHS=0\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Qualify both native OCR test executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,ort-dynamic,api
+          cargo test --locked -p xberg --no-default-features --features "$features" \
+            --test ocr_table_page_projection_5749 --test pdf_all_pages_native_preservation_2768 --no-run
+
+      - name: Compare exact document page tables and no-rotation OCR
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5749-5986.XXXXXX")"
+          features=quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,ort-dynamic,api
+          read_case() {
+            local label=$1 target=$2 selector=$3
+            shift 3
+            local rc=0
+            cargo test --locked -p xberg --no-default-features --features "$features" --test "$target" \
+              -- --exact --nocapture "$selector" "$@" > "$dir/$label.log" 2>&1 || rc=$?
+            test "$(grep -Fxc 'running 1 test' "$dir/$label.log")" -eq 1
+            grep -E '^test result: (ok|FAILED)\.' "$dir/$label.log"
+            printf '%s\n' "$rc" > "$dir/$label.exit"
+          }
+          read_case p26 ocr_table_page_projection_5749 budget_amount_appears_once_in_both_table_projections_and_markdown_views --ignored
+          read_case p19 ocr_table_page_projection_5749 irs_page_and_document_publish_the_same_resolved_ocr_grid --ignored
+          read_case sideways pdf_all_pages_native_preservation_2768 no_rotation_model::heading_table_keeps_all_276_amounts_on_sideways_scans_without_a_rotation_model
+          test "$(cat "$dir/p26.exit")" = 0
+          test "$(grep -Fc '... ok' "$dir/p26.log")" -eq 1
+          p19=$(cat "$dir/p19.exit")
+          if [[ "$p19" == 101 ]]; then
+            grep -q 'resolved OCR grid shape parity' "$dir/p19.log"
+            grep -Eq '^  left: \(68, 18\)$' "$dir/p19.log"
+            grep -Eq '^ right: \(68, 9\)$' "$dir/p19.log"
+          else
+            test "$p19" = 0
+          fi
+          sideways=$(cat "$dir/sideways.exit")
+          [[ "$sideways" == 0 || "$sideways" == 101 ]]
+          test "$(grep -c '^proof5986 angle=' "$dir/sideways.log")" -eq 6
+          grep -E '^proof5986 angle=(0|90) mode=(auto|force|scanned_pages) method=[A-Za-z()]+ amounts_matched=[0-9]+/276 amounts_missing=[0-9]+ amounts_repeated=[0-9]+ amounts_unexpected=[0-9]+ tables=[0-9]+ exact_grid=(true|false) page_table_parity=(true|false) warnings=[0-9]+ body_sha=[a-f0-9]{64}$' "$dir/sideways.log"
+          printf 'p26_preserves_amount=1 p19_grid_parity_exit=%s no_rotation_model_exit=%s completed_sideways_reads=6\n' "$p19" "$sideways"
