@@ -2,6 +2,48 @@ use super::*;
 use crate::types::internal::ElementKind;
 
 #[test]
+fn native_word_placement_uses_the_selected_read_frame_and_preserves_legacy_plugins() {
+    let pdf = PdfDocument::from_bytes(ink_ownership::page_bytes("", "", &[])).unwrap();
+    let mut typed = ExtractedDocument::default();
+    typed
+        .metadata
+        .additional
+        .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), serde_json::json!(1224.0));
+    typed.metadata.additional.insert(
+        OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(),
+        serde_json::json!(1584.0),
+    );
+    typed.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+        processed_size: Some((612, 792)),
+        ..Default::default()
+    });
+    assert_eq!(
+        ReadPlacement::of(&pdf, 0, &typed).map(|place| place.raster),
+        Some((612, 792))
+    );
+
+    let mut invalid_typed = typed.clone();
+    invalid_typed.ocr_read_receipt.as_mut().unwrap().processed_size = Some((0, 792));
+    assert!(ReadPlacement::of(&pdf, 0, &invalid_typed).is_none());
+    invalid_typed.ocr_read_receipt.as_mut().unwrap().processed_size = None;
+    assert!(ReadPlacement::of(&pdf, 0, &invalid_typed).is_none());
+
+    let mut legacy = ExtractedDocument::default();
+    legacy
+        .metadata
+        .additional
+        .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), serde_json::json!(612.0));
+    legacy
+        .metadata
+        .additional
+        .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), serde_json::json!(792.0));
+    assert_eq!(
+        ReadPlacement::of(&pdf, 0, &legacy).map(|place| place.raster),
+        Some((612, 792))
+    );
+}
+
+#[test]
 fn should_ignore_only_known_hocr_run_bookkeeping_in_a_plain_page() {
     let mut doc = super::super::document::flat_ocr_page_document("real source words");
     doc.metadata
