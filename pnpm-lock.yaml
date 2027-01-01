@@ -219,8 +219,8 @@ importers:
         specifier: ^1.1.0
         version: 1.1.0
       textlint-rule-no-start-duplicated-conjunction:
-        specifier: ^2.0.2
-        version: 2.0.2
+        specifier: ^3.0.0
+        version: 3.0.0
       textlint-rule-no-surrogate-pair:
         specifier: ^1.0.1
         version: 1.0.1
@@ -613,8 +613,8 @@ packages:
       '@types/node':
         optional: true
 
-  '@isaacs/nonrecursive-glob-match@1.1.14':
-    resolution: {integrity: sha512-eqjzNmPw1AyLqUOgS+CPLPCYk05vmZ1yXZeUg+Mv0Fg2YTCtPWVT87/Mf9Ybmhdvp4MSpUQofsme45w6pj+p9Q==}
+  '@isaacs/nonrecursive-glob-match@1.1.15':
+    resolution: {integrity: sha512-k5L4bTNYePBv0vodIwXOLYyhJRHKI+V0imNgqVNZSAPf7m7Lsrt+4LwmiPAUAkFeNl/d5/V9c59S/IPSreedNg==}
 
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
@@ -1591,10 +1591,6 @@ packages:
   js-tokens@10.0.3:
     resolution: {integrity: sha512-hnxC4JqFGFv1VxK/R5b7j+0IrrwQlaGkMk/QDe6Ft3J58/5EPrsIMuvjwoxGwtemG98IKH0XtgE1nBOxfImggA==}
 
-  js-yaml@5.6.1:
-    resolution: {integrity: sha512-4JvNA7WykflevZVCbqF7eXF6rlAf6MJnjaHtglP4ZL5IILblKtqDvlrQPoGZ9UayRXn+C8SRMCMj7YV7YJlPrw==}
-    hasBin: true
-
   js-yaml@5.6.2:
     resolution: {integrity: sha512-sdRI1lX9CcF2TGbGBgpzy7A4+IBwOKVtasPmXuU/L/vrW2IJABgSUpsZu0+N1OoSSsIgarWLaFCR7VvqQv2/5w==}
     hasBin: true
@@ -1688,12 +1684,12 @@ packages:
     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
     engines: {node: '>= 12.0.0'}
 
-  lru-cache@11.6.8:
-    resolution: {integrity: sha512-i5hM0ZXY5JtjWdztpdosleuUR+K6aeGoSVFH/Z7lDjIqUnnBtE/2HtDUvlunLvWM1o/iGRUmjzV6mN1iDgtCyA==}
+  lru-cache@11.6.9:
+    resolution: {integrity: sha512-S9Si6keZAP3+JCmr+SK2GnQlSatozVlPCuiZfo5/afBiDKVBfn1f7m5W2VcAk5IgeztzvsfM7Qe8ndF4f5F+jQ==}
     engines: {node: 20 || >=22}
 
-  magic-string@1.5.3:
-    resolution: {integrity: sha512-0sEF9Kk18C0lziFk/Dkn8b3q4pCSNp19gNJeWY1FfjMFAjIgq/PgGCq9qzwoTRSVNRkR+lNG0lM7wnsncgmB1w==}
+  magic-string@1.5.4:
+    resolution: {integrity: sha512-h3hh94s2g376Fvz58EmyQopu6y+lwzlFt16iMSfhm8WY9NMCxbBszS/n6vrFU8HwZZOc+INayL+kqTi6wcOtPw==}
 
   magicast@0.5.5:
     resolution: {integrity: sha512-UicdXN8zQ3JHlxVq+28afMXPr1z7WNY6+7EJnzTdQWkTAlMLF5fNCCKxJHBQwGaNGR11581EiQmQzx73+MvszA==}
@@ -1701,8 +1697,8 @@ packages:
   map-like@1.1.3:
     resolution: {integrity: sha512-aRBWQ/8kES+dtzdRyl68J5yCJ5Q038ri6F26wPkIV0rzhqvuxlpbaVQ3aMkXWaXo3utKOxOPaVH/iDvUXi7qoQ==}
 
-  minimatch@11.0.31:
-    resolution: {integrity: sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==}
+  minimatch@11.0.33:
+    resolution: {integrity: sha512-c3tJtUdqWVMukGJK5Zuw5Ch4dWm3iUYV6+dnHEiAoXedMbXpXBJiP21ZOiUOlYQmsgvORlVZih5gVlDqGQ0ddw==}
     engines: {node: 20 || >=22}
 
   minipass@7.1.3:
@@ -1733,10 +1729,6 @@ packages:
   no-cliches@0.3.6:
     resolution: {integrity: sha512-3yZ1vfGKOcv0dyyhUeqA0Qa6RsQ4SfUnL6o2IWR4sVg8kdnJo48XTWbMLdtnfiZTbCUdsMttNwyJcihEdGCZBw==}
     engines: {node: '>=16', npm: '>=8'}
-
-  object-assign@4.1.1:
-    resolution: {integrity: sha512-rJgTQnkUnH1sFw8yT6VSU3zD3sWmu6sZhIseY8VX+GRu3P6F7Fu+JNDoXfklElbLJSnc3FUQHVe4cU5hj+BcUg==}
-    engines: {node: '>=0.10.0'}
 
   object_values@0.1.2:
     resolution: {integrity: sha512-tZgUiKLraVH+4OAedBYrr4/K6KmAQw2RPNd1AuNdhLsuz5WP3VB7WuiKBWbOcjeqqAjus2ChIIWC8dSfmg7ReA==}
@@ -1809,6 +1801,9 @@ packages:
     resolution: {integrity: sha512-eDqaz4MasTn6Mp3dagKzIbiNsJpgpueMEQqCJeN9F9XQRFLDGFJ0kX8R3uMp+mU7J58dWjr4q6eks/nUX/vnJQ==}
     hasBin: true
 
+  sentence-splitter@5.1.2:
+    resolution: {integrity: sha512-SYlwb7U6HMSF085c+9/H/oavBk1/ar4T0IeB6CnpjvebSvhF7tnYgc0ual7+CbGLoEpO9Llewta8VSOqYUjDMg==}
+
   signal-exit@4.1.0:
     resolution: {integrity: sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw==}
     engines: {node: '>=14'}
@@ -1854,8 +1849,8 @@ packages:
   textlint-rule-no-empty-section@1.1.0:
     resolution: {integrity: sha512-IZ+PgJdhs42YtIKS1y7hxAxpOMySEyMbLqSx2qv8aoslYGZuSPTWzDOXsNEl1d0ERx0GY4SFqKIP3BX9/KvrHQ==}
 
-  textlint-rule-no-start-duplicated-conjunction@2.0.2:
-    resolution: {integrity: sha512-HydBbkWjnMn4KrnlpnusY1BGjIG+64UySxRCvRphUAIiuJL2nbkdrIIiOjwfQhllKUa7Sf33bs6RAcbEWjZVfg==}
+  textlint-rule-no-start-duplicated-conjunction@3.0.0:
+    resolution: {integrity: sha512-qyW6zM13NKVkt5bRo8K+VtlFIwn27pMZ1yW3iqZ0czJp3D/8LrMicI0/ABerAwTorec7UemSf71gjg+L9OIhlA==}
 
   textlint-rule-no-surrogate-pair@1.0.1:
     resolution: {integrity: sha512-YwdvoBzUh/xiHgiyEEIw1IdD1yjs2GGr2UlE2tAdIF5aiqOVEy/gKg79xKp0cPO8c4DOOObmKvKTgs9Zv1tlNA==}
@@ -2307,7 +2302,7 @@ snapshots:
     optionalDependencies:
       '@types/node': 26.6.12
 
-  '@isaacs/nonrecursive-glob-match@1.1.14': {}
+  '@isaacs/nonrecursive-glob-match@1.1.15': {}
 
   '@jridgewell/resolve-uri@3.1.3': {}
 
@@ -2345,7 +2340,7 @@ snapshots:
       clipanion: 4.0.0-rc.4(typanion@3.14.0)
       colorette: 2.0.20
       es-toolkit: 1.54.0
-      js-yaml: 5.6.1
+      js-yaml: 5.6.2
       obug: 3.0.0
       semver: 7.8.6
       typanion: 3.14.0
@@ -2917,7 +2912,7 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
-      magic-string: 1.5.3
+      magic-string: 1.5.4
     optionalDependencies:
       vite: 8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.18)
 
@@ -3083,7 +3078,7 @@ snapshots:
 
   glob@14.0.9:
     dependencies:
-      minimatch: 11.0.31
+      minimatch: 11.0.33
       minipass: 7.1.3
       path-scurry: 3.0.3
 
@@ -3104,10 +3099,6 @@ snapshots:
   inherits@2.0.4: {}
 
   js-tokens@10.0.3: {}
-
-  js-yaml@5.6.1:
-    dependencies:
-      argparse: 3.0.5
 
   js-yaml@5.6.2:
     dependencies:
@@ -3175,9 +3166,9 @@ snapshots:
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
 
-  lru-cache@11.6.8: {}
+  lru-cache@11.6.9: {}
 
-  magic-string@1.5.3:
+  magic-string@1.5.4:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
@@ -3189,9 +3180,9 @@ snapshots:
 
   map-like@1.1.3: {}
 
-  minimatch@11.0.31:
+  minimatch@11.0.33:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.14
+      '@isaacs/nonrecursive-glob-match': 1.1.15
       brace-expansion: 5.1.6
 
   minipass@7.1.3: {}
@@ -3208,8 +3199,6 @@ snapshots:
     optional: true
 
   no-cliches@0.3.6: {}
-
-  object-assign@4.1.1: {}
 
   object_values@0.1.2: {}
 
@@ -3228,7 +3217,7 @@ snapshots:
 
   path-scurry@3.0.3:
     dependencies:
-      lru-cache: 11.6.8
+      lru-cache: 11.6.9
       minipass: 7.1.3
 
   path-to-glob-pattern@2.0.1: {}
@@ -3304,6 +3293,10 @@ snapshots:
       object_values: 0.1.2
       structured-source: 3.0.2
 
+  sentence-splitter@5.1.2:
+    dependencies:
+      '@textlint/ast-node-types': 15.8.0
+
   signal-exit@4.1.0: {}
 
   source-map-js@1.3.0: {}
@@ -3354,10 +3347,9 @@ snapshots:
     dependencies:
       select-section: 0.4.6
 
-  textlint-rule-no-start-duplicated-conjunction@2.0.2:
+  textlint-rule-no-start-duplicated-conjunction@3.0.0:
     dependencies:
-      object-assign: 4.1.1
-      sentence-splitter: 3.2.3
+      sentence-splitter: 5.1.2
       textlint-rule-helper: 2.6.0
 
   textlint-rule-no-surrogate-pair@1.0.1: {}
@@ -3495,7 +3487,7 @@ snapshots:
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
-      magic-string: 1.5.3
+      magic-string: 1.5.4
       obug: 3.0.0
       picomatch: 4.0.7
       std-env: 4.3.0

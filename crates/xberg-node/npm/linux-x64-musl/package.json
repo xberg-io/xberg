@@ -11,6 +11,14 @@
   ],
   "name": "@xberg-io/xberg-linux-x64-musl",
   "version": "2.0.0-rc.1",
+  "description": "High-performance document intelligence library (linux-x64-musl native binary)",
+  "keywords": [
+    "document",
+    "extraction",
+    "ocr",
+    "pdf",
+    "text"
+  ],
   "license": "MIT",
   "homepage": "https://xberg.io",
   "bugs": {
@@ -22,7 +30,10 @@
   },
   "main": "xberg-node.linux-x64-musl.node",
   "files": [
-    "xberg-node.linux-x64-musl.node"
+    "xberg-node.linux-x64-musl.node",
+    "ATTRIBUTIONS.md",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "os": [
     "linux"

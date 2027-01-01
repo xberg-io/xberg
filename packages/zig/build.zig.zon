@@ -8,5 +8,8 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "ATTRIBUTIONS.md",
+        "LICENSE",
+        "THIRD_PARTY_LICENSES.md",
     },
 }

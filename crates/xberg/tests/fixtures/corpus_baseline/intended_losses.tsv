@@ -906,7 +906,9 @@ pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkriese
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	Π	15	13	a formula block writes the policy symbol as \Pi
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	γ	4	2	a formula block writes the discount factor as \gamma
 pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	σ	47	46	a formula block writes the width as \sigma
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	0	127	76	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	A0	2	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	P	32	28	the TeX text-style sum glyph is decoded as U+2211 rather than the slot letter P
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R0	11	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R00	8	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	a	458	441	the math italic alpha glyph is read as α rather than the ASCII letter a
@@ -967,6 +969,9 @@ pdf/pdfa_033.pdf	llœ	1	0	musical notation glyphs are now joined into one token:
 pdf/pdfa_033.pdf	œ	77	59	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/pdfa_033.pdf	œœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/regression_pages/arxiv-2302.00681v1-p3.pdf	10	6	0	a figure axis tick 10^0 is printed as 100: superscripts and subscripts join their base in plain output
+pdf/regression_pages/arxiv-2305.08917v2-p2.pdf	P	2	0	positioned TeX CMEX slot 0x50 (summationtext, slot label P) decodes to a sum operator in this page's native read
+pdf/regression_pages/arxiv-2305.08917v2-p2.pdf	X	2	0	positioned TeX CMEX slot 0x58 (summationdisplay, slot label X) decodes to a sum operator in this page's native read
+pdf/regression_pages/arxiv-2305.08917v2-p2.pdf	XY	1	0	an adjacent positioned TeX CMEX 0x58/0x59 pair (slot labels X/Y) decodes to sum and product operators in this page's native read
 pdf/regression_pages/arxiv-2403.00970v1-p3.pdf	Z	7	0	TeX integral glyphs now read as integral signs instead of the slot letter Z
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}

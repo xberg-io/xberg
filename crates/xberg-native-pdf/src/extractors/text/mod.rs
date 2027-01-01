@@ -1944,6 +1944,8 @@ struct TjBuffer {
     tm_gap_sum: f32,
     /// Character spacing after the previous glyph of this run, used to see a tracking word gap (#4004).
     last_glyph_tracking: Option<GlyphTracking>,
+    /// The spacing that `take_back_unshown_tracking` took back, until a show after it draws something.
+    taken_back_tracking: Option<GlyphTracking>,
     /// One mark for each continuing `Tm`, read at flush by `drop_redrawn_draws`.
     draws: Vec<redraw::DrawMark>,
     /// A matrix that restates the run's unit (GH#2664) makes the marks unreadable.
@@ -1956,7 +1958,45 @@ struct TjBuffer {
 struct GlyphTracking {
     em: f32,
     advance: f32,
+    /// The letters that the glyph stands for, each with an equal share of its width and of `advance`.
+    letters: usize,
     two_letter_show_start: bool,
+}
+
+impl GlyphTracking {
+    /// The spacing `em` after a glyph that leaves no room to split at. ~keep
+    fn untracked(em: f32) -> Self {
+        Self {
+            em,
+            advance: 0.0,
+            letters: 1,
+            two_letter_show_start: false,
+        }
+    }
+}
+
+/// Where the last flushed run ended and the character spacing after its last glyph, so that a run that
+/// continues its word can compare its own spacing with it (#6194). The matrix is read under the CTM the
+/// run was drawn under, as `drawn_end` is. ~keep
+#[derive(Clone, Debug)]
+struct TrackingSeam {
+    start_matrix: Matrix,
+    /// The end of the last glyph's own width, from `start_matrix` in text-space units.
+    ink_end: f32,
+    /// The horizontal em of the run in user space.
+    em: f32,
+    /// The spacing to compare with, in em, for a run that starts at `ink_end`.
+    tracking_em: f32,
+    /// The text rise of the run, in em.
+    text_rise: f32,
+    /// The word-gap-wide spacing after the last glyph in text-space units, else 0. A run that starts at
+    /// `ink_end` shows that the page has no gap there.
+    unshown: f32,
+    /// The letters that the last glyph stands for.
+    letters: usize,
+    /// The sequence of the span the run flushed to.
+    sequence: usize,
+    font_name: Option<String>,
 }
 
 /// The pen range of a run's visible glyphs: none drawn yet, the range from the first one's origin to
@@ -2050,6 +2090,15 @@ const TRACKING_WORD_GAP_EM: f32 = 0.25;
 /// Difference in `Tc`, in em, above which two glyphs count as differently tracked (#4004). ~keep
 const TRACKING_CHANGE_EM: f32 = 0.01;
 
+/// How far from the end of the run before, in em, a run can start and still continue its word (#6194).
+/// The value is chosen, not measured: it allows for kerning and rounded coordinates and stays under a
+/// narrow word space. ~keep
+const TRACKING_SEAM_EM: f32 = 0.1;
+
+/// The share of a glyph's character spacing by which the pen after it may differ from the end of its
+/// own width plus that spacing, for the pen to be that glyph's (#6194). ~keep
+const TRACKING_PEN_SLACK: f32 = 0.01;
+
 /// `char_space` in em, or `None` when the font size gives no usable em. ~keep
 fn tracking_em(char_space: f32, font_size: f32) -> Option<f32> {
     if font_size <= 0.0 || !char_space.is_finite() {
@@ -2057,6 +2106,22 @@ fn tracking_em(char_space: f32, font_size: f32) -> Option<f32> {
     }
     let em = char_space / font_size;
     em.is_finite().then_some(em)
+}
+
+/// The text rise (`Ts`) in em, or 0 when the font size gives no usable em. ~keep
+fn text_rise_em(state: &crate::content::graphics_state::GraphicsState) -> f32 {
+    if state.font_size > 0.0 {
+        state.text_rise / state.font_size
+    } else {
+        0.0
+    }
+}
+
+/// Widen the last glyph by `advance`, which the `letters` it stands for share. ~keep
+fn widen_last_glyph(char_widths: &mut [f32], advance: f32, letters: usize) {
+    for width in char_widths.iter_mut().rev().take(letters) {
+        *width = (*width + advance / letters as f32).max(0.0);
+    }
 }
 
 const SNAP_RUN_ROTATION_TOL_DEG: f32 = 5.0;
@@ -2200,11 +2265,7 @@ impl TjBuffer {
             rotation_degrees,
             mirrored: run_is_mirrored(&combined),
             wmode: state.text_wmode,
-            text_rise: if state.font_size > 0.0 {
-                state.text_rise / state.font_size
-            } else {
-                0.0
-            },
+            text_rise: text_rise_em(state),
             render_mode: state.render_mode,
             invisible: paints_invisible_text(state),
             pullback: 0.0,
@@ -2220,6 +2281,7 @@ impl TjBuffer {
             tm_jumps: 0,
             tm_gap_sum: 0.0,
             last_glyph_tracking: None,
+            taken_back_tracking: None,
             draws: Vec::new(),
             draws_ruled_out: false,
         }
@@ -2298,6 +2360,7 @@ impl TjBuffer {
             self.rooms.push((before, from, pen));
         }
         self.last_ink = Some((pen, end));
+        self.taken_back_tracking = None;
         self.width_before_tms = None;
         self.ink = match self.ink {
             PenInk::Blank => PenInk::Spans(pen, end),
@@ -2308,6 +2371,7 @@ impl TjBuffer {
 
     /// Notes a glyph shown on a path that does not measure its ink.
     fn ink_unknown(&mut self) {
+        self.taken_back_tracking = None;
         self.ink = PenInk::Unknown;
     }
 
@@ -2401,18 +2465,13 @@ impl TjBuffer {
     /// start is unchanged, so the run can go on without a span of its own. The font and the writing mode
     /// need no comparison: `Tf` and `Q` flush the run before they change either. ~keep
     fn continues_under(&self, state: &crate::content::graphics_state::GraphicsState) -> bool {
-        let text_rise = if state.font_size > 0.0 {
-            state.text_rise / state.font_size
-        } else {
-            0.0
-        };
         self.fill_color_rgb == state.fill_color_rgb
             && self.char_space == state.char_space
             && self.word_space == state.word_space
             && self.horizontal_scaling == state.horizontal_scaling
             && self.render_mode == state.render_mode
             && self.invisible == paints_invisible_text(state)
-            && self.text_rise == text_rise
+            && self.text_rise == text_rise_em(state)
     }
 
     /// Push one width for each output letter of a code, so `char_widths` and the text stay equal in length.
@@ -2489,6 +2548,7 @@ impl TjBuffer {
     fn add_width(&mut self, width: f32) {
         self.accumulated_width += width;
         if width != 0.0 {
+            self.taken_back_tracking = None;
             self.tm_extension = None;
         }
     }
@@ -2506,6 +2566,10 @@ impl TjBuffer {
         self.accumulated_width = pen;
         if let PenInk::Spans(start, end) = &mut self.ink {
             *start *= ratio;
+            *end *= ratio;
+        }
+        if let Some((pen, end)) = &mut self.last_ink {
+            *pen *= ratio;
             *end *= ratio;
         }
         // The rooms noted so far are in the old unit. The run keeps none of them and notes no more. ~keep
@@ -2537,7 +2601,14 @@ impl TjBuffer {
     /// Record the character spacing after the glyph just appended, in text-space `advance` units.
     /// `two_letter_show_start` marks the first glyph of a two-letter show, which can carry a word
     /// gap inside the string when it starts after differently tracked text (#4004). ~keep
-    fn record_glyph_tracking(&mut self, char_space: f32, font_size: f32, advance: f32, two_letter_show_start: bool) {
+    fn record_glyph_tracking(
+        &mut self,
+        char_space: f32,
+        font_size: f32,
+        advance: f32,
+        letters: usize,
+        two_letter_show_start: bool,
+    ) {
         let Some(em) = tracking_em(char_space, font_size) else {
             self.last_glyph_tracking = None;
             return;
@@ -2548,6 +2619,7 @@ impl TjBuffer {
         self.last_glyph_tracking = Some(GlyphTracking {
             em,
             advance,
+            letters,
             two_letter_show_start: two_letter_show_start && starts_after_change,
         });
     }
@@ -2598,6 +2670,95 @@ impl TjBuffer {
         self.glyph_widths.push(0.0);
         self.push_inferred_space();
         true
+    }
+
+    /// Take back the character spacing after the last glyph when a `Tm` puts the next string `pen` from
+    /// the run's start, closer to the end of that glyph than to the pen its spacing left: the page has no
+    /// gap there, so the run ends at the glyph and its spacing counts as zero (#6194). Spacing too narrow
+    /// for a word gap is left alone. ~keep
+    fn take_back_unshown_tracking(&mut self, pen: f32) {
+        let (Some((gap, ink_end)), Some(tracking)) = (self.word_gap_after_last_glyph(), self.last_glyph_tracking)
+        else {
+            return;
+        };
+        if (pen - ink_end).abs() >= 0.5 * gap {
+            return;
+        }
+        widen_last_glyph(&mut self.char_widths, -gap, tracking.letters);
+        self.accumulated_width = ink_end;
+        self.taken_back_tracking = Some(tracking);
+        self.last_glyph_tracking = Some(GlyphTracking::untracked(self.tracking_em_once_taken_back()));
+    }
+
+    /// Put back a spacing that a `Tm` took back when no show drew anything after that `Tm`: the page does
+    /// not show that the next string starts there. The run ends at its pen again. ~keep
+    fn restore_taken_back_tracking(&mut self) {
+        let (Some(tracking), Some((_, ink_end))) = (self.taken_back_tracking.take(), self.last_ink) else {
+            return;
+        };
+        widen_last_glyph(&mut self.char_widths, tracking.advance, tracking.letters);
+        self.accumulated_width = ink_end + tracking.advance;
+        self.tm_extension = None;
+        self.last_glyph_tracking = Some(tracking);
+    }
+
+    /// Settle a spacing that a `Tm` took back, now that a show draws its first glyph `pen` from the run's
+    /// start: an offset before that glyph can move it back to the pen that the spacing left, and then the
+    /// page does have the gap. ~keep
+    fn settle_taken_back_tracking(&mut self, pen: f32) {
+        let shown_at_the_glyph = self
+            .taken_back_tracking
+            .zip(self.last_ink)
+            .is_some_and(|(tracking, (_, ink_end))| (pen - ink_end).abs() < 0.5 * tracking.advance);
+        if shown_at_the_glyph {
+            self.taken_back_tracking = None;
+        } else {
+            self.restore_taken_back_tracking();
+        }
+    }
+
+    /// The character spacing after the last glyph, when it is as wide as a word gap and the run's pen
+    /// stands right after it, and the end of that glyph's own width, in text-space units. ~keep
+    fn word_gap_after_last_glyph(&self) -> Option<(f32, f32)> {
+        let (last, (_, ink_end)) = self.last_glyph_tracking.zip(self.last_ink)?;
+        let gap = last.advance;
+        let pen_follows_gap = (self.accumulated_width - ink_end - gap).abs() <= TRACKING_PEN_SLACK * gap;
+        (last.em >= TRACKING_WORD_GAP_EM && gap > 0.0 && pen_follows_gap).then_some((gap, ink_end))
+    }
+
+    /// The spacing that the next show compares with once the page shows none after the last glyph. When
+    /// that glyph follows a word gap, its show held the gap and the glyph itself has no spacing. Else the
+    /// run may be letter-spaced text that the producer placed back, so its spacing stays. ~keep
+    fn tracking_em_once_taken_back(&self) -> f32 {
+        let follows_word_gap = self
+            .unicode
+            .char_indices()
+            .next_back()
+            .zip(self.inferred_space_offsets.last())
+            .is_some_and(|((last, _), space)| space + 1 == last);
+        if follows_word_gap {
+            0.0
+        } else {
+            self.last_glyph_tracking.map_or(0.0, |last| last.em)
+        }
+    }
+
+    /// The seam this run, flushed to the span `sequence`, leaves for the next one, or `None` when its last
+    /// glyph has no known spacing or end. ~keep
+    fn tracking_seam(&self, sequence: usize) -> Option<TrackingSeam> {
+        let (tracking, (_, ink_end)) = self.last_glyph_tracking.zip(self.last_ink)?;
+        let unshown = self.word_gap_after_last_glyph().map(|(gap, _)| gap);
+        (self.wmode == 0).then(|| TrackingSeam {
+            start_matrix: self.start_matrix,
+            ink_end,
+            em: self.user_across.0.hypot(self.user_across.1),
+            tracking_em: unshown.map_or(tracking.em, |_| self.tracking_em_once_taken_back()),
+            text_rise: self.text_rise,
+            unshown: unshown.unwrap_or(0.0),
+            letters: tracking.letters,
+            sequence,
+            font_name: self.font_name.clone(),
+        })
     }
 
     /// End the tracking-gap history: a `TJ` offset or a bulk decode moved the pen by more than the
@@ -3017,6 +3178,8 @@ pub struct TextExtractor<'doc> {
     /// The text matrix where the pen stood when a positioning operator moved it away from a place that a
     /// glyph or an offset reached: the end of what the content stream drew last. ~keep
     drawn_end: Option<Matrix>,
+    /// The end of the last flushed `Tj` run. Forgotten with `drawn_end`, when the CTM changes. ~keep
+    tracking_seam: Option<TrackingSeam>,
     /// The word-boundary threshold that classified the lead of the `TJ` array in progress, so that the run
     /// truncation and the offset handling read the same value. ~keep
     lead_threshold: Option<f32>,

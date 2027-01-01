@@ -308,9 +308,22 @@ def widths_agree(left: object, right: object, pointer_is_64: bool) -> bool:
 
 
 def parse_header(source: str) -> dict[str, tuple[str, list[str]]]:
+    # Alef prefixes internal declarations with this annotation. It does not change the C type.
     return {
-        match.group(2): (match.group(1).strip(), split_params(match.group(3))) for match in _HEADER_FN.finditer(source)
+        match.group(2): (
+            re.sub(r"^XBERG_INTERNAL\s+", "", match.group(1).strip()),
+            split_params(match.group(3)),
+        )
+        for match in _HEADER_FN.finditer(source)
     }
+
+
+def read_csharp_source(native_methods: Path) -> str:
+    sources = [native_methods.read_text()]
+    abi_check = native_methods.with_name("NativeAbiCheck.cs")
+    if abi_check.is_file():
+        sources.append(abi_check.read_text())
+    return "\n".join(sources)
 
 
 def parse_csharp(source: str) -> dict[str, tuple[str, list[str]]]:
@@ -502,10 +515,14 @@ def main() -> int:
     print(f"private exports parsed from the Rust source: {len(private_functions)}")
     header_functions = private_functions | header_functions
 
-    csharp_source = NATIVE_METHODS.read_text()
+    csharp_source = read_csharp_source(NATIVE_METHODS)
+    csharp_symbols = set(_ENTRY_POINT.findall(csharp_source))
+    if "xberg_abi_version" in header_functions and "xberg_abi_version" not in csharp_symbols:
+        print("FATAL: C# bindings are missing the xberg_abi_version declaration", file=sys.stderr)
+        return 1
     java_source = JAVA_NATIVE_LIB.read_text()
     surfaces = (
-        ("C#", set(_ENTRY_POINT.findall(csharp_source)), parse_csharp(csharp_source)),
+        ("C#", csharp_symbols, parse_csharp(csharp_source)),
         ("java", set(_JAVA_SYMBOL.findall(java_source)), parse_java(java_source)),
     )
 

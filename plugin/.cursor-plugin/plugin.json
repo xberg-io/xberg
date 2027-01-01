@@ -1,7 +1,7 @@
 {
   "name": "xberg",
   "displayName": "Xberg",
-  "description": "Local document extraction: text, tables, metadata, images from 143 formats with optional OCR.",
+  "description": "Local document extraction: text, tables, metadata, images from 145 formats with optional OCR.",
   "version": "2.0.0-rc.1",
   "author": {
     "name": "Kreuzberg, Inc.",

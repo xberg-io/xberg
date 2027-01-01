@@ -158,7 +158,7 @@ Future<List<SupportedFormat>> listSupportedFormats() =>
 /// `0.0..=1.0`.
 Future<Uint8List> appendPolygonAnnotation({
   required List<int> pdf,
-  required PlatformInt64 pageIndex,
+  required BigInt pageIndex,
   required PolygonAnnotationInput annotation,
 }) => RustLib.instance.api.crateAppendPolygonAnnotation(
   pdf: pdf,
@@ -320,6 +320,8 @@ Future<List<String>> listValidators() =>
 /// The payload is parsed in Rust so vendor aliases and nested fields remain intact across language bindings.
 /// `offset_encoding` defaults to `unicode_code_points` and `max_findings` defaults to 10,000 when omitted.
 /// Unknown encodings return a validation error.
+/// A finished DOCX or PDF, including one in a child result, also returns a validation error.
+/// Use `extract_with_external_redaction` to apply findings before packaging.
 Future<ExtractedDocument> redactExternal({
   required ExtractedDocument document,
   required RedactionConfig config,
@@ -518,7 +520,7 @@ Future<void> setOrtSessionsPerModel({required PlatformInt64 sessions}) =>
 /// Sessions each pooled model is served by; see `set_ort_sessions_per_model`.
 ///
 /// Without a setter call, reads `XBERG_ORT_SESSIONS_PER_MODEL` (clamped to `1..=16`, default 1).
-Future<PlatformInt64> ortSessionsPerModel() =>
+Future<BigInt> ortSessionsPerModel() =>
     RustLib.instance.api.crateOrtSessionsPerModel();
 
 /// The `OrtSessionOptions` currently in effect.
@@ -535,13 +537,11 @@ Future<OrtSessionOptions> ortSessionOptions() =>
 ///
 /// Returns `XbergError.Parsing` if the PDF cannot be opened, authenticated,
 /// or its page count read.
-Future<PlatformInt64> pdfPageCount({
-  required List<int> pdfBytes,
-  String? password,
-}) => RustLib.instance.api.cratePdfPageCount(
-  pdfBytes: pdfBytes,
-  password: password,
-);
+Future<BigInt> pdfPageCount({required List<int> pdfBytes, String? password}) =>
+    RustLib.instance.api.cratePdfPageCount(
+      pdfBytes: pdfBytes,
+      password: password,
+    );
 
 /// Classify a document's chunks and return the updated document.
 ///
@@ -580,7 +580,7 @@ Future<void> setEngineCacheLimit({PlatformInt64? maxResident}) =>
 /// inherited engines are leaked instead of dropped so their ONNX Runtime sessions
 /// cannot wait on the parent's dead threads (GH#3849). A build without any engine
 /// feature has nothing to drop and returns 0.
-Future<PlatformInt64> clearEngineCaches() =>
+Future<BigInt> clearEngineCaches() =>
     RustLib.instance.api.crateClearEngineCaches();
 
 Future<CacheStats> createCacheStatsFromJson({required String json}) =>
@@ -2061,7 +2061,7 @@ Future<void> clearDocumentExtractors() =>
 Future<EmbeddingBackendDartImpl> createEmbeddingBackendDartImpl({
   required String pluginName,
   required String pluginVersion,
-  required FutureOr<PlatformInt64> Function() dimensions,
+  required FutureOr<BigInt> Function() dimensions,
   required FutureOr<List<Float64List>> Function(List<String>) embed,
 }) => RustLib.instance.api.crateCreateEmbeddingBackendDartImpl(
   pluginName: pluginName,
@@ -2173,7 +2173,7 @@ Future<void> clearRerankerBackends() =>
 Future<TokenizerBackendDartImpl> createTokenizerBackendDartImpl({
   required String pluginName,
   required String pluginVersion,
-  required FutureOr<PlatformInt64> Function(String) countTokens,
+  required FutureOr<BigInt> Function(String) countTokens,
 }) => RustLib.instance.api.crateCreateTokenizerBackendDartImpl(
   pluginName: pluginName,
   pluginVersion: pluginVersion,
@@ -2506,7 +2506,7 @@ class ArchiveMetadata {
   int get hashCode =>
       format.hashCode ^
       fileCount.hashCode ^
-      fileList.hashCode ^
+      _alefValueHash(fileList) ^
       totalSize.hashCode ^
       compressedSize.hashCode;
 
@@ -2517,7 +2517,7 @@ class ArchiveMetadata {
           runtimeType == other.runtimeType &&
           format == other.format &&
           fileCount == other.fileCount &&
-          fileList == other.fileList &&
+          _alefValueEquals(fileList, other.fileList) &&
           totalSize == other.totalSize &&
           compressedSize == other.compressedSize;
 }
@@ -2741,7 +2741,7 @@ class BedrockConfig {
 /// BibTeX bibliography metadata.
 class BibtexMetadata {
   /// Number of entries in the bibliography.
-  final PlatformInt64 entryCount;
+  final BigInt entryCount;
 
   /// BibTeX citation keys (e.g. `"knuth1984"`) for all entries.
   final List<String> citationKeys;
@@ -2753,23 +2753,23 @@ class BibtexMetadata {
   final YearRange? yearRange;
 
   /// Count of entries grouped by BibTeX entry type (e.g. `"article"` → 5).
-  final Map<String, PlatformInt64>? entryTypes;
+  final Map<String, BigInt>? entryTypes;
 
   BibtexMetadata({
-    PlatformInt64? entryCount,
+    BigInt? entryCount,
     this.citationKeys = const [],
     this.authors = const [],
     this.yearRange = null,
     this.entryTypes = null,
-  }) : entryCount = entryCount ?? PlatformInt64Util.from(0);
+  }) : entryCount = entryCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
       entryCount.hashCode ^
-      citationKeys.hashCode ^
-      authors.hashCode ^
+      _alefValueHash(citationKeys) ^
+      _alefValueHash(authors) ^
       yearRange.hashCode ^
-      entryTypes.hashCode;
+      _alefValueHash(entryTypes);
 
   @override
   bool operator ==(Object other) =>
@@ -2777,10 +2777,10 @@ class BibtexMetadata {
       other is BibtexMetadata &&
           runtimeType == other.runtimeType &&
           entryCount == other.entryCount &&
-          citationKeys == other.citationKeys &&
-          authors == other.authors &&
+          _alefValueEquals(citationKeys, other.citationKeys) &&
+          _alefValueEquals(authors, other.authors) &&
           yearRange == other.yearRange &&
-          entryTypes == other.entryTypes;
+          _alefValueEquals(entryTypes, other.entryTypes);
 }
 
 /// Reason for boundary detection.
@@ -3020,13 +3020,13 @@ class BrowserConfig {
       waitSelector.hashCode ^
       extraWait.hashCode ^
       proxy.hashCode ^
-      blockUrlPatterns.hashCode ^
+      _alefValueHash(blockUrlPatterns) ^
       evalScript.hashCode ^
       robotsUserAgent.hashCode ^
       captureNetworkEvents.hashCode ^
       sessionAffinity.hashCode ^
       chromePath.hashCode ^
-      chromeArgs.hashCode ^
+      _alefValueHash(chromeArgs) ^
       scrollContainers.hashCode ^
       domQuietWindow.hashCode ^
       domQuietCap.hashCode ^
@@ -3047,13 +3047,13 @@ class BrowserConfig {
           waitSelector == other.waitSelector &&
           extraWait == other.extraWait &&
           proxy == other.proxy &&
-          blockUrlPatterns == other.blockUrlPatterns &&
+          _alefValueEquals(blockUrlPatterns, other.blockUrlPatterns) &&
           evalScript == other.evalScript &&
           robotsUserAgent == other.robotsUserAgent &&
           captureNetworkEvents == other.captureNetworkEvents &&
           sessionAffinity == other.sessionAffinity &&
           chromePath == other.chromePath &&
-          chromeArgs == other.chromeArgs &&
+          _alefValueEquals(chromeArgs, other.chromeArgs) &&
           scrollContainers == other.scrollContainers &&
           domQuietWindow == other.domQuietWindow &&
           domQuietCap == other.domQuietCap &&
@@ -3102,7 +3102,7 @@ enum BrowserWait {
 /// Aggregate statistics for a xberg cache directory.
 class CacheStats {
   /// Total number of files currently in the cache directory.
-  final PlatformInt64 totalFiles;
+  final BigInt totalFiles;
 
   /// Combined size of all cache files in megabytes.
   final double totalSizeMb;
@@ -3212,7 +3212,7 @@ class CaptioningConfig {
   /// Maximum images captioned per document, one VLM call each. The first eligible images are
   /// captioned and a `captioning` warning records the rest. `None` is unlimited; `Some(0)` is
   /// rejected.
-  final PlatformInt64? maxImages;
+  final BigInt? maxImages;
 
   CaptioningConfig({
     this.llm = const LlmConfig(),
@@ -3249,10 +3249,10 @@ class CaptioningConfig {
 /// `crate::diff` re-exports this type verbatim.
 class CellChange {
   /// Zero-based row index.
-  final PlatformInt64 row;
+  final BigInt row;
 
   /// Zero-based column index.
-  final PlatformInt64 col;
+  final BigInt col;
 
   /// Value before the change.
   final String from;
@@ -3331,7 +3331,7 @@ class Chunk {
   int get hashCode =>
       content.hashCode ^
       chunkType.hashCode ^
-      embedding.hashCode ^
+      _alefValueHash(embedding) ^
       sparseEmbedding.hashCode ^
       lateInteraction.hashCode ^
       metadata.hashCode;
@@ -3343,7 +3343,7 @@ class Chunk {
           runtimeType == other.runtimeType &&
           content == other.content &&
           chunkType == other.chunkType &&
-          embedding == other.embedding &&
+          _alefValueEquals(embedding, other.embedding) &&
           sparseEmbedding == other.sparseEmbedding &&
           lateInteraction == other.lateInteraction &&
           metadata == other.metadata;
@@ -3377,27 +3377,27 @@ class ChunkClassificationConfig {
   /// Larger batches amortize the fixed prompt cost (definitions block) across
   /// more chunks, at the risk of exceeding the model's context window for
   /// very large taxonomies or chunk texts. Defaults to [`DEFAULT_BATCH_SIZE`].
-  final PlatformInt64 batchSize;
+  final BigInt batchSize;
 
   /// Maximum number of in-flight batch requests.
   ///
   /// Bounds concurrency against the configured LLM provider. Defaults to
   /// [`DEFAULT_MAX_CONCURRENCY`].
-  final PlatformInt64 maxConcurrency;
+  final BigInt maxConcurrency;
 
   ChunkClassificationConfig({
     this.promptTemplate = null,
     this.definitions = const [],
     this.llm = const LlmConfig(),
-    PlatformInt64? batchSize,
-    PlatformInt64? maxConcurrency,
-  }) : batchSize = batchSize ?? PlatformInt64Util.from(10),
-       maxConcurrency = maxConcurrency ?? PlatformInt64Util.from(4);
+    BigInt? batchSize,
+    BigInt? maxConcurrency,
+  }) : batchSize = batchSize ?? BigInt.from(10),
+       maxConcurrency = maxConcurrency ?? BigInt.from(4);
 
   @override
   int get hashCode =>
       promptTemplate.hashCode ^
-      definitions.hashCode ^
+      _alefValueHash(definitions) ^
       llm.hashCode ^
       batchSize.hashCode ^
       maxConcurrency.hashCode;
@@ -3408,7 +3408,7 @@ class ChunkClassificationConfig {
       other is ChunkClassificationConfig &&
           runtimeType == other.runtimeType &&
           promptTemplate == other.promptTemplate &&
-          definitions == other.definitions &&
+          _alefValueEquals(definitions, other.definitions) &&
           llm == other.llm &&
           batchSize == other.batchSize &&
           maxConcurrency == other.maxConcurrency;
@@ -3448,21 +3448,21 @@ class ChunkClassificationDefinition {
 /// Metadata about a chunk's position in the original document.
 class ChunkMetadata {
   /// Byte offset where this chunk starts in the original text (UTF-8 valid boundary).
-  final PlatformInt64 byteStart;
+  final BigInt byteStart;
 
   /// Byte offset where this chunk ends in the original text (UTF-8 valid boundary).
-  final PlatformInt64 byteEnd;
+  final BigInt byteEnd;
 
   /// Number of tokens in this chunk (if available).
   ///
   /// This is calculated by the embedding model's tokenizer if embeddings are enabled.
-  final PlatformInt64? tokenCount;
+  final BigInt? tokenCount;
 
   /// Zero-based index of this chunk in the document.
-  final PlatformInt64 chunkIndex;
+  final BigInt chunkIndex;
 
   /// Total number of chunks in the document.
-  final PlatformInt64 totalChunks;
+  final BigInt totalChunks;
 
   /// First page number this chunk spans (1-indexed).
   ///
@@ -3550,11 +3550,11 @@ class ChunkMetadata {
       firstPage.hashCode ^
       lastPage.hashCode ^
       headingContext.hashCode ^
-      headingPath.hashCode ^
-      imageIndices.hashCode ^
-      nodeIds.hashCode ^
-      pageSpans.hashCode ^
-      classifications.hashCode;
+      _alefValueHash(headingPath) ^
+      _alefValueHash(imageIndices) ^
+      _alefValueHash(nodeIds) ^
+      _alefValueHash(pageSpans) ^
+      _alefValueHash(classifications);
 
   @override
   bool operator ==(Object other) =>
@@ -3569,11 +3569,11 @@ class ChunkMetadata {
           firstPage == other.firstPage &&
           lastPage == other.lastPage &&
           headingContext == other.headingContext &&
-          headingPath == other.headingPath &&
-          imageIndices == other.imageIndices &&
-          nodeIds == other.nodeIds &&
-          pageSpans == other.pageSpans &&
-          classifications == other.classifications;
+          _alefValueEquals(headingPath, other.headingPath) &&
+          _alefValueEquals(imageIndices, other.imageIndices) &&
+          _alefValueEquals(nodeIds, other.nodeIds) &&
+          _alefValueEquals(pageSpans, other.pageSpans) &&
+          _alefValueEquals(classifications, other.classifications);
 }
 
 @freezed
@@ -3700,12 +3700,12 @@ class ChunkingConfig {
   /// When using token-based sizing, this is the max token count.
   ///
   /// Default: 1000
-  final PlatformInt64 maxSize;
+  final BigInt maxSize;
 
   /// Overlap between chunks (in units determined by `sizing`).
   ///
   /// Default: 200
-  final PlatformInt64 overlap;
+  final BigInt overlap;
 
   /// Whether to trim whitespace from chunk boundaries.
   ///
@@ -3772,8 +3772,8 @@ class ChunkingConfig {
   final TableChunkingMode tableChunking;
 
   ChunkingConfig({
-    PlatformInt64? maxSize,
-    PlatformInt64? overlap,
+    BigInt? maxSize,
+    BigInt? overlap,
     this.trim = true,
     this.chunkerType = ChunkerType.text,
     this.embedding = null,
@@ -3783,8 +3783,8 @@ class ChunkingConfig {
     ChunkSizing? sizing,
     this.topicThreshold = null,
     this.tableChunking = TableChunkingMode.split,
-  }) : maxSize = maxSize ?? PlatformInt64Util.from(1000),
-       overlap = overlap ?? PlatformInt64Util.from(200),
+  }) : maxSize = maxSize ?? BigInt.from(1000),
+       overlap = overlap ?? BigInt.from(200),
        sizing = sizing ?? alefDefaultChunkingConfig().sizing;
 
   @override
@@ -3861,7 +3861,7 @@ class Citation {
 /// Citation file metadata (RIS, PubMed, EndNote).
 class CitationMetadata {
   /// Total number of citation records in the file.
-  final PlatformInt64 citationCount;
+  final BigInt citationCount;
 
   /// Detected citation file format (e.g. `"ris"`, `"pubmed"`, `"endnote"`).
   final String? format;
@@ -3879,22 +3879,22 @@ class CitationMetadata {
   final List<String> keywords;
 
   CitationMetadata({
-    PlatformInt64? citationCount,
+    BigInt? citationCount,
     this.format = null,
     this.authors = const [],
     this.yearRange = null,
     this.dois = const [],
     this.keywords = const [],
-  }) : citationCount = citationCount ?? PlatformInt64Util.from(0);
+  }) : citationCount = citationCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
       citationCount.hashCode ^
       format.hashCode ^
-      authors.hashCode ^
+      _alefValueHash(authors) ^
       yearRange.hashCode ^
-      dois.hashCode ^
-      keywords.hashCode;
+      _alefValueHash(dois) ^
+      _alefValueHash(keywords);
 
   @override
   bool operator ==(Object other) =>
@@ -3903,10 +3903,10 @@ class CitationMetadata {
           runtimeType == other.runtimeType &&
           citationCount == other.citationCount &&
           format == other.format &&
-          authors == other.authors &&
+          _alefValueEquals(authors, other.authors) &&
           yearRange == other.yearRange &&
-          dois == other.dois &&
-          keywords == other.keywords;
+          _alefValueEquals(dois, other.dois) &&
+          _alefValueEquals(keywords, other.keywords);
 }
 
 /// A single label + confidence pair.
@@ -3963,10 +3963,10 @@ class CodeChunkInfo {
   final List<String> nodeTypes;
 
   /// Inclusive start byte offset of this chunk in the original source.
-  final PlatformInt64 byteStart;
+  final BigInt byteStart;
 
   /// Exclusive end byte offset of this chunk in the original source.
-  final PlatformInt64 byteEnd;
+  final BigInt byteEnd;
 
   const CodeChunkInfo({
     required this.text,
@@ -3979,8 +3979,8 @@ class CodeChunkInfo {
   @override
   int get hashCode =>
       text.hashCode ^
-      contextPath.hashCode ^
-      nodeTypes.hashCode ^
+      _alefValueHash(contextPath) ^
+      _alefValueHash(nodeTypes) ^
       byteStart.hashCode ^
       byteEnd.hashCode;
 
@@ -3990,8 +3990,8 @@ class CodeChunkInfo {
       other is CodeChunkInfo &&
           runtimeType == other.runtimeType &&
           text == other.text &&
-          contextPath == other.contextPath &&
-          nodeTypes == other.nodeTypes &&
+          _alefValueEquals(contextPath, other.contextPath) &&
+          _alefValueEquals(nodeTypes, other.nodeTypes) &&
           byteStart == other.byteStart &&
           byteEnd == other.byteEnd;
 }
@@ -4023,10 +4023,10 @@ class CodeDataAttribute {
   final String value;
 
   /// Inclusive start byte offset of the `name="value"` attribute token.
-  final PlatformInt64 byteStart;
+  final BigInt byteStart;
 
   /// Exclusive end byte offset of the `name="value"` attribute token.
-  final PlatformInt64 byteEnd;
+  final BigInt byteEnd;
 
   const CodeDataAttribute({
     required this.name,
@@ -4076,10 +4076,10 @@ class CodeDataNode {
   final List<CodeDataNode> children;
 
   /// Inclusive start byte offset of this node in the original source.
-  final PlatformInt64 byteStart;
+  final BigInt byteStart;
 
   /// Exclusive end byte offset of this node in the original source.
-  final PlatformInt64 byteEnd;
+  final BigInt byteEnd;
 
   const CodeDataNode({
     required this.kind,
@@ -4096,8 +4096,8 @@ class CodeDataNode {
       kind.hashCode ^
       key.hashCode ^
       value.hashCode ^
-      attributes.hashCode ^
-      children.hashCode ^
+      _alefValueHash(attributes) ^
+      _alefValueHash(children) ^
       byteStart.hashCode ^
       byteEnd.hashCode;
 
@@ -4109,8 +4109,8 @@ class CodeDataNode {
           kind == other.kind &&
           key == other.key &&
           value == other.value &&
-          attributes == other.attributes &&
-          children == other.children &&
+          _alefValueEquals(attributes, other.attributes) &&
+          _alefValueEquals(children, other.children) &&
           byteStart == other.byteStart &&
           byteEnd == other.byteEnd;
 }
@@ -4149,14 +4149,14 @@ class CodeMetadata {
   const CodeMetadata({this.chunks = const [], this.data = null});
 
   @override
-  int get hashCode => chunks.hashCode ^ data.hashCode;
+  int get hashCode => _alefValueHash(chunks) ^ data.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is CodeMetadata &&
           runtimeType == other.runtimeType &&
-          chunks == other.chunks &&
+          _alefValueEquals(chunks, other.chunks) &&
           data == other.data;
 }
 
@@ -4216,7 +4216,7 @@ class ConcurrencyConfig {
   /// made before any extraction builds it from the automatic budget, and a
   /// later `max_threads` does not resize it. `TOKIO_WORKER_THREADS`, when set
   /// to a nonzero count, takes precedence.
-  final PlatformInt64? maxThreads;
+  final BigInt? maxThreads;
 
   /// Maximum number of Tesseract recognition sessions that run at once.
   ///
@@ -4243,7 +4243,7 @@ class ConcurrencyConfig {
   /// pools are built, a call with a different value returns a validation
   /// error, because the limiters that enforce it are never resized. To use
   /// another value, run another process.
-  final PlatformInt64? maxConcurrentOcr;
+  final BigInt? maxConcurrentOcr;
 
   const ConcurrencyConfig({
     this.maxThreads = null,
@@ -4331,13 +4331,13 @@ class ContentConfig {
   /// Max DOM traversal depth. Prevents stack overflow on deeply nested HTML. Content nested
   /// deeper is dropped and reported as a `DepthLimitExceeded` warning. `None` means 1024 in
   /// crawlberg, not the converter's own default of 64.
-  final PlatformInt64? maxDepth;
+  final BigInt? maxDepth;
 
   /// Enable line wrapping. Default: `false`.
   final bool wrap;
 
   /// Wrap width when `wrap` is enabled. Default: `80`.
-  final PlatformInt64 wrapWidth;
+  final BigInt wrapWidth;
 
   /// Include document structure tree in output. Default: `true`.
   final bool includeDocumentStructure;
@@ -4358,7 +4358,7 @@ class ContentConfig {
   final String bullets;
 
   /// Spaces per nested list level. Default: `2`.
-  final PlatformInt64 listIndentWidth;
+  final BigInt listIndentWidth;
 
   /// Markdown emphasis marker: `"*"` (default) or `"_"`.
   final String strongEmSymbol;
@@ -4396,12 +4396,12 @@ class ContentConfig {
     this.skipImages = false,
     this.maxDepth = null,
     this.wrap = false,
-    PlatformInt64? wrapWidth,
+    BigInt? wrapWidth,
     this.includeDocumentStructure = true,
     this.extractMetadata = true,
     this.stripNewlines = false,
     this.bullets = "-*+",
-    PlatformInt64? listIndentWidth,
+    BigInt? listIndentWidth,
     this.strongEmSymbol = "*",
     this.compactTables = false,
     this.keepInlineImagesIn = const [],
@@ -4410,8 +4410,8 @@ class ContentConfig {
     this.escapeMisc = false,
     this.escapeAsterisks = false,
     this.includeIconLabels = true,
-  }) : wrapWidth = wrapWidth ?? PlatformInt64Util.from(80),
-       listIndentWidth = listIndentWidth ?? PlatformInt64Util.from(2);
+  }) : listIndentWidth = listIndentWidth ?? BigInt.from(2),
+       wrapWidth = wrapWidth ?? BigInt.from(80);
 
   @override
   int get hashCode =>
@@ -4419,9 +4419,9 @@ class ContentConfig {
       preprocessingPreset.hashCode ^
       removeNavigation.hashCode ^
       removeForms.hashCode ^
-      stripTags.hashCode ^
-      preserveTags.hashCode ^
-      excludeSelectors.hashCode ^
+      _alefValueHash(stripTags) ^
+      _alefValueHash(preserveTags) ^
+      _alefValueHash(excludeSelectors) ^
       skipImages.hashCode ^
       maxDepth.hashCode ^
       wrap.hashCode ^
@@ -4433,7 +4433,7 @@ class ContentConfig {
       listIndentWidth.hashCode ^
       strongEmSymbol.hashCode ^
       compactTables.hashCode ^
-      keepInlineImagesIn.hashCode ^
+      _alefValueHash(keepInlineImagesIn) ^
       keepHidden.hashCode ^
       expandAbbreviations.hashCode ^
       escapeMisc.hashCode ^
@@ -4449,9 +4449,9 @@ class ContentConfig {
           preprocessingPreset == other.preprocessingPreset &&
           removeNavigation == other.removeNavigation &&
           removeForms == other.removeForms &&
-          stripTags == other.stripTags &&
-          preserveTags == other.preserveTags &&
-          excludeSelectors == other.excludeSelectors &&
+          _alefValueEquals(stripTags, other.stripTags) &&
+          _alefValueEquals(preserveTags, other.preserveTags) &&
+          _alefValueEquals(excludeSelectors, other.excludeSelectors) &&
           skipImages == other.skipImages &&
           maxDepth == other.maxDepth &&
           wrap == other.wrap &&
@@ -4463,7 +4463,7 @@ class ContentConfig {
           listIndentWidth == other.listIndentWidth &&
           strongEmSymbol == other.strongEmSymbol &&
           compactTables == other.compactTables &&
-          keepInlineImagesIn == other.keepInlineImagesIn &&
+          _alefValueEquals(keepInlineImagesIn, other.keepInlineImagesIn) &&
           keepHidden == other.keepHidden &&
           expandAbbreviations == other.expandAbbreviations &&
           escapeMisc == other.escapeMisc &&
@@ -4697,7 +4697,7 @@ class ConversionOptions {
   final ListIndentType listIndentType;
 
   /// Number of spaces (or tabs) to use for each level of list indentation.
-  final PlatformInt64 listIndentWidth;
+  final BigInt listIndentWidth;
 
   /// Bullet character(s) to use for unordered list items (e.g. `"-"`, `"*"`).
   final String bullets;
@@ -4776,7 +4776,7 @@ class ConversionOptions {
   /// Lines are broken at word boundaries so that no line exceeds this length. A value of `0`
   /// is treated as "no limit" — equivalent to leaving [`wrap`](Self::wrap) disabled. Has no
   /// effect when `wrap` is `false`.
-  final PlatformInt64 wrapWidth;
+  final BigInt wrapWidth;
 
   /// Treat the entire document as inline content (no block-level wrappers).
   final bool convertAsInline;
@@ -4880,7 +4880,7 @@ class ConversionOptions {
   /// elements such as `html` and `body` count toward the depth.
   ///
   /// Raw HTML preservation and SVG serialization use separate 64-level guards.
-  final PlatformInt64? maxDepth;
+  final BigInt? maxDepth;
 
   /// CSS selectors for elements to exclude entirely (element + all content).
   ///
@@ -4965,7 +4965,7 @@ class ConversionOptions {
   ConversionOptions({
     this.headingStyle = HeadingStyle.atx,
     this.listIndentType = ListIndentType.spaces,
-    PlatformInt64? listIndentWidth,
+    BigInt? listIndentWidth,
     this.bullets = "-*+",
     this.strongEmSymbol = "*",
     this.escapeAsterisks = false,
@@ -4984,7 +4984,7 @@ class ConversionOptions {
     this.whitespaceMode = WhitespaceMode.normalized,
     this.stripNewlines = false,
     this.wrap = false,
-    PlatformInt64? wrapWidth,
+    BigInt? wrapWidth,
     this.convertAsInline = false,
     this.subSymbol = "",
     this.supSymbol = "",
@@ -5015,8 +5015,8 @@ class ConversionOptions {
     this.baseUrl = null,
     this.underlineSymbol = "",
     this.preserveLinksInPre = false,
-  }) : listIndentWidth = listIndentWidth ?? PlatformInt64Util.from(2),
-       wrapWidth = wrapWidth ?? PlatformInt64Util.from(80),
+  }) : listIndentWidth = listIndentWidth ?? BigInt.from(2),
+       wrapWidth = wrapWidth ?? BigInt.from(80),
        maxImageSize = maxImageSize ?? BigInt.from(5242880);
 
   @override
@@ -5048,12 +5048,12 @@ class ConversionOptions {
       supSymbol.hashCode ^
       newlineStyle.hashCode ^
       codeBlockStyle.hashCode ^
-      keepInlineImagesIn.hashCode ^
+      _alefValueHash(keepInlineImagesIn) ^
       preprocessing.hashCode ^
       encoding.hashCode ^
       debug.hashCode ^
-      stripTags.hashCode ^
-      preserveTags.hashCode ^
+      _alefValueHash(stripTags) ^
+      _alefValueHash(preserveTags) ^
       skipImages.hashCode ^
       inlineDataMedia.hashCode ^
       hiddenContent.hashCode ^
@@ -5067,8 +5067,8 @@ class ConversionOptions {
       captureSvg.hashCode ^
       inferDimensions.hashCode ^
       maxDepth.hashCode ^
-      excludeSelectors.hashCode ^
-      dataAsElements.hashCode ^
+      _alefValueHash(excludeSelectors) ^
+      _alefValueHash(dataAsElements) ^
       tierStrategy.hashCode ^
       baseUrl.hashCode ^
       underlineSymbol.hashCode ^
@@ -5106,12 +5106,12 @@ class ConversionOptions {
           supSymbol == other.supSymbol &&
           newlineStyle == other.newlineStyle &&
           codeBlockStyle == other.codeBlockStyle &&
-          keepInlineImagesIn == other.keepInlineImagesIn &&
+          _alefValueEquals(keepInlineImagesIn, other.keepInlineImagesIn) &&
           preprocessing == other.preprocessing &&
           encoding == other.encoding &&
           debug == other.debug &&
-          stripTags == other.stripTags &&
-          preserveTags == other.preserveTags &&
+          _alefValueEquals(stripTags, other.stripTags) &&
+          _alefValueEquals(preserveTags, other.preserveTags) &&
           skipImages == other.skipImages &&
           inlineDataMedia == other.inlineDataMedia &&
           hiddenContent == other.hiddenContent &&
@@ -5125,8 +5125,8 @@ class ConversionOptions {
           captureSvg == other.captureSvg &&
           inferDimensions == other.inferDimensions &&
           maxDepth == other.maxDepth &&
-          excludeSelectors == other.excludeSelectors &&
-          dataAsElements == other.dataAsElements &&
+          _alefValueEquals(excludeSelectors, other.excludeSelectors) &&
+          _alefValueEquals(dataAsElements, other.dataAsElements) &&
           tierStrategy == other.tierStrategy &&
           baseUrl == other.baseUrl &&
           underlineSymbol == other.underlineSymbol &&
@@ -5262,19 +5262,19 @@ class CoreProperties {
 /// Configuration for crawl, scrape, and map operations.
 class CrawlConfig {
   /// Maximum crawl depth (number of link hops from the start URL).
-  final PlatformInt64? maxDepth;
+  final BigInt? maxDepth;
 
   /// Maximum number of pages to crawl.
-  final PlatformInt64? maxPages;
+  final BigInt? maxPages;
 
   /// Maximum links enqueued from a single page. Defaults to 10000.
   ///
   /// Bounds the work one hostile or pathological page can create; links past the
   /// cap are dropped and a warning is logged.
-  final PlatformInt64? maxLinksPerPage;
+  final BigInt? maxLinksPerPage;
 
   /// Maximum number of concurrent requests.
-  final PlatformInt64? maxConcurrent;
+  final BigInt? maxConcurrent;
 
   /// Traversal order. Defaults to breadth-first.
   ///
@@ -5379,10 +5379,10 @@ class CrawlConfig {
   final BigInt? rateLimitMs;
 
   /// Maximum number of redirects to follow.
-  final PlatformInt64 maxRedirects;
+  final BigInt maxRedirects;
 
   /// Number of retry attempts for failed requests. Bounded by [`MAX_RETRY_COUNT`].
-  final PlatformInt64 retryCount;
+  final BigInt retryCount;
 
   /// HTTP status codes that should trigger a retry. When empty, every rate limit, server
   /// error, bad gateway and timeout is retried. When set, only a failure whose status is
@@ -5416,7 +5416,7 @@ class CrawlConfig {
   /// ceiling, because HTTP responses are decompressed while being read and a few
   /// hundred compressed bytes can otherwise expand to gigabytes in memory. To read
   /// bodies larger than that, set this explicitly.
-  final PlatformInt64? maxBodySize;
+  final BigInt? maxBodySize;
 
   /// CSS selectors for tags to remove from HTML before processing.
   final List<String> removeTags;
@@ -5425,7 +5425,7 @@ class CrawlConfig {
   final ContentConfig content;
 
   /// Maximum number of URLs to return from a map operation.
-  final PlatformInt64? mapLimit;
+  final BigInt? mapLimit;
 
   /// Search filter for map results (case-insensitive substring match on URLs).
   final String? mapSearch;
@@ -5437,7 +5437,7 @@ class CrawlConfig {
   final List<AssetCategory> assetTypes;
 
   /// Maximum size in bytes for individual asset downloads.
-  final PlatformInt64? maxAssetSize;
+  final BigInt? maxAssetSize;
 
   /// Browser configuration.
   final BrowserConfig browser;
@@ -5475,7 +5475,7 @@ class CrawlConfig {
   final bool downloadDocuments;
 
   /// Maximum size in bytes for document downloads. Defaults to 50 MB.
-  final PlatformInt64? documentMaxSize;
+  final BigInt? documentMaxSize;
 
   /// Allowlist of MIME types to download. If empty, uses built-in defaults.
   final List<String> documentMimeTypes;
@@ -5557,10 +5557,10 @@ class CrawlConfig {
   final List<String> subdomainHeaderAllowlist;
 
   factory CrawlConfig({
-    PlatformInt64? maxDepth,
-    PlatformInt64? maxPages,
-    PlatformInt64? maxLinksPerPage,
-    PlatformInt64? maxConcurrent,
+    BigInt? maxDepth,
+    BigInt? maxPages,
+    BigInt? maxLinksPerPage,
+    BigInt? maxConcurrent,
     CrawlStrategyKind crawlStrategy,
     ContentFilterKind? contentFilter,
     String? bm25Query,
@@ -5580,22 +5580,22 @@ class CrawlConfig {
     Map<String, String> customHeaders,
     PlatformInt64? requestTimeout,
     BigInt? rateLimitMs,
-    PlatformInt64? maxRedirects,
-    PlatformInt64? retryCount,
+    BigInt? maxRedirects,
+    BigInt? retryCount,
     Int64List? retryCodes,
     BigInt? retryInitialDelayMs,
     BigInt? retryMaxDelayMs,
     double rateLimitJitterRatio,
     bool cookiesEnabled,
     AuthConfig? auth,
-    PlatformInt64? maxBodySize,
+    BigInt? maxBodySize,
     List<String> removeTags,
     ContentConfig? content,
-    PlatformInt64? mapLimit,
+    BigInt? mapLimit,
     String? mapSearch,
     bool downloadAssets,
     List<AssetCategory> assetTypes,
-    PlatformInt64? maxAssetSize,
+    BigInt? maxAssetSize,
     BrowserConfig? browser,
     ProxyConfig? proxy,
     List<String> userAgents,
@@ -5603,7 +5603,7 @@ class CrawlConfig {
     bool followDocumentUrls,
     PlatformInt64? documentUrlDepth,
     bool downloadDocuments,
-    PlatformInt64? documentMaxSize,
+    BigInt? documentMaxSize,
     List<String> documentMimeTypes,
     String? documentOutputDir,
     DocumentContentEncoding? documentContentEncoding,
@@ -5640,8 +5640,8 @@ class CrawlConfig {
     this.customHeaders = const {},
     PlatformInt64? requestTimeout,
     this.rateLimitMs = null,
-    PlatformInt64? maxRedirects,
-    PlatformInt64? retryCount,
+    BigInt? maxRedirects,
+    BigInt? retryCount,
     Int64List? retryCodes,
     BigInt? retryInitialDelayMs,
     BigInt? retryMaxDelayMs,
@@ -5675,16 +5675,16 @@ class CrawlConfig {
     this.dangerAcceptInvalidCerts = false,
     this.subdomainHeaderAllowlist = const [],
   }) : requestTimeout = requestTimeout ?? PlatformInt64Util.from(30000),
-       maxRedirects = maxRedirects ?? PlatformInt64Util.from(10),
-       retryCount = retryCount ?? PlatformInt64Util.from(0),
+       maxRedirects = maxRedirects ?? BigInt.from(10),
+       retryCount = retryCount ?? BigInt.from(0),
        retryCodes = retryCodes ?? Int64List(0),
        retryInitialDelayMs = retryInitialDelayMs ?? BigInt.from(100),
        retryMaxDelayMs = retryMaxDelayMs ?? BigInt.from(60000),
        content = content ?? ContentConfig(),
        browser = browser ?? BrowserConfig(),
        documentMaxSize = identical(documentMaxSize, const _AlefUnset())
-           ? PlatformInt64Util.from(52428800)
-           : documentMaxSize as PlatformInt64?,
+           ? BigInt.from(52428800)
+           : documentMaxSize as BigInt?,
        ssrf = ssrf ?? alefDefaultCrawlConfig().ssrf;
 
   @override
@@ -5702,41 +5702,41 @@ class CrawlConfig {
       userAgent.hashCode ^
       stayOnDomain.hashCode ^
       allowSubdomains.hashCode ^
-      includePaths.hashCode ^
-      excludePaths.hashCode ^
+      _alefValueHash(includePaths) ^
+      _alefValueHash(excludePaths) ^
       pathPatternsMatchQuery.hashCode ^
       pathPatternsMatchUrl.hashCode ^
       dedupIncludeQuery.hashCode ^
       stripTrackingParams.hashCode ^
-      trackingParams.hashCode ^
-      customHeaders.hashCode ^
+      _alefValueHash(trackingParams) ^
+      _alefValueHash(customHeaders) ^
       requestTimeout.hashCode ^
       rateLimitMs.hashCode ^
       maxRedirects.hashCode ^
       retryCount.hashCode ^
-      retryCodes.hashCode ^
+      _alefValueHash(retryCodes) ^
       retryInitialDelayMs.hashCode ^
       retryMaxDelayMs.hashCode ^
       rateLimitJitterRatio.hashCode ^
       cookiesEnabled.hashCode ^
       auth.hashCode ^
       maxBodySize.hashCode ^
-      removeTags.hashCode ^
+      _alefValueHash(removeTags) ^
       content.hashCode ^
       mapLimit.hashCode ^
       mapSearch.hashCode ^
       downloadAssets.hashCode ^
-      assetTypes.hashCode ^
+      _alefValueHash(assetTypes) ^
       maxAssetSize.hashCode ^
       browser.hashCode ^
       proxy.hashCode ^
-      userAgents.hashCode ^
+      _alefValueHash(userAgents) ^
       captureScreenshot.hashCode ^
       followDocumentUrls.hashCode ^
       documentUrlDepth.hashCode ^
       downloadDocuments.hashCode ^
       documentMaxSize.hashCode ^
-      documentMimeTypes.hashCode ^
+      _alefValueHash(documentMimeTypes) ^
       documentOutputDir.hashCode ^
       documentContentEncoding.hashCode ^
       warcOutput.hashCode ^
@@ -5745,7 +5745,7 @@ class CrawlConfig {
       ssrf.hashCode ^
       ssrfDenyPrivateExplicit.hashCode ^
       dangerAcceptInvalidCerts.hashCode ^
-      subdomainHeaderAllowlist.hashCode;
+      _alefValueHash(subdomainHeaderAllowlist);
 
   @override
   bool operator ==(Object other) =>
@@ -5765,41 +5765,41 @@ class CrawlConfig {
           userAgent == other.userAgent &&
           stayOnDomain == other.stayOnDomain &&
           allowSubdomains == other.allowSubdomains &&
-          includePaths == other.includePaths &&
-          excludePaths == other.excludePaths &&
+          _alefValueEquals(includePaths, other.includePaths) &&
+          _alefValueEquals(excludePaths, other.excludePaths) &&
           pathPatternsMatchQuery == other.pathPatternsMatchQuery &&
           pathPatternsMatchUrl == other.pathPatternsMatchUrl &&
           dedupIncludeQuery == other.dedupIncludeQuery &&
           stripTrackingParams == other.stripTrackingParams &&
-          trackingParams == other.trackingParams &&
-          customHeaders == other.customHeaders &&
+          _alefValueEquals(trackingParams, other.trackingParams) &&
+          _alefValueEquals(customHeaders, other.customHeaders) &&
           requestTimeout == other.requestTimeout &&
           rateLimitMs == other.rateLimitMs &&
           maxRedirects == other.maxRedirects &&
           retryCount == other.retryCount &&
-          retryCodes == other.retryCodes &&
+          _alefValueEquals(retryCodes, other.retryCodes) &&
           retryInitialDelayMs == other.retryInitialDelayMs &&
           retryMaxDelayMs == other.retryMaxDelayMs &&
           rateLimitJitterRatio == other.rateLimitJitterRatio &&
           cookiesEnabled == other.cookiesEnabled &&
           auth == other.auth &&
           maxBodySize == other.maxBodySize &&
-          removeTags == other.removeTags &&
+          _alefValueEquals(removeTags, other.removeTags) &&
           content == other.content &&
           mapLimit == other.mapLimit &&
           mapSearch == other.mapSearch &&
           downloadAssets == other.downloadAssets &&
-          assetTypes == other.assetTypes &&
+          _alefValueEquals(assetTypes, other.assetTypes) &&
           maxAssetSize == other.maxAssetSize &&
           browser == other.browser &&
           proxy == other.proxy &&
-          userAgents == other.userAgents &&
+          _alefValueEquals(userAgents, other.userAgents) &&
           captureScreenshot == other.captureScreenshot &&
           followDocumentUrls == other.followDocumentUrls &&
           documentUrlDepth == other.documentUrlDepth &&
           downloadDocuments == other.downloadDocuments &&
           documentMaxSize == other.documentMaxSize &&
-          documentMimeTypes == other.documentMimeTypes &&
+          _alefValueEquals(documentMimeTypes, other.documentMimeTypes) &&
           documentOutputDir == other.documentOutputDir &&
           documentContentEncoding == other.documentContentEncoding &&
           warcOutput == other.warcOutput &&
@@ -5808,7 +5808,10 @@ class CrawlConfig {
           ssrf == other.ssrf &&
           ssrfDenyPrivateExplicit == other.ssrfDenyPrivateExplicit &&
           dangerAcceptInvalidCerts == other.dangerAcceptInvalidCerts &&
-          subdomainHeaderAllowlist == other.subdomainHeaderAllowlist;
+          _alefValueEquals(
+            subdomainHeaderAllowlist,
+            other.subdomainHeaderAllowlist,
+          );
 }
 
 /// Traversal order for a crawl.
@@ -5928,7 +5931,7 @@ class CsvConfig {
   const CsvConfig({this.delimiter = null, this.commentPrefixes = const []});
 
   @override
-  int get hashCode => delimiter.hashCode ^ commentPrefixes.hashCode;
+  int get hashCode => delimiter.hashCode ^ _alefValueHash(commentPrefixes);
 
   @override
   bool operator ==(Object other) =>
@@ -5936,7 +5939,7 @@ class CsvConfig {
       other is CsvConfig &&
           runtimeType == other.runtimeType &&
           delimiter == other.delimiter &&
-          commentPrefixes == other.commentPrefixes;
+          _alefValueEquals(commentPrefixes, other.commentPrefixes);
 }
 
 /// CSV/TSV file metadata.
@@ -5971,7 +5974,7 @@ class CsvMetadata {
       columnCount.hashCode ^
       delimiter.hashCode ^
       hasHeader.hashCode ^
-      columnTypes.hashCode;
+      _alefValueHash(columnTypes);
 
   @override
   bool operator ==(Object other) =>
@@ -5982,7 +5985,7 @@ class CsvMetadata {
           columnCount == other.columnCount &&
           delimiter == other.delimiter &&
           hasHeader == other.hasHeader &&
-          columnTypes == other.columnTypes;
+          _alefValueEquals(columnTypes, other.columnTypes);
 }
 
 /// dBASE field information.
@@ -6010,24 +6013,21 @@ class DbfFieldInfo {
 /// dBASE (DBF) file metadata.
 class DbfMetadata {
   /// Total number of data records in the DBF file.
-  final PlatformInt64 recordCount;
+  final BigInt recordCount;
 
   /// Number of field (column) definitions.
-  final PlatformInt64 fieldCount;
+  final BigInt fieldCount;
 
   /// Descriptor for each field in the table schema.
   final List<DbfFieldInfo> fields;
 
-  DbfMetadata({
-    PlatformInt64? recordCount,
-    PlatformInt64? fieldCount,
-    this.fields = const [],
-  }) : recordCount = recordCount ?? PlatformInt64Util.from(0),
-       fieldCount = fieldCount ?? PlatformInt64Util.from(0);
+  DbfMetadata({BigInt? recordCount, BigInt? fieldCount, this.fields = const []})
+    : recordCount = recordCount ?? BigInt.zero,
+      fieldCount = fieldCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
-      recordCount.hashCode ^ fieldCount.hashCode ^ fields.hashCode;
+      recordCount.hashCode ^ fieldCount.hashCode ^ _alefValueHash(fields);
 
   @override
   bool operator ==(Object other) =>
@@ -6036,7 +6036,7 @@ class DbfMetadata {
           runtimeType == other.runtimeType &&
           recordCount == other.recordCount &&
           fieldCount == other.fieldCount &&
-          fields == other.fields;
+          _alefValueEquals(fields, other.fields);
 }
 
 /// Runtime options accepted by the `candle-deepseek-ocr` backend.
@@ -6145,7 +6145,7 @@ class DetectionResult {
   int get hashCode =>
       pageWidth.hashCode ^
       pageHeight.hashCode ^
-      detections.hashCode ^
+      _alefValueHash(detections) ^
       deformation.hashCode;
 
   @override
@@ -6155,23 +6155,23 @@ class DetectionResult {
           runtimeType == other.runtimeType &&
           pageWidth == other.pageWidth &&
           pageHeight == other.pageHeight &&
-          detections == other.detections &&
+          _alefValueEquals(detections, other.detections) &&
           deformation == other.deformation;
 }
 
 /// A single contiguous hunk in a unified diff.
 class DiffHunk {
   /// Starting line number in the old content (0-indexed).
-  final PlatformInt64 fromLine;
+  final BigInt fromLine;
 
   /// Number of lines from the old content in this hunk.
-  final PlatformInt64 fromCount;
+  final BigInt fromCount;
 
   /// Starting line number in the new content (0-indexed).
-  final PlatformInt64 toLine;
+  final BigInt toLine;
 
   /// Number of lines from the new content in this hunk.
-  final PlatformInt64 toCount;
+  final BigInt toCount;
 
   /// Lines that make up this hunk.
   final List<DiffLine> lines;
@@ -6190,7 +6190,7 @@ class DiffHunk {
       fromCount.hashCode ^
       toLine.hashCode ^
       toCount.hashCode ^
-      lines.hashCode;
+      _alefValueHash(lines);
 
   @override
   bool operator ==(Object other) =>
@@ -6201,7 +6201,7 @@ class DiffHunk {
           fromCount == other.fromCount &&
           toLine == other.toLine &&
           toCount == other.toCount &&
-          lines == other.lines;
+          _alefValueEquals(lines, other.lines);
 }
 
 @freezed
@@ -6230,7 +6230,7 @@ class DiffOptions {
   ///
   /// Useful for very large documents where only the first N characters matter.
   /// `None` means no truncation.
-  final PlatformInt64? maxContentChars;
+  final BigInt? maxContentChars;
 
   const DiffOptions({
     this.includeMetadata = true,
@@ -6292,14 +6292,14 @@ class DoctorReport {
   const DoctorReport({this.checks = const []});
 
   @override
-  int get hashCode => checks.hashCode;
+  int get hashCode => _alefValueHash(checks);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is DoctorReport &&
           runtimeType == other.runtimeType &&
-          checks == other.checks;
+          _alefValueEquals(checks, other.checks);
 }
 
 /// Detected document boundary within a PDF.
@@ -6366,21 +6366,18 @@ enum DocumentContentEncoding {
 /// inputs that are not page-addressable (e.g. plain text).
 class DocumentCounts {
   /// Total pages in the source document (`0` when not page-addressable).
-  final PlatformInt64 pages;
+  final BigInt pages;
 
   /// Tables detected in the document.
-  final PlatformInt64 tables;
+  final BigInt tables;
 
   /// Images detected in the document.
-  final PlatformInt64 images;
+  final BigInt images;
 
-  DocumentCounts({
-    PlatformInt64? pages,
-    PlatformInt64? tables,
-    PlatformInt64? images,
-  }) : pages = pages ?? PlatformInt64Util.from(0),
-       tables = tables ?? PlatformInt64Util.from(0),
-       images = images ?? PlatformInt64Util.from(0);
+  DocumentCounts({BigInt? pages, BigInt? tables, BigInt? images})
+    : pages = pages ?? BigInt.zero,
+      tables = tables ?? BigInt.zero,
+      images = images ?? BigInt.zero;
 
   @override
   int get hashCode => pages.hashCode ^ tables.hashCode ^ images.hashCode;
@@ -6467,13 +6464,13 @@ class DocumentNode {
       id.hashCode ^
       content.hashCode ^
       parent.hashCode ^
-      children.hashCode ^
+      _alefValueHash(children) ^
       contentLayer.hashCode ^
       page.hashCode ^
       pageEnd.hashCode ^
       bbox.hashCode ^
-      annotations.hashCode ^
-      attributes.hashCode;
+      _alefValueHash(annotations) ^
+      _alefValueHash(attributes);
 
   @override
   bool operator ==(Object other) =>
@@ -6483,13 +6480,13 @@ class DocumentNode {
           id == other.id &&
           content == other.content &&
           parent == other.parent &&
-          children == other.children &&
+          _alefValueEquals(children, other.children) &&
           contentLayer == other.contentLayer &&
           page == other.page &&
           pageEnd == other.pageEnd &&
           bbox == other.bbox &&
-          annotations == other.annotations &&
-          attributes == other.attributes;
+          _alefValueEquals(annotations, other.annotations) &&
+          _alefValueEquals(attributes, other.attributes);
 }
 
 /// A resolved relationship between two nodes in the document tree.
@@ -6636,20 +6633,20 @@ class DocumentStructure {
 
   @override
   int get hashCode =>
-      nodes.hashCode ^
+      _alefValueHash(nodes) ^
       sourceFormat.hashCode ^
-      relationships.hashCode ^
-      nodeTypes.hashCode;
+      _alefValueHash(relationships) ^
+      _alefValueHash(nodeTypes);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is DocumentStructure &&
           runtimeType == other.runtimeType &&
-          nodes == other.nodes &&
+          _alefValueEquals(nodes, other.nodes) &&
           sourceFormat == other.sourceFormat &&
-          relationships == other.relationships &&
-          nodeTypes == other.nodeTypes;
+          _alefValueEquals(relationships, other.relationships) &&
+          _alefValueEquals(nodeTypes, other.nodeTypes);
 }
 
 /// Summary of an extracted document.
@@ -6828,7 +6825,7 @@ class DocxMetadata {
   int get hashCode =>
       coreProperties.hashCode ^
       appProperties.hashCode ^
-      customProperties.hashCode;
+      _alefValueHash(customProperties);
 
   @override
   bool operator ==(Object other) =>
@@ -6837,7 +6834,7 @@ class DocxMetadata {
           runtimeType == other.runtimeType &&
           coreProperties == other.coreProperties &&
           appProperties == other.appProperties &&
-          customProperties == other.customProperties;
+          _alefValueEquals(customProperties, other.customProperties);
 }
 
 /// Summary of a DXF drawing.
@@ -6887,11 +6884,11 @@ class DxfMetadata {
       version.hashCode ^
       codePage.hashCode ^
       units.hashCode ^
-      bounds.hashCode ^
+      _alefValueHash(bounds) ^
       entityCount.hashCode ^
-      entityTypes.hashCode ^
-      layers.hashCode ^
-      blockReferences.hashCode ^
+      _alefValueHash(entityTypes) ^
+      _alefValueHash(layers) ^
+      _alefValueHash(blockReferences) ^
       textEntityCount.hashCode;
 
   @override
@@ -6902,11 +6899,11 @@ class DxfMetadata {
           version == other.version &&
           codePage == other.codePage &&
           units == other.units &&
-          bounds == other.bounds &&
+          _alefValueEquals(bounds, other.bounds) &&
           entityCount == other.entityCount &&
-          entityTypes == other.entityTypes &&
-          layers == other.layers &&
-          blockReferences == other.blockReferences &&
+          _alefValueEquals(entityTypes, other.entityTypes) &&
+          _alefValueEquals(layers, other.layers) &&
+          _alefValueEquals(blockReferences, other.blockReferences) &&
           textEntityCount == other.textEntityCount;
 }
 
@@ -6965,7 +6962,7 @@ class ElementMetadata {
   final BoundingBox? coordinates;
 
   /// Position index in the element sequence
-  final PlatformInt64? elementIndex;
+  final BigInt? elementIndex;
 
   /// Additional custom metadata
   final Map<String, String> additional;
@@ -6984,7 +6981,7 @@ class ElementMetadata {
       filename.hashCode ^
       coordinates.hashCode ^
       elementIndex.hashCode ^
-      additional.hashCode;
+      _alefValueHash(additional);
 
   @override
   bool operator ==(Object other) =>
@@ -6995,7 +6992,7 @@ class ElementMetadata {
           filename == other.filename &&
           coordinates == other.coordinates &&
           elementIndex == other.elementIndex &&
-          additional == other.additional;
+          _alefValueEquals(additional, other.additional);
 }
 
 /// Semantic element type classification.
@@ -7054,7 +7051,7 @@ class EmailAttachment {
   final String? mimeType;
 
   /// Size in bytes
-  final PlatformInt64? size;
+  final BigInt? size;
 
   /// Whether this attachment is an image
   final bool isImage;
@@ -7079,7 +7076,7 @@ class EmailAttachment {
       mimeType.hashCode ^
       size.hashCode ^
       isImage.hashCode ^
-      data.hashCode;
+      _alefValueHash(data);
 
   @override
   bool operator ==(Object other) =>
@@ -7091,7 +7088,7 @@ class EmailAttachment {
           mimeType == other.mimeType &&
           size == other.size &&
           isImage == other.isImage &&
-          data == other.data;
+          _alefValueEquals(data, other.data);
 }
 
 /// Configuration for email extraction.
@@ -7189,16 +7186,16 @@ class EmailExtractionResult {
   int get hashCode =>
       subject.hashCode ^
       fromEmail.hashCode ^
-      toEmails.hashCode ^
-      ccEmails.hashCode ^
-      bccEmails.hashCode ^
+      _alefValueHash(toEmails) ^
+      _alefValueHash(ccEmails) ^
+      _alefValueHash(bccEmails) ^
       date.hashCode ^
       messageId.hashCode ^
       plainText.hashCode ^
       htmlContent.hashCode ^
       content.hashCode ^
-      attachments.hashCode ^
-      metadata.hashCode;
+      _alefValueHash(attachments) ^
+      _alefValueHash(metadata);
 
   @override
   bool operator ==(Object other) =>
@@ -7207,16 +7204,16 @@ class EmailExtractionResult {
           runtimeType == other.runtimeType &&
           subject == other.subject &&
           fromEmail == other.fromEmail &&
-          toEmails == other.toEmails &&
-          ccEmails == other.ccEmails &&
-          bccEmails == other.bccEmails &&
+          _alefValueEquals(toEmails, other.toEmails) &&
+          _alefValueEquals(ccEmails, other.ccEmails) &&
+          _alefValueEquals(bccEmails, other.bccEmails) &&
           date == other.date &&
           messageId == other.messageId &&
           plainText == other.plainText &&
           htmlContent == other.htmlContent &&
           content == other.content &&
-          attachments == other.attachments &&
-          metadata == other.metadata;
+          _alefValueEquals(attachments, other.attachments) &&
+          _alefValueEquals(metadata, other.metadata);
 }
 
 /// Email metadata extracted from .eml and .msg files.
@@ -7258,11 +7255,11 @@ class EmailMetadata {
   int get hashCode =>
       fromEmail.hashCode ^
       fromName.hashCode ^
-      toEmails.hashCode ^
-      ccEmails.hashCode ^
-      bccEmails.hashCode ^
+      _alefValueHash(toEmails) ^
+      _alefValueHash(ccEmails) ^
+      _alefValueHash(bccEmails) ^
       messageId.hashCode ^
-      attachments.hashCode;
+      _alefValueHash(attachments);
 
   @override
   bool operator ==(Object other) =>
@@ -7271,11 +7268,11 @@ class EmailMetadata {
           runtimeType == other.runtimeType &&
           fromEmail == other.fromEmail &&
           fromName == other.fromName &&
-          toEmails == other.toEmails &&
-          ccEmails == other.ccEmails &&
-          bccEmails == other.bccEmails &&
+          _alefValueEquals(toEmails, other.toEmails) &&
+          _alefValueEquals(ccEmails, other.ccEmails) &&
+          _alefValueEquals(bccEmails, other.bccEmails) &&
           messageId == other.messageId &&
-          attachments == other.attachments;
+          _alefValueEquals(attachments, other.attachments);
 }
 
 /// What a text passed to an embedding call is, so the model receives the form it was trained on.
@@ -7314,16 +7311,17 @@ class EmbeddedChanges {
   });
 
   @override
-  int get hashCode => added.hashCode ^ removed.hashCode ^ changed.hashCode;
+  int get hashCode =>
+      _alefValueHash(added) ^ _alefValueHash(removed) ^ _alefValueHash(changed);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is EmbeddedChanges &&
           runtimeType == other.runtimeType &&
-          added == other.added &&
-          removed == other.removed &&
-          changed == other.changed;
+          _alefValueEquals(added, other.added) &&
+          _alefValueEquals(removed, other.removed) &&
+          _alefValueEquals(changed, other.changed);
 }
 
 /// Diff for a single embedded archive entry that appears in both results.
@@ -7360,7 +7358,7 @@ class EmbeddedFile {
   ///
   /// Used by callers to compute the decompression ratio and detect zip-bomb-style
   /// attacks that embed a tiny compressed stream expanding to gigabytes of data.
-  final PlatformInt64 compressedSize;
+  final BigInt compressedSize;
 
   /// MIME type if specified in the filespec, otherwise `None`.
   final String? mimeType;
@@ -7375,7 +7373,7 @@ class EmbeddedFile {
   @override
   int get hashCode =>
       name.hashCode ^
-      data.hashCode ^
+      _alefValueHash(data) ^
       compressedSize.hashCode ^
       mimeType.hashCode;
 
@@ -7385,7 +7383,7 @@ class EmbeddedFile {
       other is EmbeddedFile &&
           runtimeType == other.runtimeType &&
           name == other.name &&
-          data == other.data &&
+          _alefValueEquals(data, other.data) &&
           compressedSize == other.compressedSize &&
           mimeType == other.mimeType;
 }
@@ -7402,7 +7400,7 @@ class EmbeddingConfig {
   final bool normalize;
 
   /// Batch size for embedding generation
-  final PlatformInt64 batchSize;
+  final BigInt batchSize;
 
   /// Show model download progress.
   ///
@@ -7452,7 +7450,7 @@ class EmbeddingConfig {
   ///
   /// Ignored by the `Llm` and `Plugin` model types, which own their own
   /// tokenization.
-  final PlatformInt64? maxSequenceLength;
+  final BigInt? maxSequenceLength;
 
   /// Shorten every vector to this many values, or keep the model's size with `None`.
   ///
@@ -7463,12 +7461,12 @@ class EmbeddingConfig {
   ///
   /// This is not the `dimensions` of [`EmbeddingModelType::Custom`], which states the size the
   /// model itself returns.
-  final PlatformInt64? dimensions;
+  final BigInt? dimensions;
 
   EmbeddingConfig({
     EmbeddingModelType? model,
     this.normalize = true,
-    PlatformInt64? batchSize,
+    BigInt? batchSize,
     this.showDownloadProgress = false,
     this.cacheDir = null,
     this.acceleration = null,
@@ -7476,7 +7474,7 @@ class EmbeddingConfig {
     this.maxSequenceLength = null,
     this.dimensions = null,
   }) : model = model ?? alefDefaultEmbeddingConfig().model,
-       batchSize = batchSize ?? PlatformInt64Util.from(32),
+       batchSize = batchSize ?? BigInt.from(32),
        embedTimeoutSecs = embedTimeoutSecs ?? BigInt.from(60);
 
   @override
@@ -7524,7 +7522,7 @@ sealed class EmbeddingModelType with _$EmbeddingModelType {
 
     /// Number of values in each vector the model returns. A model that returns another number
     /// is an error.
-    required PlatformInt64 dimensions,
+    required BigInt dimensions,
 
     /// Path of the ONNX model file inside the repository. Defaults to `onnx/model.onnx`.
     /// Files it reads, such as external data, go in `additional_files`.
@@ -7747,7 +7745,7 @@ class ExcelMetadata {
   const ExcelMetadata({this.sheetCount = null, this.sheetNames = null});
 
   @override
-  int get hashCode => sheetCount.hashCode ^ sheetNames.hashCode;
+  int get hashCode => sheetCount.hashCode ^ _alefValueHash(sheetNames);
 
   @override
   bool operator ==(Object other) =>
@@ -7755,7 +7753,7 @@ class ExcelMetadata {
       other is ExcelMetadata &&
           runtimeType == other.runtimeType &&
           sheetCount == other.sheetCount &&
-          sheetNames == other.sheetNames;
+          _alefValueEquals(sheetNames, other.sheetNames);
 }
 
 /// Single Excel worksheet.
@@ -7770,13 +7768,13 @@ class ExcelSheet {
   final String markdown;
 
   /// Number of rows
-  final PlatformInt64 rowCount;
+  final BigInt rowCount;
 
   /// Number of columns
-  final PlatformInt64 colCount;
+  final BigInt colCount;
 
   /// Total number of non-empty cells
-  final PlatformInt64 cellCount;
+  final BigInt cellCount;
 
   /// Pre-extracted table cells (2D vector of cell values)
   /// Populated during markdown generation to avoid re-parsing markdown.
@@ -7799,7 +7797,7 @@ class ExcelSheet {
       rowCount.hashCode ^
       colCount.hashCode ^
       cellCount.hashCode ^
-      tableCells.hashCode;
+      _alefValueHash(tableCells);
 
   @override
   bool operator ==(Object other) =>
@@ -7811,7 +7809,7 @@ class ExcelSheet {
           rowCount == other.rowCount &&
           colCount == other.colCount &&
           cellCount == other.cellCount &&
-          tableCells == other.tableCells;
+          _alefValueEquals(tableCells, other.tableCells);
 }
 
 /// Excel workbook representation.
@@ -7842,16 +7840,19 @@ class ExcelWorkbook {
   });
 
   @override
-  int get hashCode => sheets.hashCode ^ metadata.hashCode ^ revisions.hashCode;
+  int get hashCode =>
+      _alefValueHash(sheets) ^
+      _alefValueHash(metadata) ^
+      _alefValueHash(revisions);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ExcelWorkbook &&
           runtimeType == other.runtimeType &&
-          sheets == other.sheets &&
-          metadata == other.metadata &&
-          revisions == other.revisions;
+          _alefValueEquals(sheets, other.sheets) &&
+          _alefValueEquals(metadata, other.metadata) &&
+          _alefValueEquals(revisions, other.revisions);
 }
 
 /// ONNX Runtime execution provider type.
@@ -7974,7 +7975,7 @@ class ExtractInput {
   @override
   int get hashCode =>
       kind.hashCode ^
-      bytes.hashCode ^
+      _alefValueHash(bytes) ^
       uri.hashCode ^
       mimeType.hashCode ^
       filename.hashCode ^
@@ -7988,7 +7989,7 @@ class ExtractInput {
       other is ExtractInput &&
           runtimeType == other.runtimeType &&
           kind == other.kind &&
-          bytes == other.bytes &&
+          _alefValueEquals(bytes, other.bytes) &&
           uri == other.uri &&
           mimeType == other.mimeType &&
           filename == other.filename &&
@@ -8327,39 +8328,39 @@ class ExtractedDocument {
       mimeType.hashCode ^
       metadata.hashCode ^
       extractionMethod.hashCode ^
-      tables.hashCode ^
+      _alefValueHash(tables) ^
       counts.hashCode ^
-      detectedLanguages.hashCode ^
-      detectedLanguageConfidences.hashCode ^
-      chunks.hashCode ^
-      images.hashCode ^
-      pages.hashCode ^
-      pdfPageCoordinateFrames.hashCode ^
-      ocrPageCoordinateFrames.hashCode ^
-      elements.hashCode ^
-      ocrElements.hashCode ^
+      _alefValueHash(detectedLanguages) ^
+      _alefValueHash(detectedLanguageConfidences) ^
+      _alefValueHash(chunks) ^
+      _alefValueHash(images) ^
+      _alefValueHash(pages) ^
+      _alefValueHash(pdfPageCoordinateFrames) ^
+      _alefValueHash(ocrPageCoordinateFrames) ^
+      _alefValueHash(elements) ^
+      _alefValueHash(ocrElements) ^
       document.hashCode ^
-      extractedKeywords.hashCode ^
+      _alefValueHash(extractedKeywords) ^
       qualityScore.hashCode ^
-      processingWarnings.hashCode ^
-      annotations.hashCode ^
-      children.hashCode ^
-      uris.hashCode ^
-      revisions.hashCode ^
+      _alefValueHash(processingWarnings) ^
+      _alefValueHash(annotations) ^
+      _alefValueHash(children) ^
+      _alefValueHash(uris) ^
+      _alefValueHash(revisions) ^
       structuredOutput.hashCode ^
       codeIntelligence.hashCode ^
-      llmUsage.hashCode ^
-      entities.hashCode ^
+      _alefValueHash(llmUsage) ^
+      _alefValueHash(entities) ^
       summary.hashCode ^
       extractionConfidence.hashCode ^
       translation.hashCode ^
-      pageClassifications.hashCode ^
+      _alefValueHash(pageClassifications) ^
       redactionReport.hashCode ^
-      formulas.hashCode ^
-      formFields.hashCode ^
-      ocrPageFailures.hashCode ^
+      _alefValueHash(formulas) ^
+      _alefValueHash(formFields) ^
+      _alefValueHash(ocrPageFailures) ^
       outputFormatDowngraded.hashCode ^
-      alefCarriedFormattedContent.hashCode;
+      _alefValueHash(alefCarriedFormattedContent);
 
   @override
   bool operator ==(Object other) =>
@@ -8370,39 +8371,51 @@ class ExtractedDocument {
           mimeType == other.mimeType &&
           metadata == other.metadata &&
           extractionMethod == other.extractionMethod &&
-          tables == other.tables &&
+          _alefValueEquals(tables, other.tables) &&
           counts == other.counts &&
-          detectedLanguages == other.detectedLanguages &&
-          detectedLanguageConfidences == other.detectedLanguageConfidences &&
-          chunks == other.chunks &&
-          images == other.images &&
-          pages == other.pages &&
-          pdfPageCoordinateFrames == other.pdfPageCoordinateFrames &&
-          ocrPageCoordinateFrames == other.ocrPageCoordinateFrames &&
-          elements == other.elements &&
-          ocrElements == other.ocrElements &&
+          _alefValueEquals(detectedLanguages, other.detectedLanguages) &&
+          _alefValueEquals(
+            detectedLanguageConfidences,
+            other.detectedLanguageConfidences,
+          ) &&
+          _alefValueEquals(chunks, other.chunks) &&
+          _alefValueEquals(images, other.images) &&
+          _alefValueEquals(pages, other.pages) &&
+          _alefValueEquals(
+            pdfPageCoordinateFrames,
+            other.pdfPageCoordinateFrames,
+          ) &&
+          _alefValueEquals(
+            ocrPageCoordinateFrames,
+            other.ocrPageCoordinateFrames,
+          ) &&
+          _alefValueEquals(elements, other.elements) &&
+          _alefValueEquals(ocrElements, other.ocrElements) &&
           document == other.document &&
-          extractedKeywords == other.extractedKeywords &&
+          _alefValueEquals(extractedKeywords, other.extractedKeywords) &&
           qualityScore == other.qualityScore &&
-          processingWarnings == other.processingWarnings &&
-          annotations == other.annotations &&
-          children == other.children &&
-          uris == other.uris &&
-          revisions == other.revisions &&
+          _alefValueEquals(processingWarnings, other.processingWarnings) &&
+          _alefValueEquals(annotations, other.annotations) &&
+          _alefValueEquals(children, other.children) &&
+          _alefValueEquals(uris, other.uris) &&
+          _alefValueEquals(revisions, other.revisions) &&
           structuredOutput == other.structuredOutput &&
           codeIntelligence == other.codeIntelligence &&
-          llmUsage == other.llmUsage &&
-          entities == other.entities &&
+          _alefValueEquals(llmUsage, other.llmUsage) &&
+          _alefValueEquals(entities, other.entities) &&
           summary == other.summary &&
           extractionConfidence == other.extractionConfidence &&
           translation == other.translation &&
-          pageClassifications == other.pageClassifications &&
+          _alefValueEquals(pageClassifications, other.pageClassifications) &&
           redactionReport == other.redactionReport &&
-          formulas == other.formulas &&
-          formFields == other.formFields &&
-          ocrPageFailures == other.ocrPageFailures &&
+          _alefValueEquals(formulas, other.formulas) &&
+          _alefValueEquals(formFields, other.formFields) &&
+          _alefValueEquals(ocrPageFailures, other.ocrPageFailures) &&
           outputFormatDowngraded == other.outputFormatDowngraded &&
-          alefCarriedFormattedContent == other.alefCarriedFormattedContent;
+          _alefValueEquals(
+            alefCarriedFormattedContent,
+            other.alefCarriedFormattedContent,
+          );
 }
 
 /// Extracted image from a document.
@@ -8509,7 +8522,7 @@ class ExtractedImage {
 
   @override
   int get hashCode =>
-      data.hashCode ^
+      _alefValueHash(data) ^
       format.hashCode ^
       imageIndex.hashCode ^
       pageNumber.hashCode ^
@@ -8526,14 +8539,14 @@ class ExtractedImage {
       kindConfidence.hashCode ^
       clusterId.hashCode ^
       caption.hashCode ^
-      qrCodes.hashCode;
+      _alefValueHash(qrCodes);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ExtractedImage &&
           runtimeType == other.runtimeType &&
-          data == other.data &&
+          _alefValueEquals(data, other.data) &&
           format == other.format &&
           imageIndex == other.imageIndex &&
           pageNumber == other.pageNumber &&
@@ -8550,7 +8563,7 @@ class ExtractedImage {
           kindConfidence == other.kindConfidence &&
           clusterId == other.clusterId &&
           caption == other.caption &&
-          qrCodes == other.qrCodes;
+          _alefValueEquals(qrCodes, other.qrCodes);
 }
 
 /// A URI extracted from a document.
@@ -8804,7 +8817,7 @@ class ExtractionConfig {
   /// This is a ceiling within the configured total thread budget, not an
   /// independent pool size. When unset, the scheduler derives document and
   /// per-document concurrency from the thread budget.
-  final PlatformInt64? maxConcurrentExtractions;
+  final BigInt? maxConcurrentExtractions;
 
   /// Result structure format
   ///
@@ -9009,7 +9022,7 @@ class ExtractionConfig {
 
   /// Maximum recursion depth for archive extraction (default: 3).
   /// Set to 0 to disable recursive extraction (legacy behavior).
-  final PlatformInt64 maxArchiveDepth;
+  final BigInt maxArchiveDepth;
 
   /// Tree-sitter language pack configuration (None = tree-sitter disabled).
   ///
@@ -9098,7 +9111,7 @@ class ExtractionConfig {
     ConversionOptions? htmlOptions,
     HtmlOutputConfig? htmlOutput,
     BigInt? extractionTimeoutSecs,
-    PlatformInt64? maxConcurrentExtractions,
+    BigInt? maxConcurrentExtractions,
     ResultFormat resultFormat,
     SecurityLimits? securityLimits,
     BigInt? maxEmbeddedFileBytes,
@@ -9119,7 +9132,7 @@ class ExtractionConfig {
     CsvConfig? csv,
     GeoJsonExtractionConfig? geojson,
     UrlExtractionConfig? url,
-    PlatformInt64? maxArchiveDepth,
+    BigInt? maxArchiveDepth,
     TreeSitterConfig? treeSitter,
     StructuredExtractionConfig? structuredExtraction,
     NerConfig? ner,
@@ -9178,7 +9191,7 @@ class ExtractionConfig {
     this.csv = null,
     this.geojson = null,
     UrlExtractionConfig? url,
-    PlatformInt64? maxArchiveDepth,
+    BigInt? maxArchiveDepth,
     this.treeSitter = null,
     this.structuredExtraction = null,
     this.ner = null,
@@ -9201,7 +9214,7 @@ class ExtractionConfig {
        outputFormat =
            outputFormat ?? alefDefaultExtractionConfig().outputFormat,
        url = url ?? alefDefaultExtractionConfig().url,
-       maxArchiveDepth = maxArchiveDepth ?? PlatformInt64Util.from(3);
+       maxArchiveDepth = maxArchiveDepth ?? BigInt.from(3);
 
   @override
   int get hashCode =>
@@ -9360,11 +9373,11 @@ class ExtractionDiff {
 
   @override
   int get hashCode =>
-      contentDiff.hashCode ^
-      tablesAdded.hashCode ^
-      tablesRemoved.hashCode ^
-      tablesChanged.hashCode ^
-      metadataChanged.hashCode ^
+      _alefValueHash(contentDiff) ^
+      _alefValueHash(tablesAdded) ^
+      _alefValueHash(tablesRemoved) ^
+      _alefValueHash(tablesChanged) ^
+      _alefValueHash(metadataChanged) ^
       embeddedChanges.hashCode;
 
   @override
@@ -9372,18 +9385,18 @@ class ExtractionDiff {
       identical(this, other) ||
       other is ExtractionDiff &&
           runtimeType == other.runtimeType &&
-          contentDiff == other.contentDiff &&
-          tablesAdded == other.tablesAdded &&
-          tablesRemoved == other.tablesRemoved &&
-          tablesChanged == other.tablesChanged &&
-          metadataChanged == other.metadataChanged &&
+          _alefValueEquals(contentDiff, other.contentDiff) &&
+          _alefValueEquals(tablesAdded, other.tablesAdded) &&
+          _alefValueEquals(tablesRemoved, other.tablesRemoved) &&
+          _alefValueEquals(tablesChanged, other.tablesChanged) &&
+          _alefValueEquals(metadataChanged, other.metadataChanged) &&
           embeddedChanges == other.embeddedChanges;
 }
 
 /// Non-fatal per-input extraction error captured by [`ExtractionResult`].
 class ExtractionErrorItem {
   /// Input index in the original request.
-  final PlatformInt64 index;
+  final BigInt index;
 
   /// Stable numeric error code.
   final PlatformInt64 code;
@@ -9536,7 +9549,7 @@ class ExtractionResult {
   final List<String> crawlFinalUrls;
 
   /// Total redirects followed while fetching or crawling URLs.
-  final PlatformInt64 crawlRedirectCount;
+  final BigInt crawlRedirectCount;
 
   /// Unique normalized URLs discovered by crawls.
   final List<String> crawlUniqueNormalizedUrls;
@@ -9546,66 +9559,69 @@ class ExtractionResult {
     this.errors = const [],
     ExtractionSummary? summary,
     this.crawlFinalUrls = const [],
-    PlatformInt64? crawlRedirectCount,
+    BigInt? crawlRedirectCount,
     this.crawlUniqueNormalizedUrls = const [],
   }) : summary = summary ?? ExtractionSummary(),
-       crawlRedirectCount = crawlRedirectCount ?? PlatformInt64Util.from(0);
+       crawlRedirectCount = crawlRedirectCount ?? BigInt.zero;
 
   @override
   int get hashCode =>
-      results.hashCode ^
-      errors.hashCode ^
+      _alefValueHash(results) ^
+      _alefValueHash(errors) ^
       summary.hashCode ^
-      crawlFinalUrls.hashCode ^
+      _alefValueHash(crawlFinalUrls) ^
       crawlRedirectCount.hashCode ^
-      crawlUniqueNormalizedUrls.hashCode;
+      _alefValueHash(crawlUniqueNormalizedUrls);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ExtractionResult &&
           runtimeType == other.runtimeType &&
-          results == other.results &&
-          errors == other.errors &&
+          _alefValueEquals(results, other.results) &&
+          _alefValueEquals(errors, other.errors) &&
           summary == other.summary &&
-          crawlFinalUrls == other.crawlFinalUrls &&
+          _alefValueEquals(crawlFinalUrls, other.crawlFinalUrls) &&
           crawlRedirectCount == other.crawlRedirectCount &&
-          crawlUniqueNormalizedUrls == other.crawlUniqueNormalizedUrls;
+          _alefValueEquals(
+            crawlUniqueNormalizedUrls,
+            other.crawlUniqueNormalizedUrls,
+          );
 }
 
 /// Summary for a unified extraction call.
 class ExtractionSummary {
   /// Number of inputs submitted by the caller.
-  final PlatformInt64 inputs;
+  final BigInt inputs;
 
   /// Number of extraction results produced.
-  final PlatformInt64 results;
+  final BigInt results;
 
   /// Number of per-input errors.
-  final PlatformInt64 errors;
+  final BigInt errors;
 
   /// Number of URI inputs that resolved to remote HTTP(S) URLs.
-  final PlatformInt64 remoteUrls;
+  final BigInt remoteUrls;
 
   /// Number of HTML pages crawled or scraped.
-  final PlatformInt64 pagesCrawled;
+  final BigInt pagesCrawled;
 
   /// Number of downloaded non-HTML documents extracted from URLs.
-  final PlatformInt64 documentsDownloaded;
+  final BigInt documentsDownloaded;
 
   ExtractionSummary({
-    PlatformInt64? inputs,
-    PlatformInt64? results,
-    PlatformInt64? errors,
-    PlatformInt64? remoteUrls,
-    PlatformInt64? pagesCrawled,
-    PlatformInt64? documentsDownloaded,
-  }) : inputs = inputs ?? PlatformInt64Util.from(0),
-       results = results ?? PlatformInt64Util.from(0),
-       errors = errors ?? PlatformInt64Util.from(0),
-       remoteUrls = remoteUrls ?? PlatformInt64Util.from(0),
-       pagesCrawled = pagesCrawled ?? PlatformInt64Util.from(0),
-       documentsDownloaded = documentsDownloaded ?? PlatformInt64Util.from(0);
+    BigInt? inputs,
+    BigInt? results,
+    BigInt? errors,
+    BigInt? remoteUrls,
+    BigInt? pagesCrawled,
+    BigInt? documentsDownloaded,
+  }) : inputs = inputs ?? BigInt.zero,
+       results = results ?? BigInt.zero,
+       errors = errors ?? BigInt.zero,
+       remoteUrls = remoteUrls ?? BigInt.zero,
+       pagesCrawled = pagesCrawled ?? BigInt.zero,
+       documentsDownloaded = documentsDownloaded ?? BigInt.zero;
 
   @override
   int get hashCode =>
@@ -9648,15 +9664,15 @@ class FictionBookMetadata {
 
   @override
   int get hashCode =>
-      genres.hashCode ^ sequences.hashCode ^ annotation.hashCode;
+      _alefValueHash(genres) ^ _alefValueHash(sequences) ^ annotation.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is FictionBookMetadata &&
           runtimeType == other.runtimeType &&
-          genres == other.genres &&
-          sequences == other.sequences &&
+          _alefValueEquals(genres, other.genres) &&
+          _alefValueEquals(sequences, other.sequences) &&
           annotation == other.annotation;
 }
 
@@ -9996,7 +10012,7 @@ class FootnoteAnchor {
   final String label;
 
   /// Byte offset of the anchor in the markdown text.
-  final PlatformInt64 offset;
+  final BigInt offset;
 
   const FootnoteAnchor({required this.label, required this.offset});
 
@@ -10044,7 +10060,7 @@ class FootnoteDefinition {
   final String content;
 
   /// Byte offset of the definition line in the markdown text.
-  final PlatformInt64 offset;
+  final BigInt offset;
 
   const FootnoteDefinition({
     required this.label,
@@ -10474,13 +10490,13 @@ class GeoJsonMetadata {
       invalidFeatureCount.hashCode ^
       geometryTypes.hashCode ^
       propertyCount.hashCode ^
-      propertyKeys.hashCode ^
+      _alefValueHash(propertyKeys) ^
       propertyKeysTruncated.hashCode ^
       positionCount.hashCode ^
       malformedPositionArrayCount.hashCode ^
       emptyCoordinateArrayCount.hashCode ^
-      bounds.hashCode ^
-      discardedCategories.hashCode;
+      _alefValueHash(bounds) ^
+      _alefValueHash(discardedCategories);
 
   @override
   bool operator ==(Object other) =>
@@ -10497,13 +10513,13 @@ class GeoJsonMetadata {
           invalidFeatureCount == other.invalidFeatureCount &&
           geometryTypes == other.geometryTypes &&
           propertyCount == other.propertyCount &&
-          propertyKeys == other.propertyKeys &&
+          _alefValueEquals(propertyKeys, other.propertyKeys) &&
           propertyKeysTruncated == other.propertyKeysTruncated &&
           positionCount == other.positionCount &&
           malformedPositionArrayCount == other.malformedPositionArrayCount &&
           emptyCoordinateArrayCount == other.emptyCoordinateArrayCount &&
-          bounds == other.bounds &&
-          discardedCategories == other.discardedCategories;
+          _alefValueEquals(bounds, other.bounds) &&
+          _alefValueEquals(discardedCategories, other.discardedCategories);
 }
 
 /// Model-space extent of a georeferenced raster.
@@ -10604,10 +10620,10 @@ class GeoTiffMetadata {
       geographicCrsEpsg.hashCode ^
       verticalCrsEpsg.hashCode ^
       citation.hashCode ^
-      pixelScale.hashCode ^
+      _alefValueHash(pixelScale) ^
       tiepointCount.hashCode ^
-      tiepoints.hashCode ^
-      transformation.hashCode ^
+      _alefValueHash(tiepoints) ^
+      _alefValueHash(transformation) ^
       bounds.hashCode;
 
   @override
@@ -10622,10 +10638,10 @@ class GeoTiffMetadata {
           geographicCrsEpsg == other.geographicCrsEpsg &&
           verticalCrsEpsg == other.verticalCrsEpsg &&
           citation == other.citation &&
-          pixelScale == other.pixelScale &&
+          _alefValueEquals(pixelScale, other.pixelScale) &&
           tiepointCount == other.tiepointCount &&
-          tiepoints == other.tiepoints &&
-          transformation == other.transformation &&
+          _alefValueEquals(tiepoints, other.tiepoints) &&
+          _alefValueEquals(transformation, other.transformation) &&
           bounds == other.bounds;
 }
 
@@ -10716,12 +10732,12 @@ class GmlMetadata {
   @override
   int get hashCode =>
       rootElement.hashCode ^
-      referenceSystems.hashCode ^
+      _alefValueHash(referenceSystems) ^
       envelopeReferenceSystem.hashCode ^
-      bounds.hashCode ^
+      _alefValueHash(bounds) ^
       featureCount.hashCode ^
-      featureTypes.hashCode ^
-      geometryTypes.hashCode;
+      _alefValueHash(featureTypes) ^
+      _alefValueHash(geometryTypes);
 
   @override
   bool operator ==(Object other) =>
@@ -10729,12 +10745,12 @@ class GmlMetadata {
       other is GmlMetadata &&
           runtimeType == other.runtimeType &&
           rootElement == other.rootElement &&
-          referenceSystems == other.referenceSystems &&
+          _alefValueEquals(referenceSystems, other.referenceSystems) &&
           envelopeReferenceSystem == other.envelopeReferenceSystem &&
-          bounds == other.bounds &&
+          _alefValueEquals(bounds, other.bounds) &&
           featureCount == other.featureCount &&
-          featureTypes == other.featureTypes &&
-          geometryTypes == other.geometryTypes;
+          _alefValueEquals(featureTypes, other.featureTypes) &&
+          _alefValueEquals(geometryTypes, other.geometryTypes);
 }
 
 /// Summary of a GPX file.
@@ -10793,7 +10809,7 @@ class GpxMetadata {
       trackSegmentCount.hashCode ^
       positionCount.hashCode ^
       invalidPointCount.hashCode ^
-      bounds.hashCode;
+      _alefValueHash(bounds);
 
   @override
   bool operator ==(Object other) =>
@@ -10808,7 +10824,7 @@ class GpxMetadata {
           trackSegmentCount == other.trackSegmentCount &&
           positionCount == other.positionCount &&
           invalidPointCount == other.invalidPointCount &&
-          bounds == other.bounds;
+          _alefValueEquals(bounds, other.bounds);
 }
 
 /// Individual grid cell with position and span metadata.
@@ -10948,14 +10964,14 @@ class HeadingContext {
   const HeadingContext({required this.headings});
 
   @override
-  int get hashCode => headings.hashCode;
+  int get hashCode => _alefValueHash(headings);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is HeadingContext &&
           runtimeType == other.runtimeType &&
-          headings == other.headings;
+          _alefValueEquals(headings, other.headings);
 }
 
 /// A single heading in the hierarchy.
@@ -11140,16 +11156,16 @@ class HierarchyConfig {
   ///
   /// Default: 3, which provides two heading levels plus body text.
   /// Larger values create more fine-grained hierarchy levels.
-  final PlatformInt64 kClusters;
+  final BigInt kClusters;
 
   /// Include bounding box information in hierarchy blocks
   final bool includeBbox;
 
   HierarchyConfig({
     this.enabled = true,
-    PlatformInt64? kClusters,
+    BigInt? kClusters,
     this.includeBbox = true,
-  }) : kClusters = kClusters ?? PlatformInt64Util.from(3);
+  }) : kClusters = kClusters ?? BigInt.from(3);
 
   @override
   int get hashCode =>
@@ -11281,19 +11297,19 @@ class HtmlMetadata {
   int get hashCode =>
       title.hashCode ^
       description.hashCode ^
-      keywords.hashCode ^
+      _alefValueHash(keywords) ^
       author.hashCode ^
       canonicalUrl.hashCode ^
       baseHref.hashCode ^
       language.hashCode ^
       textDirection.hashCode ^
-      openGraph.hashCode ^
-      twitterCard.hashCode ^
-      metaTags.hashCode ^
-      headers.hashCode ^
-      links.hashCode ^
-      images.hashCode ^
-      structuredData.hashCode;
+      _alefValueHash(openGraph) ^
+      _alefValueHash(twitterCard) ^
+      _alefValueHash(metaTags) ^
+      _alefValueHash(headers) ^
+      _alefValueHash(links) ^
+      _alefValueHash(images) ^
+      _alefValueHash(structuredData);
 
   @override
   bool operator ==(Object other) =>
@@ -11302,19 +11318,19 @@ class HtmlMetadata {
           runtimeType == other.runtimeType &&
           title == other.title &&
           description == other.description &&
-          keywords == other.keywords &&
+          _alefValueEquals(keywords, other.keywords) &&
           author == other.author &&
           canonicalUrl == other.canonicalUrl &&
           baseHref == other.baseHref &&
           language == other.language &&
           textDirection == other.textDirection &&
-          openGraph == other.openGraph &&
-          twitterCard == other.twitterCard &&
-          metaTags == other.metaTags &&
-          headers == other.headers &&
-          links == other.links &&
-          images == other.images &&
-          structuredData == other.structuredData;
+          _alefValueEquals(openGraph, other.openGraph) &&
+          _alefValueEquals(twitterCard, other.twitterCard) &&
+          _alefValueEquals(metaTags, other.metaTags) &&
+          _alefValueEquals(headers, other.headers) &&
+          _alefValueEquals(links, other.links) &&
+          _alefValueEquals(images, other.images) &&
+          _alefValueEquals(structuredData, other.structuredData);
 }
 
 /// Configuration for styled HTML output.
@@ -11470,10 +11486,10 @@ class IfcMetadata {
 
   @override
   int get hashCode =>
-      schemas.hashCode ^
+      _alefValueHash(schemas) ^
       entityCount.hashCode ^
-      entityTypes.hashCode ^
-      units.hashCode ^
+      _alefValueHash(entityTypes) ^
+      _alefValueHash(units) ^
       spatialElementCount.hashCode ^
       elementCount.hashCode ^
       propertyCount.hashCode ^
@@ -11485,10 +11501,10 @@ class IfcMetadata {
       identical(this, other) ||
       other is IfcMetadata &&
           runtimeType == other.runtimeType &&
-          schemas == other.schemas &&
+          _alefValueEquals(schemas, other.schemas) &&
           entityCount == other.entityCount &&
-          entityTypes == other.entityTypes &&
-          units == other.units &&
+          _alefValueEquals(entityTypes, other.entityTypes) &&
+          _alefValueEquals(units, other.units) &&
           spatialElementCount == other.spatialElementCount &&
           elementCount == other.elementCount &&
           propertyCount == other.propertyCount &&
@@ -11552,7 +11568,7 @@ class IgesMetadata {
       author.hashCode ^
       organization.hashCode ^
       entityCount.hashCode ^
-      entityTypes.hashCode ^
+      _alefValueHash(entityTypes) ^
       textEntityCount.hashCode;
 
   @override
@@ -11568,7 +11584,7 @@ class IgesMetadata {
           author == other.author &&
           organization == other.organization &&
           entityCount == other.entityCount &&
-          entityTypes == other.entityTypes &&
+          _alefValueEquals(entityTypes, other.entityTypes) &&
           textEntityCount == other.textEntityCount;
 }
 
@@ -11629,7 +11645,7 @@ class ImageClassificationConfig {
   @override
   int get hashCode =>
       llm.hashCode ^
-      labels.hashCode ^
+      _alefValueHash(labels) ^
       prompt.hashCode ^
       minImageArea.hashCode ^
       classifyBelowConfidence.hashCode;
@@ -11640,7 +11656,7 @@ class ImageClassificationConfig {
       other is ImageClassificationConfig &&
           runtimeType == other.runtimeType &&
           llm == other.llm &&
-          labels == other.labels &&
+          _alefValueEquals(labels, other.labels) &&
           prompt == other.prompt &&
           minImageArea == other.minImageArea &&
           classifyBelowConfidence == other.classifyBelowConfidence;
@@ -11942,7 +11958,7 @@ class ImageMetadata {
       width.hashCode ^
       height.hashCode ^
       format.hashCode ^
-      exif.hashCode ^
+      _alefValueHash(exif) ^
       georeferencing.hashCode;
 
   @override
@@ -11953,7 +11969,7 @@ class ImageMetadata {
           width == other.width &&
           height == other.height &&
           format == other.format &&
-          exif == other.exif &&
+          _alefValueEquals(exif, other.exif) &&
           georeferencing == other.georeferencing;
 }
 
@@ -11993,7 +12009,7 @@ class ImageMetadataType {
       title.hashCode ^
       dimensions.hashCode ^
       imageType.hashCode ^
-      attributes.hashCode;
+      _alefValueHash(attributes);
 
   @override
   bool operator ==(Object other) =>
@@ -12005,7 +12021,7 @@ class ImageMetadataType {
           title == other.title &&
           dimensions == other.dimensions &&
           imageType == other.imageType &&
-          attributes == other.attributes;
+          _alefValueEquals(attributes, other.attributes);
 }
 
 @freezed
@@ -12328,8 +12344,8 @@ class JatsMetadata {
   int get hashCode =>
       copyright.hashCode ^
       license.hashCode ^
-      historyDates.hashCode ^
-      contributorRoles.hashCode;
+      _alefValueHash(historyDates) ^
+      _alefValueHash(contributorRoles);
 
   @override
   bool operator ==(Object other) =>
@@ -12338,8 +12354,8 @@ class JatsMetadata {
           runtimeType == other.runtimeType &&
           copyright == other.copyright &&
           license == other.license &&
-          historyDates == other.historyDates &&
-          contributorRoles == other.contributorRoles;
+          _alefValueEquals(historyDates, other.historyDates) &&
+          _alefValueEquals(contributorRoles, other.contributorRoles);
 }
 
 /// Controls how Jupyter notebook code cells are rendered during extraction.
@@ -12399,7 +12415,7 @@ class Keyword {
   final KeywordAlgorithm algorithm;
 
   /// Optional positions where keyword appears in text (character offsets).
-  final Int64List? positions;
+  final Uint64List? positions;
 
   const Keyword({
     required this.text,
@@ -12410,7 +12426,10 @@ class Keyword {
 
   @override
   int get hashCode =>
-      text.hashCode ^ score.hashCode ^ algorithm.hashCode ^ positions.hashCode;
+      text.hashCode ^
+      score.hashCode ^
+      algorithm.hashCode ^
+      _alefValueHash(positions);
 
   @override
   bool operator ==(Object other) =>
@@ -12420,7 +12439,7 @@ class Keyword {
           text == other.text &&
           score == other.score &&
           algorithm == other.algorithm &&
-          positions == other.positions;
+          _alefValueEquals(positions, other.positions);
 }
 
 /// Keyword algorithm selection.
@@ -12438,13 +12457,13 @@ class KeywordConfig {
   final KeywordAlgorithm algorithm;
 
   /// Maximum number of keywords to extract (default: 10, at most 1000).
-  final PlatformInt64 maxKeywords;
+  final BigInt maxKeywords;
 
   /// Maximum bytes of text scored (default: 4 MiB, must be at least 1).
   ///
   /// Longer text is scored on 32 evenly spaced, line-snapped windows of the
   /// document and a processing warning reports the sampled fraction.
-  final PlatformInt64 maxInputBytes;
+  final BigInt maxInputBytes;
 
   /// Minimum score threshold (0.0-1.0, default: 0.0).
   ///
@@ -12474,16 +12493,16 @@ class KeywordConfig {
 
   KeywordConfig({
     KeywordAlgorithm? algorithm,
-    PlatformInt64? maxKeywords,
-    PlatformInt64? maxInputBytes,
+    BigInt? maxKeywords,
+    BigInt? maxInputBytes,
     this.minScore = 0.0,
     NgramRange? ngramRange,
     this.language = "en",
     this.yakeParams = null,
     this.rakeParams = null,
   }) : algorithm = algorithm ?? alefDefaultKeywordConfig().algorithm,
-       maxKeywords = maxKeywords ?? PlatformInt64Util.from(10),
-       maxInputBytes = maxInputBytes ?? PlatformInt64Util.from(4194304),
+       maxKeywords = maxKeywords ?? BigInt.from(10),
+       maxInputBytes = maxInputBytes ?? BigInt.from(4194304),
        ngramRange = ngramRange ?? NgramRange();
 
   @override
@@ -12618,17 +12637,17 @@ class LateInteractionConfig {
   ///
   /// ColBERT emits a `[seq, dim]` multi-vector embedding per document, so
   /// memory scales with batch size — keep this modest.
-  final PlatformInt64 batchSize;
+  final BigInt batchSize;
 
   /// Maximum token sequence length for the tokenizer (documents).
-  final PlatformInt64 maxLength;
+  final BigInt maxLength;
 
   /// Fixed padded length for query augmentation.
   ///
   /// ColBERT queries are padded (with the mask token, kept attention-live)
   /// to exactly this many tokens rather than truncated/left as-is — this is
   /// the "query augmentation" trick from the ColBERT paper.
-  final PlatformInt64 queryMaxLength;
+  final BigInt queryMaxLength;
 
   /// Show model download progress (local ONNX path only).
   ///
@@ -12663,17 +12682,17 @@ class LateInteractionConfig {
 
   LateInteractionConfig({
     LateInteractionModelType? model,
-    PlatformInt64? batchSize,
-    PlatformInt64? maxLength,
-    PlatformInt64? queryMaxLength,
+    BigInt? batchSize,
+    BigInt? maxLength,
+    BigInt? queryMaxLength,
     this.showDownloadProgress = false,
     this.cacheDir = null,
     this.acceleration = null,
     BigInt? embedTimeoutSecs,
   }) : model = model ?? alefDefaultLateInteractionConfig().model,
-       batchSize = batchSize ?? PlatformInt64Util.from(16),
-       maxLength = maxLength ?? PlatformInt64Util.from(512),
-       queryMaxLength = queryMaxLength ?? PlatformInt64Util.from(32),
+       batchSize = batchSize ?? BigInt.from(16),
+       maxLength = maxLength ?? BigInt.from(512),
+       queryMaxLength = queryMaxLength ?? BigInt.from(32),
        embedTimeoutSecs = embedTimeoutSecs ?? BigInt.from(60);
 
   @override
@@ -12706,7 +12725,7 @@ class LateInteractionConfig {
 /// the input and MaxSim score.
 class LateInteractionMatch {
   /// Position of this document in the original input slice.
-  final PlatformInt64 index;
+  final BigInt index;
 
   /// MaxSim relevance score. Higher means more relevant to the query.
   final double score;
@@ -12777,13 +12796,13 @@ class LateInteractionPreset {
   final List<String> additionalFiles;
 
   /// Maximum document token sequence length.
-  final PlatformInt64 maxLength;
+  final BigInt maxLength;
 
   /// Fixed padded query length (ColBERT query augmentation).
-  final PlatformInt64 queryMaxLength;
+  final BigInt queryMaxLength;
 
   /// Per-token embedding dimensionality.
-  final PlatformInt64 dim;
+  final BigInt dim;
 
   /// Human-readable description.
   final String description;
@@ -12804,7 +12823,7 @@ class LateInteractionPreset {
       name.hashCode ^
       modelRepo.hashCode ^
       modelFile.hashCode ^
-      additionalFiles.hashCode ^
+      _alefValueHash(additionalFiles) ^
       maxLength.hashCode ^
       queryMaxLength.hashCode ^
       dim.hashCode ^
@@ -12818,7 +12837,7 @@ class LateInteractionPreset {
           name == other.name &&
           modelRepo == other.modelRepo &&
           modelFile == other.modelFile &&
-          additionalFiles == other.additionalFiles &&
+          _alefValueEquals(additionalFiles, other.additionalFiles) &&
           maxLength == other.maxLength &&
           queryMaxLength == other.queryMaxLength &&
           dim == other.dim &&
@@ -12912,7 +12931,10 @@ class LayoutDetection {
 
   @override
   int get hashCode =>
-      className.hashCode ^ confidence.hashCode ^ bbox.hashCode ^ quad.hashCode;
+      className.hashCode ^
+      confidence.hashCode ^
+      bbox.hashCode ^
+      _alefValueHash(quad);
 
   @override
   bool operator ==(Object other) =>
@@ -12922,7 +12944,7 @@ class LayoutDetection {
           className == other.className &&
           confidence == other.confidence &&
           bbox == other.bbox &&
-          quad == other.quad;
+          _alefValueEquals(quad, other.quad);
 }
 
 /// Layout detection configuration.
@@ -13193,8 +13215,8 @@ class LinkMetadata {
       text.hashCode ^
       title.hashCode ^
       linkType.hashCode ^
-      rel.hashCode ^
-      attributes.hashCode;
+      _alefValueHash(rel) ^
+      _alefValueHash(attributes);
 
   @override
   bool operator ==(Object other) =>
@@ -13205,8 +13227,8 @@ class LinkMetadata {
           text == other.text &&
           title == other.title &&
           linkType == other.linkType &&
-          rel == other.rel &&
-          attributes == other.attributes;
+          _alefValueEquals(rel, other.rel) &&
+          _alefValueEquals(attributes, other.attributes);
 }
 
 /// Link rendering style in Markdown output.
@@ -13291,7 +13313,7 @@ class LlmBudgetConfig {
 
   @override
   int get hashCode =>
-      globalLimit.hashCode ^ modelLimits.hashCode ^ enforcement.hashCode;
+      globalLimit.hashCode ^ _alefValueHash(modelLimits) ^ enforcement.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -13299,7 +13321,7 @@ class LlmBudgetConfig {
       other is LlmBudgetConfig &&
           runtimeType == other.runtimeType &&
           globalLimit == other.globalLimit &&
-          modelLimits == other.modelLimits &&
+          _alefValueEquals(modelLimits, other.modelLimits) &&
           enforcement == other.enforcement;
 }
 
@@ -13310,7 +13332,7 @@ class LlmBudgetConfig {
 /// but is not consulted at request time.
 class LlmCacheConfig {
   /// Maximum number of cached entries.
-  final PlatformInt64? maxEntries;
+  final BigInt? maxEntries;
 
   /// Cache entry time-to-live, in seconds.
   final BigInt? ttlSeconds;
@@ -13333,7 +13355,7 @@ class LlmCacheConfig {
       maxEntries.hashCode ^
       ttlSeconds.hashCode ^
       backend.hashCode ^
-      backendConfig.hashCode;
+      _alefValueHash(backendConfig);
 
   @override
   bool operator ==(Object other) =>
@@ -13343,7 +13365,7 @@ class LlmCacheConfig {
           maxEntries == other.maxEntries &&
           ttlSeconds == other.ttlSeconds &&
           backend == other.backend &&
-          backendConfig == other.backendConfig;
+          _alefValueEquals(backendConfig, other.backendConfig);
 }
 
 /// Configuration for an LLM provider/model via liter-llm.
@@ -13598,7 +13620,7 @@ class LlmConfig {
   ///
   /// This field is intentionally last to preserve positional constructor
   /// compatibility in generated language bindings.
-  final PlatformInt64? maxConcurrency;
+  final BigInt? maxConcurrency;
 
   /// Maximum size, in bytes, of a single HTTP response body read from the LLM
   /// provider.
@@ -13614,7 +13636,7 @@ class LlmConfig {
   /// `llm::client::build_client_config`. `Some(0)` is rejected by
   /// [`LlmConfig::validate`] rather than reaching liter-llm, which would refuse it
   /// at client-build time with the same complaint.
-  final PlatformInt64? maxResponseBytes;
+  final BigInt? maxResponseBytes;
 
   const LlmConfig({
     this.model = "",
@@ -13657,15 +13679,15 @@ class LlmConfig {
       temperature.hashCode ^
       maxTokens.hashCode ^
       topP.hashCode ^
-      stop.hashCode ^
+      _alefValueHash(stop) ^
       seed.hashCode ^
       presencePenalty.hashCode ^
       frequencyPenalty.hashCode ^
       reasoningEffort.hashCode ^
       extraBody.hashCode ^
       loadEnv.hashCode ^
-      headers.hashCode ^
-      providers.hashCode ^
+      _alefValueHash(headers) ^
+      _alefValueHash(providers) ^
       cache.hashCode ^
       budget.hashCode ^
       rateLimit.hashCode ^
@@ -13691,15 +13713,15 @@ class LlmConfig {
           temperature == other.temperature &&
           maxTokens == other.maxTokens &&
           topP == other.topP &&
-          stop == other.stop &&
+          _alefValueEquals(stop, other.stop) &&
           seed == other.seed &&
           presencePenalty == other.presencePenalty &&
           frequencyPenalty == other.frequencyPenalty &&
           reasoningEffort == other.reasoningEffort &&
           extraBody == other.extraBody &&
           loadEnv == other.loadEnv &&
-          headers == other.headers &&
-          providers == other.providers &&
+          _alefValueEquals(headers, other.headers) &&
+          _alefValueEquals(providers, other.providers) &&
           cache == other.cache &&
           budget == other.budget &&
           rateLimit == other.rateLimit &&
@@ -13741,7 +13763,7 @@ class LlmProviderConfig {
       name.hashCode ^
       baseUrl.hashCode ^
       authHeader.hashCode ^
-      modelPrefixes.hashCode;
+      _alefValueHash(modelPrefixes);
 
   @override
   bool operator ==(Object other) =>
@@ -13751,7 +13773,7 @@ class LlmProviderConfig {
           name == other.name &&
           baseUrl == other.baseUrl &&
           authHeader == other.authHeader &&
-          modelPrefixes == other.modelPrefixes;
+          _alefValueEquals(modelPrefixes, other.modelPrefixes);
 }
 
 /// Per-model rate limiting configuration.
@@ -13858,14 +13880,14 @@ class MapResult {
   const MapResult({this.urls = const []});
 
   @override
-  int get hashCode => urls.hashCode;
+  int get hashCode => _alefValueHash(urls);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is MapResult &&
           runtimeType == other.runtimeType &&
-          urls == other.urls;
+          _alefValueEquals(urls, other.urls);
 }
 
 /// A fenced code block extracted from Markdown.
@@ -13964,12 +13986,12 @@ class MeasureData {
   int get hashCode =>
       subtype.hashCode ^
       scaleRatio.hashCode ^
-      x.hashCode ^
-      y.hashCode ^
-      distance.hashCode ^
-      area.hashCode ^
-      angle.hashCode ^
-      slope.hashCode ^
+      _alefValueHash(x) ^
+      _alefValueHash(y) ^
+      _alefValueHash(distance) ^
+      _alefValueHash(area) ^
+      _alefValueHash(angle) ^
+      _alefValueHash(slope) ^
       origin.hashCode;
 
   @override
@@ -13979,12 +14001,12 @@ class MeasureData {
           runtimeType == other.runtimeType &&
           subtype == other.subtype &&
           scaleRatio == other.scaleRatio &&
-          x == other.x &&
-          y == other.y &&
-          distance == other.distance &&
-          area == other.area &&
-          angle == other.angle &&
-          slope == other.slope &&
+          _alefValueEquals(x, other.x) &&
+          _alefValueEquals(y, other.y) &&
+          _alefValueEquals(distance, other.distance) &&
+          _alefValueEquals(area, other.area) &&
+          _alefValueEquals(angle, other.angle) &&
+          _alefValueEquals(slope, other.slope) &&
           origin == other.origin;
 }
 
@@ -14122,8 +14144,8 @@ class Metadata {
   int get hashCode =>
       title.hashCode ^
       subject.hashCode ^
-      authors.hashCode ^
-      keywords.hashCode ^
+      _alefValueHash(authors) ^
+      _alefValueHash(keywords) ^
       language.hashCode ^
       createdAt.hashCode ^
       modifiedAt.hashCode ^
@@ -14134,13 +14156,13 @@ class Metadata {
       imagePreprocessing.hashCode ^
       extractionDurationMs.hashCode ^
       category.hashCode ^
-      tags.hashCode ^
+      _alefValueHash(tags) ^
       documentVersion.hashCode ^
       abstractText.hashCode ^
       outputFormat.hashCode ^
       ocrUsed.hashCode ^
       source.hashCode ^
-      additional.hashCode;
+      _alefValueHash(additional);
 
   @override
   bool operator ==(Object other) =>
@@ -14149,8 +14171,8 @@ class Metadata {
           runtimeType == other.runtimeType &&
           title == other.title &&
           subject == other.subject &&
-          authors == other.authors &&
-          keywords == other.keywords &&
+          _alefValueEquals(authors, other.authors) &&
+          _alefValueEquals(keywords, other.keywords) &&
           language == other.language &&
           createdAt == other.createdAt &&
           modifiedAt == other.modifiedAt &&
@@ -14161,13 +14183,13 @@ class Metadata {
           imagePreprocessing == other.imagePreprocessing &&
           extractionDurationMs == other.extractionDurationMs &&
           category == other.category &&
-          tags == other.tags &&
+          _alefValueEquals(tags, other.tags) &&
           documentVersion == other.documentVersion &&
           abstractText == other.abstractText &&
           outputFormat == other.outputFormat &&
           ocrUsed == other.ocrUsed &&
           source == other.source &&
-          additional == other.additional;
+          _alefValueEquals(additional, other.additional);
 }
 
 /// One top-level metadata field that differs between `a` and `b`.
@@ -14276,7 +14298,7 @@ class MultiVectorEmbedding {
   });
 
   @override
-  int get hashCode => numTokens.hashCode ^ dim.hashCode ^ data.hashCode;
+  int get hashCode => numTokens.hashCode ^ dim.hashCode ^ _alefValueHash(data);
 
   @override
   bool operator ==(Object other) =>
@@ -14285,7 +14307,7 @@ class MultiVectorEmbedding {
           runtimeType == other.runtimeType &&
           numTokens == other.numTokens &&
           dim == other.dim &&
-          data == other.data;
+          _alefValueEquals(data, other.data);
 }
 
 /// Input signals for multi-document boundary detection.
@@ -14299,7 +14321,7 @@ class MultidocInput {
   const MultidocInput({required this.pageCount, required this.pages});
 
   @override
-  int get hashCode => pageCount.hashCode ^ pages.hashCode;
+  int get hashCode => pageCount.hashCode ^ _alefValueHash(pages);
 
   @override
   bool operator ==(Object other) =>
@@ -14307,7 +14329,7 @@ class MultidocInput {
       other is MultidocInput &&
           runtimeType == other.runtimeType &&
           pageCount == other.pageCount &&
-          pages == other.pages;
+          _alefValueEquals(pages, other.pages);
 }
 
 /// Thresholds for multi-document boundary detection.
@@ -14401,10 +14423,10 @@ class NerConfig {
   @override
   int get hashCode =>
       backend.hashCode ^
-      categories.hashCode ^
+      _alefValueHash(categories) ^
       model.hashCode ^
       llm.hashCode ^
-      customLabels.hashCode ^
+      _alefValueHash(customLabels) ^
       acceleration.hashCode ^
       cacheDir.hashCode;
 
@@ -14414,10 +14436,10 @@ class NerConfig {
       other is NerConfig &&
           runtimeType == other.runtimeType &&
           backend == other.backend &&
-          categories == other.categories &&
+          _alefValueEquals(categories, other.categories) &&
           model == other.model &&
           llm == other.llm &&
-          customLabels == other.customLabels &&
+          _alefValueEquals(customLabels, other.customLabels) &&
           acceleration == other.acceleration &&
           cacheDir == other.cacheDir;
 }
@@ -14436,14 +14458,14 @@ enum NewlineStyle {
 /// Inclusive word-count range used to form keyword candidates.
 class NgramRange {
   /// Minimum number of words in a candidate.
-  final PlatformInt64 min;
+  final BigInt min;
 
   /// Maximum number of words in a candidate.
-  final PlatformInt64 max;
+  final BigInt max;
 
-  NgramRange({PlatformInt64? min, PlatformInt64? max})
-    : min = min ?? PlatformInt64Util.from(1),
-      max = max ?? PlatformInt64Util.from(3);
+  NgramRange({BigInt? min, BigInt? max})
+    : min = min ?? BigInt.from(1),
+      max = max ?? BigInt.from(3);
 
   @override
   int get hashCode => min.hashCode ^ max.hashCode;
@@ -14662,7 +14684,7 @@ class OcrBackendCapabilities {
   });
 
   @override
-  int get hashCode => name.hashCode ^ supportedLanguages.hashCode;
+  int get hashCode => name.hashCode ^ _alefValueHash(supportedLanguages);
 
   @override
   bool operator ==(Object other) =>
@@ -14670,7 +14692,7 @@ class OcrBackendCapabilities {
       other is OcrBackendCapabilities &&
           runtimeType == other.runtimeType &&
           name == other.name &&
-          supportedLanguages == other.supportedLanguages;
+          _alefValueEquals(supportedLanguages, other.supportedLanguages);
 }
 
 /// OCR backend types.
@@ -14899,7 +14921,7 @@ class OcrConfig {
   /// route. A multi-page read proceeds only when every page fits.
   /// On refusal, extraction retains usable local OCR or native text when available and records
   /// an `ocr_pipeline` warning. `Some(0)` disables escalation and `None` leaves it unlimited.
-  final PlatformInt64? vlmEscalationMaxPages;
+  final BigInt? vlmEscalationMaxPages;
 
   /// VLM (Vision Language Model) OCR configuration.
   ///
@@ -15033,7 +15055,7 @@ class OcrConfig {
   int get hashCode =>
       enabled.hashCode ^
       backend.hashCode ^
-      language.hashCode ^
+      _alefValueHash(language) ^
       tesseractConfig.hashCode ^
       preprocessing.hashCode ^
       outputFormat.hashCode ^
@@ -15061,7 +15083,7 @@ class OcrConfig {
           runtimeType == other.runtimeType &&
           enabled == other.enabled &&
           backend == other.backend &&
-          language == other.language &&
+          _alefValueEquals(language, other.language) &&
           tesseractConfig == other.tesseractConfig &&
           preprocessing == other.preprocessing &&
           outputFormat == other.outputFormat &&
@@ -15142,7 +15164,7 @@ class OcrElement {
       rotation.hashCode ^
       pageNumber.hashCode ^
       parentId.hashCode ^
-      backendMetadata.hashCode;
+      _alefValueHash(backendMetadata);
 
   @override
   bool operator ==(Object other) =>
@@ -15156,7 +15178,7 @@ class OcrElement {
           rotation == other.rotation &&
           pageNumber == other.pageNumber &&
           parentId == other.parentId &&
-          backendMetadata == other.backendMetadata;
+          _alefValueEquals(backendMetadata, other.backendMetadata);
 }
 
 /// Configuration for OCR element extraction.
@@ -15262,9 +15284,9 @@ class OcrExtractionResult {
   int get hashCode =>
       content.hashCode ^
       mimeType.hashCode ^
-      metadata.hashCode ^
-      tables.hashCode ^
-      ocrElements.hashCode;
+      _alefValueHash(metadata) ^
+      _alefValueHash(tables) ^
+      _alefValueHash(ocrElements);
 
   @override
   bool operator ==(Object other) =>
@@ -15273,9 +15295,9 @@ class OcrExtractionResult {
           runtimeType == other.runtimeType &&
           content == other.content &&
           mimeType == other.mimeType &&
-          metadata == other.metadata &&
-          tables == other.tables &&
-          ocrElements == other.ocrElements;
+          _alefValueEquals(metadata, other.metadata) &&
+          _alefValueEquals(tables, other.tables) &&
+          _alefValueEquals(ocrElements, other.ocrElements);
 }
 
 /// OCR processing metadata.
@@ -15481,14 +15503,14 @@ class OcrPipelineConfig {
   }) : qualityThresholds = qualityThresholds ?? OcrQualityThresholds();
 
   @override
-  int get hashCode => stages.hashCode ^ qualityThresholds.hashCode;
+  int get hashCode => _alefValueHash(stages) ^ qualityThresholds.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is OcrPipelineConfig &&
           runtimeType == other.runtimeType &&
-          stages == other.stages &&
+          _alefValueEquals(stages, other.stages) &&
           qualityThresholds == other.qualityThresholds;
 }
 
@@ -15566,7 +15588,7 @@ class OcrPipelineStage {
   int get hashCode =>
       backend.hashCode ^
       priority.hashCode ^
-      language.hashCode ^
+      _alefValueHash(language) ^
       tesseractConfig.hashCode ^
       preprocessing.hashCode ^
       paddleOcrSettings.hashCode ^
@@ -15580,7 +15602,7 @@ class OcrPipelineStage {
           runtimeType == other.runtimeType &&
           backend == other.backend &&
           priority == other.priority &&
-          language == other.language &&
+          _alefValueEquals(language, other.language) &&
           tesseractConfig == other.tesseractConfig &&
           preprocessing == other.preprocessing &&
           paddleOcrSettings == other.paddleOcrSettings &&
@@ -15618,22 +15640,22 @@ class OcrPoint {
 /// reported but retained unless destructive filtering is explicitly enabled.
 class OcrQualityThresholds {
   /// Minimum total non-whitespace characters to consider text substantive.
-  final PlatformInt64 minTotalNonWhitespace;
+  final BigInt minTotalNonWhitespace;
 
   /// Minimum non-whitespace characters per page on average.
   final double minNonWhitespacePerPage;
 
   /// Minimum character count for a word to be "meaningful".
-  final PlatformInt64 minMeaningfulWordLen;
+  final BigInt minMeaningfulWordLen;
 
   /// Minimum count of meaningful words before text is accepted.
-  final PlatformInt64 minMeaningfulWords;
+  final BigInt minMeaningfulWords;
 
   /// Minimum alphanumeric ratio (non-whitespace chars that are alphanumeric).
   final double minAlnumRatio;
 
   /// Minimum Unicode replacement characters (U+FFFD) to trigger OCR fallback.
-  final PlatformInt64 minGarbageChars;
+  final BigInt minGarbageChars;
 
   /// Maximum fraction of short (1-2 char) words before text is considered fragmented.
   final double maxFragmentedWordRatio;
@@ -15685,7 +15707,7 @@ class OcrQualityThresholds {
   /// Minimum word count before [`Self::max_ocr_output_fragmented_word_ratio`] may report a
   /// page. Short pages (a signature block, an exhibit title) are legitimately dominated by
   /// short words, so the ratio is not meaningful on them and the signal stays disabled.
-  final PlatformInt64 minWordsForOcrOutputCheck;
+  final BigInt minWordsForOcrOutputCheck;
 
   /// Maximum fraction of a Tesseract page's dictionary-checkable words that
   /// `TesseractAPI::is_valid_word` may reject before the page is treated as recognition
@@ -15758,19 +15780,19 @@ class OcrQualityThresholds {
   final double minAvgWordLength;
 
   /// Minimum word count before average word length check applies.
-  final PlatformInt64 minWordsForAvgLengthCheck;
+  final BigInt minWordsForAvgLengthCheck;
 
   /// Minimum consecutive word repetition ratio to detect column scrambling.
   final double minConsecutiveRepeatRatio;
 
   /// Minimum word count before consecutive repetition check is applied.
-  final PlatformInt64 minWordsForRepeatCheck;
+  final BigInt minWordsForRepeatCheck;
 
   /// Minimum character count for "substantive markdown" OCR skip gate.
-  final PlatformInt64 substantiveMinChars;
+  final BigInt substantiveMinChars;
 
   /// Minimum character count for "non-text content" OCR skip gate.
-  final PlatformInt64 nonTextMinChars;
+  final BigInt nonTextMinChars;
 
   /// Alphanumeric+whitespace ratio threshold for skip decisions.
   final double alnumWsRatioThreshold;
@@ -15819,26 +15841,26 @@ class OcrQualityThresholds {
   final double minReliableLanguageChunkRatio;
 
   OcrQualityThresholds({
-    PlatformInt64? minTotalNonWhitespace,
+    BigInt? minTotalNonWhitespace,
     this.minNonWhitespacePerPage = 32.0,
-    PlatformInt64? minMeaningfulWordLen,
-    PlatformInt64? minMeaningfulWords,
+    BigInt? minMeaningfulWordLen,
+    BigInt? minMeaningfulWords,
     this.minAlnumRatio = 0.3,
-    PlatformInt64? minGarbageChars,
+    BigInt? minGarbageChars,
     this.maxFragmentedWordRatio = 0.6,
     this.criticalFragmentedWordRatio = 0.8,
     this.maxOcrOutputFragmentedWordRatio = 0.35,
     this.minOcrMeanConfidence = 75.0,
-    PlatformInt64? minWordsForOcrOutputCheck,
+    BigInt? minWordsForOcrOutputCheck,
     this.maxOcrOutputDictInvalidWordRatio = 1.01,
     this.discardSuspectedOcrNoise = false,
     this.pruneSymbolNoiseLines = true,
     this.minAvgWordLength = 2.0,
-    PlatformInt64? minWordsForAvgLengthCheck,
+    BigInt? minWordsForAvgLengthCheck,
     this.minConsecutiveRepeatRatio = 0.08,
-    PlatformInt64? minWordsForRepeatCheck,
-    PlatformInt64? substantiveMinChars,
-    PlatformInt64? nonTextMinChars,
+    BigInt? minWordsForRepeatCheck,
+    BigInt? substantiveMinChars,
+    BigInt? nonTextMinChars,
     this.alnumWsRatioThreshold = 0.4,
     this.pipelineMinQuality = 0.5,
     this.minUndecodableRatio = 0.5,
@@ -15846,19 +15868,15 @@ class OcrQualityThresholds {
     this.minProvenanceFallbackRatio = 0.5,
     this.enablePlausibilityOcrRouting = true,
     this.minReliableLanguageChunkRatio = 0.1,
-  }) : minTotalNonWhitespace =
-           minTotalNonWhitespace ?? PlatformInt64Util.from(64),
-       minMeaningfulWordLen = minMeaningfulWordLen ?? PlatformInt64Util.from(4),
-       minMeaningfulWords = minMeaningfulWords ?? PlatformInt64Util.from(3),
-       minGarbageChars = minGarbageChars ?? PlatformInt64Util.from(5),
-       minWordsForOcrOutputCheck =
-           minWordsForOcrOutputCheck ?? PlatformInt64Util.from(20),
-       minWordsForAvgLengthCheck =
-           minWordsForAvgLengthCheck ?? PlatformInt64Util.from(50),
-       minWordsForRepeatCheck =
-           minWordsForRepeatCheck ?? PlatformInt64Util.from(50),
-       substantiveMinChars = substantiveMinChars ?? PlatformInt64Util.from(100),
-       nonTextMinChars = nonTextMinChars ?? PlatformInt64Util.from(20);
+  }) : minTotalNonWhitespace = minTotalNonWhitespace ?? BigInt.from(64),
+       minMeaningfulWordLen = minMeaningfulWordLen ?? BigInt.from(4),
+       minMeaningfulWords = minMeaningfulWords ?? BigInt.from(3),
+       minGarbageChars = minGarbageChars ?? BigInt.from(5),
+       minWordsForOcrOutputCheck = minWordsForOcrOutputCheck ?? BigInt.from(20),
+       minWordsForAvgLengthCheck = minWordsForAvgLengthCheck ?? BigInt.from(50),
+       minWordsForRepeatCheck = minWordsForRepeatCheck ?? BigInt.from(50),
+       substantiveMinChars = substantiveMinChars ?? BigInt.from(100),
+       nonTextMinChars = nonTextMinChars ?? BigInt.from(20);
 
   @override
   int get hashCode =>
@@ -15987,7 +16005,7 @@ class OcrTable {
 
   @override
   int get hashCode =>
-      cells.hashCode ^
+      _alefValueHash(cells) ^
       markdown.hashCode ^
       pageNumber.hashCode ^
       boundingBox.hashCode;
@@ -15997,7 +16015,7 @@ class OcrTable {
       identical(this, other) ||
       other is OcrTable &&
           runtimeType == other.runtimeType &&
-          cells == other.cells &&
+          _alefValueEquals(cells, other.cells) &&
           markdown == other.markdown &&
           pageNumber == other.pageNumber &&
           boundingBox == other.boundingBox;
@@ -16470,10 +16488,10 @@ enum PaddleOcrVlTaskKind { ocr, table, formula, chart }
 /// at valid UTF-8 character boundaries when using standard String methods (push_str, push, etc.).
 class PageBoundary {
   /// Byte offset where this page starts in the content string (UTF-8 valid boundary, inclusive)
-  final PlatformInt64 byteStart;
+  final BigInt byteStart;
 
   /// Byte offset where this page ends in the content string (UTF-8 valid boundary, exclusive)
-  final PlatformInt64 byteEnd;
+  final BigInt byteEnd;
 
   /// Page number (1-indexed)
   final PlatformInt64 pageNumber;
@@ -16510,7 +16528,7 @@ class PageClassification {
   const PageClassification({required this.pageNumber, required this.labels});
 
   @override
-  int get hashCode => pageNumber.hashCode ^ labels.hashCode;
+  int get hashCode => pageNumber.hashCode ^ _alefValueHash(labels);
 
   @override
   bool operator ==(Object other) =>
@@ -16518,7 +16536,7 @@ class PageClassification {
       other is PageClassification &&
           runtimeType == other.runtimeType &&
           pageNumber == other.pageNumber &&
-          labels == other.labels;
+          _alefValueEquals(labels, other.labels);
 }
 
 /// Configuration for the page-classification post-processor.
@@ -16538,7 +16556,7 @@ class PageClassificationConfig {
   /// Maximum pages classified per document, one LLM call each. The first non-empty pages are
   /// classified and a `page_classification` warning records the rest. `None` is unlimited;
   /// `Some(0)` is rejected.
-  final PlatformInt64? maxPages;
+  final BigInt? maxPages;
 
   /// LLM configuration used for classification.
   final LlmConfig llm;
@@ -16554,7 +16572,7 @@ class PageClassificationConfig {
   @override
   int get hashCode =>
       promptTemplate.hashCode ^
-      labels.hashCode ^
+      _alefValueHash(labels) ^
       multiLabel.hashCode ^
       maxPages.hashCode ^
       llm.hashCode;
@@ -16565,7 +16583,7 @@ class PageClassificationConfig {
       other is PageClassificationConfig &&
           runtimeType == other.runtimeType &&
           promptTemplate == other.promptTemplate &&
-          labels == other.labels &&
+          _alefValueEquals(labels, other.labels) &&
           multiLabel == other.multiLabel &&
           maxPages == other.maxPages &&
           llm == other.llm;
@@ -16742,19 +16760,19 @@ class PageContent {
   int get hashCode =>
       pageNumber.hashCode ^
       content.hashCode ^
-      tables.hashCode ^
-      imageIndices.hashCode ^
+      _alefValueHash(tables) ^
+      _alefValueHash(imageIndices) ^
       imagePreprocessing.hashCode ^
       hierarchy.hashCode ^
       isBlank.hashCode ^
-      layoutRegions.hashCode ^
+      _alefValueHash(layoutRegions) ^
       speakerNotes.hashCode ^
       sectionName.hashCode ^
       sheetName.hashCode ^
       ocrConfidence.hashCode ^
       nativeContent.hashCode ^
       geometry.hashCode ^
-      viewports.hashCode;
+      _alefValueHash(viewports);
 
   @override
   bool operator ==(Object other) =>
@@ -16763,19 +16781,19 @@ class PageContent {
           runtimeType == other.runtimeType &&
           pageNumber == other.pageNumber &&
           content == other.content &&
-          tables == other.tables &&
-          imageIndices == other.imageIndices &&
+          _alefValueEquals(tables, other.tables) &&
+          _alefValueEquals(imageIndices, other.imageIndices) &&
           imagePreprocessing == other.imagePreprocessing &&
           hierarchy == other.hierarchy &&
           isBlank == other.isBlank &&
-          layoutRegions == other.layoutRegions &&
+          _alefValueEquals(layoutRegions, other.layoutRegions) &&
           speakerNotes == other.speakerNotes &&
           sectionName == other.sectionName &&
           sheetName == other.sheetName &&
           ocrConfidence == other.ocrConfidence &&
           nativeContent == other.nativeContent &&
           geometry == other.geometry &&
-          viewports == other.viewports;
+          _alefValueEquals(viewports, other.viewports);
 }
 
 /// Page-level geometric deformation predicted by a layout model.
@@ -16878,15 +16896,15 @@ class PageGeometry {
   const PageGeometry({this.paths = const [], this.regions = const []});
 
   @override
-  int get hashCode => paths.hashCode ^ regions.hashCode;
+  int get hashCode => _alefValueHash(paths) ^ _alefValueHash(regions);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is PageGeometry &&
           runtimeType == other.runtimeType &&
-          paths == other.paths &&
-          regions == other.regions;
+          _alefValueEquals(paths, other.paths) &&
+          _alefValueEquals(regions, other.regions);
 }
 
 /// Page hierarchy structure containing heading levels and block information.
@@ -16903,7 +16921,7 @@ class PageHierarchy {
   const PageHierarchy({required this.blockCount, this.blocks = const []});
 
   @override
-  int get hashCode => blockCount.hashCode ^ blocks.hashCode;
+  int get hashCode => blockCount.hashCode ^ _alefValueHash(blocks);
 
   @override
   bool operator ==(Object other) =>
@@ -16911,7 +16929,7 @@ class PageHierarchy {
       other is PageHierarchy &&
           runtimeType == other.runtimeType &&
           blockCount == other.blockCount &&
-          blocks == other.blocks;
+          _alefValueEquals(blocks, other.blocks);
 }
 
 class PageInfo {
@@ -17198,8 +17216,8 @@ class PageStructure {
   int get hashCode =>
       totalCount.hashCode ^
       unitType.hashCode ^
-      boundaries.hashCode ^
-      pages.hashCode;
+      _alefValueHash(boundaries) ^
+      _alefValueHash(pages);
 
   @override
   bool operator ==(Object other) =>
@@ -17208,8 +17226,8 @@ class PageStructure {
           runtimeType == other.runtimeType &&
           totalCount == other.totalCount &&
           unitType == other.unitType &&
-          boundaries == other.boundaries &&
-          pages == other.pages;
+          _alefValueEquals(boundaries, other.boundaries) &&
+          _alefValueEquals(pages, other.pages);
 }
 
 /// Type of paginated unit in a document.
@@ -17292,10 +17310,10 @@ class ParsedScale {
 /// One detected PII span in the input text.
 class PatternMatch {
   /// Inclusive byte-offset start of the match in the source text.
-  final PlatformInt64 start;
+  final BigInt start;
 
   /// Exclusive byte-offset end of the match.
-  final PlatformInt64 end;
+  final BigInt end;
 
   /// Category the match belongs to.
   final PiiCategory category;
@@ -17427,10 +17445,10 @@ class PdfAnnotation {
       modified.hashCode ^
       color.hashCode ^
       subject.hashCode ^
-      quadPoints.hashCode ^
+      _alefValueHash(quadPoints) ^
       markedText.hashCode ^
-      vertices.hashCode ^
-      inkList.hashCode ^
+      _alefValueHash(vertices) ^
+      _alefValueHash(inkList) ^
       measure.hashCode;
 
   @override
@@ -17446,10 +17464,10 @@ class PdfAnnotation {
           modified == other.modified &&
           color == other.color &&
           subject == other.subject &&
-          quadPoints == other.quadPoints &&
+          _alefValueEquals(quadPoints, other.quadPoints) &&
           markedText == other.markedText &&
-          vertices == other.vertices &&
-          inkList == other.inkList &&
+          _alefValueEquals(vertices, other.vertices) &&
+          _alefValueEquals(inkList, other.inkList) &&
           measure == other.measure;
 }
 
@@ -17707,7 +17725,7 @@ class PdfConfig {
   int get hashCode =>
       extractImages.hashCode ^
       extractTables.hashCode ^
-      passwords.hashCode ^
+      _alefValueHash(passwords) ^
       extractMetadata.hashCode ^
       hierarchy.hashCode ^
       extractAnnotations.hashCode ^
@@ -17730,7 +17748,7 @@ class PdfConfig {
           runtimeType == other.runtimeType &&
           extractImages == other.extractImages &&
           extractTables == other.extractTables &&
-          passwords == other.passwords &&
+          _alefValueEquals(passwords, other.passwords) &&
           extractMetadata == other.extractMetadata &&
           hierarchy == other.hierarchy &&
           extractAnnotations == other.extractAnnotations &&
@@ -17927,11 +17945,11 @@ class PdfMetadata {
       height.hashCode ^
       pageCount.hashCode ^
       scannedConfidence.hashCode ^
-      scannedPages.hashCode ^
-      fabricatedTextPages.hashCode ^
-      implausibleTextPages.hashCode ^
-      layoutGatedPages.hashCode ^
-      layoutGateReasons.hashCode;
+      _alefValueHash(scannedPages) ^
+      _alefValueHash(fabricatedTextPages) ^
+      _alefValueHash(implausibleTextPages) ^
+      _alefValueHash(layoutGatedPages) ^
+      _alefValueHash(layoutGateReasons);
 
   @override
   bool operator ==(Object other) =>
@@ -17945,11 +17963,11 @@ class PdfMetadata {
           height == other.height &&
           pageCount == other.pageCount &&
           scannedConfidence == other.scannedConfidence &&
-          scannedPages == other.scannedPages &&
-          fabricatedTextPages == other.fabricatedTextPages &&
-          implausibleTextPages == other.implausibleTextPages &&
-          layoutGatedPages == other.layoutGatedPages &&
-          layoutGateReasons == other.layoutGateReasons;
+          _alefValueEquals(scannedPages, other.scannedPages) &&
+          _alefValueEquals(fabricatedTextPages, other.fabricatedTextPages) &&
+          _alefValueEquals(implausibleTextPages, other.implausibleTextPages) &&
+          _alefValueEquals(layoutGatedPages, other.layoutGatedPages) &&
+          _alefValueEquals(layoutGateReasons, other.layoutGateReasons);
 }
 
 /// One PDF page's raw MediaBox coordinate frame (GH#1653 + GH#1654).
@@ -18112,14 +18130,14 @@ sealed class PiiCategory with _$PiiCategory {
 /// including DPI normalization, resizing, and resampling.
 class PixelDimensions {
   /// Width in pixels.
-  final PlatformInt64 width;
+  final BigInt width;
 
   /// Height in pixels.
-  final PlatformInt64 height;
+  final BigInt height;
 
-  PixelDimensions({PlatformInt64? width, PlatformInt64? height})
-    : width = width ?? PlatformInt64Util.from(0),
-      height = height ?? PlatformInt64Util.from(0);
+  PixelDimensions({BigInt? width, BigInt? height})
+    : width = width ?? BigInt.zero,
+      height = height ?? BigInt.zero;
 
   @override
   int get hashCode => width.hashCode ^ height.hashCode;
@@ -18161,14 +18179,17 @@ class PlanRegion {
 
   @override
   int get hashCode =>
-      polygon.hashCode ^ area.hashCode ^ boundingBox.hashCode ^ text.hashCode;
+      _alefValueHash(polygon) ^
+      area.hashCode ^
+      boundingBox.hashCode ^
+      text.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is PlanRegion &&
           runtimeType == other.runtimeType &&
-          polygon == other.polygon &&
+          _alefValueEquals(polygon, other.polygon) &&
           area == other.area &&
           boundingBox == other.boundingBox &&
           text == other.text;
@@ -18190,14 +18211,14 @@ class PlanRegionConfig {
 
   /// Maximum line segments considered on one page. A denser sheet is skipped
   /// rather than allowed to dominate the extraction. Default `20_000`.
-  final PlatformInt64 maxSegments;
+  final BigInt maxSegments;
 
   PlanRegionConfig({
     this.enabled = false,
     this.snapTolerance = 0.5,
     this.gapTolerance = 24.0,
-    PlatformInt64? maxSegments,
-  }) : maxSegments = maxSegments ?? PlatformInt64Util.from(20000);
+    BigInt? maxSegments,
+  }) : maxSegments = maxSegments ?? BigInt.from(20000);
 
   @override
   int get hashCode =>
@@ -18271,38 +18292,38 @@ class PolygonAnnotationInput {
 
   @override
   int get hashCode =>
-      vertices.hashCode ^
+      _alefValueHash(vertices) ^
       rect.hashCode ^
       contents.hashCode ^
       subject.hashCode ^
       measure.hashCode ^
-      color.hashCode;
+      _alefValueHash(color);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is PolygonAnnotationInput &&
           runtimeType == other.runtimeType &&
-          vertices == other.vertices &&
+          _alefValueEquals(vertices, other.vertices) &&
           rect == other.rect &&
           contents == other.contents &&
           subject == other.subject &&
           measure == other.measure &&
-          color == other.color;
+          _alefValueEquals(color, other.color);
 }
 
 /// A Polygon annotation and the zero-based page it is appended to.
 class PolygonAnnotationPlacement {
   /// Zero-based page index.
-  final PlatformInt64 pageIndex;
+  final BigInt pageIndex;
 
   /// Annotation to append to that page.
   final PolygonAnnotationInput annotation;
 
   PolygonAnnotationPlacement({
-    PlatformInt64? pageIndex,
+    BigInt? pageIndex,
     this.annotation = const PolygonAnnotationInput(),
-  }) : pageIndex = pageIndex ?? PlatformInt64Util.from(0);
+  }) : pageIndex = pageIndex ?? BigInt.zero;
 
   @override
   int get hashCode => pageIndex.hashCode ^ annotation.hashCode;
@@ -18336,8 +18357,8 @@ class PostProcessorConfig {
   @override
   int get hashCode =>
       enabled.hashCode ^
-      enabledProcessors.hashCode ^
-      disabledProcessors.hashCode;
+      _alefValueHash(enabledProcessors) ^
+      _alefValueHash(disabledProcessors);
 
   @override
   bool operator ==(Object other) =>
@@ -18345,8 +18366,8 @@ class PostProcessorConfig {
       other is PostProcessorConfig &&
           runtimeType == other.runtimeType &&
           enabled == other.enabled &&
-          enabledProcessors == other.enabledProcessors &&
-          disabledProcessors == other.disabledProcessors;
+          _alefValueEquals(enabledProcessors, other.enabledProcessors) &&
+          _alefValueEquals(disabledProcessors, other.disabledProcessors);
 }
 
 /// Application properties from docProps/app.xml for PPTX
@@ -18432,7 +18453,7 @@ class PptxAppProperties {
       hiddenSlides.hashCode ^
       multimediaClips.hashCode ^
       presentationFormat.hashCode ^
-      slideTitles.hashCode;
+      _alefValueHash(slideTitles);
 
   @override
   bool operator ==(Object other) =>
@@ -18453,7 +18474,7 @@ class PptxAppProperties {
           hiddenSlides == other.hiddenSlides &&
           multimediaClips == other.multimediaClips &&
           presentationFormat == other.presentationFormat &&
-          slideTitles == other.slideTitles;
+          _alefValueEquals(slideTitles, other.slideTitles);
 }
 
 /// PowerPoint presentation metadata.
@@ -18482,7 +18503,7 @@ class PptxMetadata {
   @override
   int get hashCode =>
       slideCount.hashCode ^
-      slideNames.hashCode ^
+      _alefValueHash(slideNames) ^
       imageCount.hashCode ^
       tableCount.hashCode;
 
@@ -18492,7 +18513,7 @@ class PptxMetadata {
       other is PptxMetadata &&
           runtimeType == other.runtimeType &&
           slideCount == other.slideCount &&
-          slideNames == other.slideNames &&
+          _alefValueEquals(slideNames, other.slideNames) &&
           imageCount == other.imageCount &&
           tableCount == other.tableCount;
 }
@@ -18727,10 +18748,10 @@ enum PSMMode {
 /// Outlook PST archive metadata.
 class PstMetadata {
   /// Total number of email messages found in the PST archive.
-  final PlatformInt64 messageCount;
+  final BigInt messageCount;
 
-  PstMetadata({PlatformInt64? messageCount})
-    : messageCount = messageCount ?? PlatformInt64Util.from(0);
+  PstMetadata({BigInt? messageCount})
+    : messageCount = messageCount ?? BigInt.zero;
 
   @override
   int get hashCode => messageCount.hashCode;
@@ -18812,14 +18833,14 @@ class QrCode {
 /// RAKE-specific parameters.
 class RakeParams {
   /// Minimum word length to consider (default: 1).
-  final PlatformInt64 minWordLength;
+  final BigInt minWordLength;
 
   /// Maximum words in a keyword phrase (default: 3).
-  final PlatformInt64 maxWordsPerPhrase;
+  final BigInt maxWordsPerPhrase;
 
-  RakeParams({PlatformInt64? minWordLength, PlatformInt64? maxWordsPerPhrase})
-    : minWordLength = minWordLength ?? PlatformInt64Util.from(1),
-      maxWordsPerPhrase = maxWordsPerPhrase ?? PlatformInt64Util.from(3);
+  RakeParams({BigInt? minWordLength, BigInt? maxWordsPerPhrase})
+    : minWordLength = minWordLength ?? BigInt.from(1),
+      maxWordsPerPhrase = maxWordsPerPhrase ?? BigInt.from(3);
 
   @override
   int get hashCode => minWordLength.hashCode ^ maxWordsPerPhrase.hashCode;
@@ -18857,7 +18878,7 @@ class RecognizedTable {
 
   @override
   int get hashCode =>
-      detectionBbox.hashCode ^ cells.hashCode ^ markdown.hashCode;
+      detectionBbox.hashCode ^ _alefValueHash(cells) ^ markdown.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -18865,7 +18886,7 @@ class RecognizedTable {
       other is RecognizedTable &&
           runtimeType == other.runtimeType &&
           detectionBbox == other.detectionBbox &&
-          cells == other.cells &&
+          _alefValueEquals(cells, other.cells) &&
           markdown == other.markdown;
 }
 
@@ -18954,34 +18975,34 @@ class RedactionConfig {
 
   @override
   int get hashCode =>
-      categories.hashCode ^
+      _alefValueHash(categories) ^
       strategy.hashCode ^
       ner.hashCode ^
       preserveOffsets.hashCode ^
-      customTerms.hashCode ^
-      customPatterns.hashCode ^
-      findings.hashCode ^
+      _alefValueHash(customTerms) ^
+      _alefValueHash(customPatterns) ^
+      _alefValueHash(findings) ^
       minScore.hashCode ^
       findingsPath.hashCode ^
       findingsOffsetEncoding.hashCode ^
-      countries.hashCode;
+      _alefValueHash(countries);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is RedactionConfig &&
           runtimeType == other.runtimeType &&
-          categories == other.categories &&
+          _alefValueEquals(categories, other.categories) &&
           strategy == other.strategy &&
           ner == other.ner &&
           preserveOffsets == other.preserveOffsets &&
-          customTerms == other.customTerms &&
-          customPatterns == other.customPatterns &&
-          findings == other.findings &&
+          _alefValueEquals(customTerms, other.customTerms) &&
+          _alefValueEquals(customPatterns, other.customPatterns) &&
+          _alefValueEquals(findings, other.findings) &&
           minScore == other.minScore &&
           findingsPath == other.findingsPath &&
           findingsOffsetEncoding == other.findingsOffsetEncoding &&
-          countries == other.countries;
+          _alefValueEquals(countries, other.countries);
 }
 
 /// One redaction event: which span was rewritten, why, and with what.
@@ -19119,14 +19140,14 @@ class RedactionReport {
   const RedactionReport({required this.findings, required this.totalRedacted});
 
   @override
-  int get hashCode => findings.hashCode ^ totalRedacted.hashCode;
+  int get hashCode => _alefValueHash(findings) ^ totalRedacted.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is RedactionReport &&
           runtimeType == other.runtimeType &&
-          findings == other.findings &&
+          _alefValueEquals(findings, other.findings) &&
           totalRedacted == other.totalRedacted;
 }
 
@@ -19284,7 +19305,7 @@ class RendererCapabilities {
 /// (e.g. IDs, paths) can be reordered without passing them through the reranker.
 class RerankedDocument {
   /// Position of this document in the original input `documents` slice.
-  final PlatformInt64 index;
+  final BigInt index;
 
   /// Relevance score in `[0, 1]`. Higher means more relevant to the query.
   final double score;
@@ -19322,10 +19343,10 @@ class RerankerConfig {
   /// Return at most this many documents. `None` returns all.
   ///
   /// Applied after sorting by score, so the highest-scoring documents are kept.
-  final PlatformInt64? topK;
+  final BigInt? topK;
 
   /// Batch size for local ONNX cross-encoder inference.
-  final PlatformInt64 batchSize;
+  final BigInt batchSize;
 
   /// Show model download progress (local ONNX path only).
   ///
@@ -19364,13 +19385,13 @@ class RerankerConfig {
   RerankerConfig({
     RerankerModelType? model,
     this.topK = null,
-    PlatformInt64? batchSize,
+    BigInt? batchSize,
     this.showDownloadProgress = false,
     this.cacheDir = null,
     this.acceleration = null,
     BigInt? rerankTimeoutSecs,
   }) : model = model ?? alefDefaultRerankerConfig().model,
-       batchSize = batchSize ?? PlatformInt64Util.from(32),
+       batchSize = batchSize ?? BigInt.from(32),
        rerankTimeoutSecs = rerankTimeoutSecs ?? BigInt.from(60);
 
   @override
@@ -19513,37 +19534,37 @@ sealed class RevisionAnchor with _$RevisionAnchor {
   /// Body paragraph, identified by its zero-based index in the document flow.
   const factory RevisionAnchor.paragraph({
     /// Zero-based index of the paragraph in document order.
-    required PlatformInt64 index,
+    required BigInt index,
   }) = RevisionAnchor_Paragraph;
 
   /// Cell inside a table.
   const factory RevisionAnchor.tableCell({
     /// Zero-based row index within the table.
-    required PlatformInt64 row,
+    required BigInt row,
 
     /// Zero-based column index within the table.
-    required PlatformInt64 col,
+    required BigInt col,
 
     /// Zero-based index of the table in document order.
-    required PlatformInt64 tableIndex,
+    required BigInt tableIndex,
   }) = RevisionAnchor_TableCell;
 
   /// Page, identified by its zero-based index.
   const factory RevisionAnchor.page({
     /// Zero-based page index.
-    required PlatformInt64 index,
+    required BigInt index,
   }) = RevisionAnchor_Page;
 
   /// Presentation slide, identified by its zero-based index.
   const factory RevisionAnchor.slide({
     /// Zero-based slide index.
-    required PlatformInt64 index,
+    required BigInt index,
   }) = RevisionAnchor_Slide;
 
   /// Spreadsheet cell or range, identified by sheet index and optional name.
   const factory RevisionAnchor.sheet({
     /// Zero-based sheet index.
-    required PlatformInt64 index,
+    required BigInt index,
 
     /// Sheet display name when available.
     String? name,
@@ -19574,16 +19595,18 @@ class RevisionDelta {
 
   @override
   int get hashCode =>
-      content.hashCode ^ tableChanges.hashCode ^ propertyChanges.hashCode;
+      _alefValueHash(content) ^
+      _alefValueHash(tableChanges) ^
+      _alefValueHash(propertyChanges);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is RevisionDelta &&
           runtimeType == other.runtimeType &&
-          content == other.content &&
-          tableChanges == other.tableChanges &&
-          propertyChanges == other.propertyChanges;
+          _alefValueEquals(content, other.content) &&
+          _alefValueEquals(tableChanges, other.tableChanges) &&
+          _alefValueEquals(propertyChanges, other.propertyChanges);
 }
 
 /// Semantic classification of a tracked change.
@@ -19622,23 +19645,23 @@ enum SchemaCompliance {
 /// while still supporting legitimate documents.
 class SecurityLimits {
   /// Maximum uncompressed size for archives (500 MB)
-  final PlatformInt64 maxArchiveSize;
+  final BigInt maxArchiveSize;
 
   /// Maximum compression ratio before flagging as potential bomb (100:1)
-  final PlatformInt64 maxCompressionRatio;
+  final BigInt maxCompressionRatio;
 
   /// Maximum number of files in archive (10,000)
-  final PlatformInt64 maxFilesInArchive;
+  final BigInt maxFilesInArchive;
 
   /// Maximum nesting depth for structures (1024)
-  final PlatformInt64 maxNestingDepth;
+  final BigInt maxNestingDepth;
 
   /// Maximum length of any single XML entity / attribute / token (1 MiB).
   /// This is a per-token cap, NOT a total cap — billion-laughs class
   /// attacks where a single entity expands to hundreds of MB are caught
   /// here, while normal long text content (a paragraph, a CDATA block) is
   /// caught by `max_content_size` instead.
-  final PlatformInt64 maxEntityLength;
+  final BigInt maxEntityLength;
 
   /// Maximum string growth and decoded image allocation per operation (100 MB).
   ///
@@ -19648,16 +19671,16 @@ class SecurityLimits {
   ///
   /// Images embedded in a PDF share one budget per document: 1 GiB while this limit holds its
   /// default, and the limit itself once it is set to any other value.
-  final PlatformInt64 maxContentSize;
+  final BigInt maxContentSize;
 
   /// Maximum iterations per operation.
   ///
   /// For external redaction findings, this may lower but cannot raise the
   /// fixed 10,000-finding ceiling.
-  final PlatformInt64 maxIterations;
+  final BigInt maxIterations;
 
   /// Maximum XML depth (1024 levels)
-  final PlatformInt64 maxXmlDepth;
+  final BigInt maxXmlDepth;
 
   /// Maximum aggregate table cells per document (100,000).
   ///
@@ -19674,7 +19697,7 @@ class SecurityLimits {
   /// with a warning, an attachment whose tables no longer fit beside the ones
   /// already in the message. Tables found on PDF pages or in images are not
   /// counted.
-  final PlatformInt64 maxTableCells;
+  final BigInt maxTableCells;
 
   /// Maximum number of pages (or slides, or frames) in a single document.
   /// `None` means unlimited.
@@ -19692,17 +19715,15 @@ class SecurityLimits {
   /// PPTX (`extraction::pptx`, slide count from the archive's slide parts),
   /// Keynote (`extractors::iwork::keynote`, slide count from `Index/Slide-*.iwa`
   /// entry names), ODP (`extractors::odp`, `draw:page` count in `content.xml`),
-  /// OneNote sections (`extractors::onenote`, every page the section lists,
-  /// including deleted pages and conflict copies), and multi-frame TIFF images
-  /// built with the `ocr` feature (`extractors::image`, frame count via the
-  /// `tiff` crate). Not enforced for any other format, including DOCX, ODT, XLSX,
-  /// legacy PPT/DOC, Pages/Numbers, and TIFF images when the `ocr` feature is
-  /// disabled: those formats either have no fixed "page" the crate can count
-  /// without doing the expensive work itself (DOCX/ODT page count is a layout
-  /// outcome, not a stored value), or have no per-page pipeline to gate at all.
-  /// Setting `max_pages` on a document of an unenforced format is silently a
-  /// no-op, not a guarantee.
-  final PlatformInt64? maxPages;
+  /// and multi-frame TIFF images built with the `ocr` feature
+  /// (`extractors::image`, frame count via the `tiff` crate). Not enforced for
+  /// any other format, including DOCX, ODT, XLSX, legacy PPT/DOC, Pages/Numbers,
+  /// and TIFF images when the `ocr` feature is disabled: those formats either
+  /// have no fixed "page" the crate can count without doing the expensive work
+  /// itself (DOCX/ODT page count is a layout outcome, not a stored value), or
+  /// have no per-page pipeline to gate at all. Setting `max_pages` on a
+  /// document of an unenforced format is silently a no-op, not a guarantee.
+  final BigInt? maxPages;
 
   /// Maximum approximate count of markup tags in HTML input (1,000,000).
   ///
@@ -19712,30 +19733,30 @@ class SecurityLimits {
   /// included, and fail the same way. An EML or MSG HTML body over it is never parsed: its text
   /// comes from tag stripping (with a warning) or the plain-text body. PST bodies use the
   /// default. Conversion memory grows with the element count (about 0.9 KB each).
-  final PlatformInt64 maxHtmlElements;
+  final BigInt maxHtmlElements;
 
   SecurityLimits({
-    PlatformInt64? maxArchiveSize,
-    PlatformInt64? maxCompressionRatio,
-    PlatformInt64? maxFilesInArchive,
-    PlatformInt64? maxNestingDepth,
-    PlatformInt64? maxEntityLength,
-    PlatformInt64? maxContentSize,
-    PlatformInt64? maxIterations,
-    PlatformInt64? maxXmlDepth,
-    PlatformInt64? maxTableCells,
+    BigInt? maxArchiveSize,
+    BigInt? maxCompressionRatio,
+    BigInt? maxFilesInArchive,
+    BigInt? maxNestingDepth,
+    BigInt? maxEntityLength,
+    BigInt? maxContentSize,
+    BigInt? maxIterations,
+    BigInt? maxXmlDepth,
+    BigInt? maxTableCells,
     this.maxPages = null,
-    PlatformInt64? maxHtmlElements,
-  }) : maxArchiveSize = maxArchiveSize ?? PlatformInt64Util.from(524288000),
-       maxCompressionRatio = maxCompressionRatio ?? PlatformInt64Util.from(100),
-       maxFilesInArchive = maxFilesInArchive ?? PlatformInt64Util.from(10000),
-       maxNestingDepth = maxNestingDepth ?? PlatformInt64Util.from(1024),
-       maxEntityLength = maxEntityLength ?? PlatformInt64Util.from(1048576),
-       maxContentSize = maxContentSize ?? PlatformInt64Util.from(104857600),
-       maxIterations = maxIterations ?? PlatformInt64Util.from(10000000),
-       maxXmlDepth = maxXmlDepth ?? PlatformInt64Util.from(1024),
-       maxTableCells = maxTableCells ?? PlatformInt64Util.from(100000),
-       maxHtmlElements = maxHtmlElements ?? PlatformInt64Util.from(1000000);
+    BigInt? maxHtmlElements,
+  }) : maxArchiveSize = maxArchiveSize ?? BigInt.from(524288000),
+       maxCompressionRatio = maxCompressionRatio ?? BigInt.from(100),
+       maxFilesInArchive = maxFilesInArchive ?? BigInt.from(10000),
+       maxNestingDepth = maxNestingDepth ?? BigInt.from(1024),
+       maxEntityLength = maxEntityLength ?? BigInt.from(1048576),
+       maxContentSize = maxContentSize ?? BigInt.from(104857600),
+       maxIterations = maxIterations ?? BigInt.from(10000000),
+       maxXmlDepth = maxXmlDepth ?? BigInt.from(1024),
+       maxTableCells = maxTableCells ?? BigInt.from(100000),
+       maxHtmlElements = maxHtmlElements ?? BigInt.from(1000000);
 
   @override
   int get hashCode =>
@@ -19804,20 +19825,20 @@ class ServerConfig {
   final List<String> corsOrigins;
 
   /// Maximum size of request body in bytes (default: 100 MB)
-  final PlatformInt64 maxRequestBodyBytes;
+  final BigInt maxRequestBodyBytes;
 
   /// Maximum size of multipart fields in bytes (default: 100 MB)
-  final PlatformInt64 maxMultipartFieldBytes;
+  final BigInt maxMultipartFieldBytes;
 
   /// Longest time, in seconds, an async API job may run (default: 600, 10 minutes).
   ///
   /// A shorter `extraction_timeout_secs` in the effective config applies instead; a longer
   /// one, or `0`, is replaced by this value. Must be greater than 0.
   final BigInt jobTimeoutSecs;
-  final Int64List? alefCarriedMaxConcurrentRequests;
+  final Uint64List? alefCarriedMaxConcurrentRequests;
   final BigInt? alefCarriedRequestTimeoutSecs;
-  final PlatformInt64? alefCarriedMaxInputsPerRequest;
-  final PlatformInt64? alefCarriedMaxQueuedJobBytes;
+  final BigInt? alefCarriedMaxInputsPerRequest;
+  final BigInt? alefCarriedMaxQueuedJobBytes;
   final List<String>? alefCarriedWarm;
   final bool? alefCarriedAllowLocalUriInputs;
   final bool? alefCarriedAllowUnauthenticated;
@@ -19829,8 +19850,8 @@ class ServerConfig {
     this.host = "127.0.0.1",
     PlatformInt64? port,
     this.corsOrigins = const [],
-    PlatformInt64? maxRequestBodyBytes,
-    PlatformInt64? maxMultipartFieldBytes,
+    BigInt? maxRequestBodyBytes,
+    BigInt? maxMultipartFieldBytes,
     BigInt? jobTimeoutSecs,
     this.alefCarriedMaxConcurrentRequests = null,
     this.alefCarriedRequestTimeoutSecs = null,
@@ -19843,30 +19864,29 @@ class ServerConfig {
     this.alefCarriedApiToken = null,
     this.alefCarriedAdminToken = null,
   }) : port = port ?? PlatformInt64Util.from(8000),
-       maxRequestBodyBytes =
-           maxRequestBodyBytes ?? PlatformInt64Util.from(104857600),
+       maxRequestBodyBytes = maxRequestBodyBytes ?? BigInt.from(104857600),
        maxMultipartFieldBytes =
-           maxMultipartFieldBytes ?? PlatformInt64Util.from(104857600),
+           maxMultipartFieldBytes ?? BigInt.from(104857600),
        jobTimeoutSecs = jobTimeoutSecs ?? BigInt.from(600);
 
   @override
   int get hashCode =>
       host.hashCode ^
       port.hashCode ^
-      corsOrigins.hashCode ^
+      _alefValueHash(corsOrigins) ^
       maxRequestBodyBytes.hashCode ^
       maxMultipartFieldBytes.hashCode ^
       jobTimeoutSecs.hashCode ^
-      alefCarriedMaxConcurrentRequests.hashCode ^
+      _alefValueHash(alefCarriedMaxConcurrentRequests) ^
       alefCarriedRequestTimeoutSecs.hashCode ^
       alefCarriedMaxInputsPerRequest.hashCode ^
       alefCarriedMaxQueuedJobBytes.hashCode ^
-      alefCarriedWarm.hashCode ^
+      _alefValueHash(alefCarriedWarm) ^
       alefCarriedAllowLocalUriInputs.hashCode ^
       alefCarriedAllowUnauthenticated.hashCode ^
       alefCarriedAllowCallerLlmEnvCredentials.hashCode ^
-      alefCarriedApiToken.hashCode ^
-      alefCarriedAdminToken.hashCode;
+      _alefValueHash(alefCarriedApiToken) ^
+      _alefValueHash(alefCarriedAdminToken);
 
   @override
   bool operator ==(Object other) =>
@@ -19875,26 +19895,28 @@ class ServerConfig {
           runtimeType == other.runtimeType &&
           host == other.host &&
           port == other.port &&
-          corsOrigins == other.corsOrigins &&
+          _alefValueEquals(corsOrigins, other.corsOrigins) &&
           maxRequestBodyBytes == other.maxRequestBodyBytes &&
           maxMultipartFieldBytes == other.maxMultipartFieldBytes &&
           jobTimeoutSecs == other.jobTimeoutSecs &&
-          alefCarriedMaxConcurrentRequests ==
-              other.alefCarriedMaxConcurrentRequests &&
+          _alefValueEquals(
+            alefCarriedMaxConcurrentRequests,
+            other.alefCarriedMaxConcurrentRequests,
+          ) &&
           alefCarriedRequestTimeoutSecs ==
               other.alefCarriedRequestTimeoutSecs &&
           alefCarriedMaxInputsPerRequest ==
               other.alefCarriedMaxInputsPerRequest &&
           alefCarriedMaxQueuedJobBytes == other.alefCarriedMaxQueuedJobBytes &&
-          alefCarriedWarm == other.alefCarriedWarm &&
+          _alefValueEquals(alefCarriedWarm, other.alefCarriedWarm) &&
           alefCarriedAllowLocalUriInputs ==
               other.alefCarriedAllowLocalUriInputs &&
           alefCarriedAllowUnauthenticated ==
               other.alefCarriedAllowUnauthenticated &&
           alefCarriedAllowCallerLlmEnvCredentials ==
               other.alefCarriedAllowCallerLlmEnvCredentials &&
-          alefCarriedApiToken == other.alefCarriedApiToken &&
-          alefCarriedAdminToken == other.alefCarriedAdminToken;
+          _alefValueEquals(alefCarriedApiToken, other.alefCarriedApiToken) &&
+          _alefValueEquals(alefCarriedAdminToken, other.alefCarriedAdminToken);
 }
 
 /// Attribute table of a shapefile layer.
@@ -19917,7 +19939,9 @@ class ShapefileAttributes {
 
   @override
   int get hashCode =>
-      recordCount.hashCode ^ deletedRecordCount.hashCode ^ fields.hashCode;
+      recordCount.hashCode ^
+      deletedRecordCount.hashCode ^
+      _alefValueHash(fields);
 
   @override
   bool operator ==(Object other) =>
@@ -19926,7 +19950,7 @@ class ShapefileAttributes {
           runtimeType == other.runtimeType &&
           recordCount == other.recordCount &&
           deletedRecordCount == other.deletedRecordCount &&
-          fields == other.fields;
+          _alefValueEquals(fields, other.fields);
 }
 
 /// Extent declared in a shapefile header.
@@ -19951,17 +19975,21 @@ class ShapefileBounds {
   });
 
   @override
-  int get hashCode => x.hashCode ^ y.hashCode ^ z.hashCode ^ m.hashCode;
+  int get hashCode =>
+      _alefValueHash(x) ^
+      _alefValueHash(y) ^
+      _alefValueHash(z) ^
+      _alefValueHash(m);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ShapefileBounds &&
           runtimeType == other.runtimeType &&
-          x == other.x &&
-          y == other.y &&
-          z == other.z &&
-          m == other.m;
+          _alefValueEquals(x, other.x) &&
+          _alefValueEquals(y, other.y) &&
+          _alefValueEquals(z, other.z) &&
+          _alefValueEquals(m, other.m);
 }
 
 /// Coordinate reference system named by a `.prj` file.
@@ -20130,7 +20158,7 @@ class ShapefileMetadata {
   const ShapefileMetadata({this.geometry = null, this.layers = const []});
 
   @override
-  int get hashCode => geometry.hashCode ^ layers.hashCode;
+  int get hashCode => geometry.hashCode ^ _alefValueHash(layers);
 
   @override
   bool operator ==(Object other) =>
@@ -20138,7 +20166,7 @@ class ShapefileMetadata {
       other is ShapefileMetadata &&
           runtimeType == other.runtimeType &&
           geometry == other.geometry &&
-          layers == other.layers;
+          _alefValueEquals(layers, other.layers);
 }
 
 /// Metadata read from a drawing set's title block.
@@ -20256,15 +20284,15 @@ class SparseEmbedding {
   const SparseEmbedding({required this.indices, required this.values});
 
   @override
-  int get hashCode => indices.hashCode ^ values.hashCode;
+  int get hashCode => _alefValueHash(indices) ^ _alefValueHash(values);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is SparseEmbedding &&
           runtimeType == other.runtimeType &&
-          indices == other.indices &&
-          values == other.values;
+          _alefValueEquals(indices, other.indices) &&
+          _alefValueEquals(values, other.values);
 }
 
 /// Configuration for the sparse-embedding pipeline.
@@ -20279,10 +20307,10 @@ class SparseEmbeddingConfig {
   ///
   /// SPLADE emits a `[seq, vocab]` logit tensor per document, so memory scales
   /// with batch size — keep this modest.
-  final PlatformInt64 batchSize;
+  final BigInt batchSize;
 
   /// Maximum token sequence length for the tokenizer.
-  final PlatformInt64 maxLength;
+  final BigInt maxLength;
 
   /// Show model download progress (local ONNX path only).
   ///
@@ -20317,15 +20345,15 @@ class SparseEmbeddingConfig {
 
   SparseEmbeddingConfig({
     SparseEmbeddingModelType? model,
-    PlatformInt64? batchSize,
-    PlatformInt64? maxLength,
+    BigInt? batchSize,
+    BigInt? maxLength,
     this.showDownloadProgress = false,
     this.cacheDir = null,
     this.acceleration = null,
     BigInt? embedTimeoutSecs,
   }) : model = model ?? alefDefaultSparseEmbeddingConfig().model,
-       batchSize = batchSize ?? PlatformInt64Util.from(16),
-       maxLength = maxLength ?? PlatformInt64Util.from(256),
+       batchSize = batchSize ?? BigInt.from(16),
+       maxLength = maxLength ?? BigInt.from(256),
        embedTimeoutSecs = embedTimeoutSecs ?? BigInt.from(60);
 
   @override
@@ -20404,7 +20432,7 @@ class SparseEmbeddingPreset {
   final List<String> additionalFiles;
 
   /// Maximum token sequence length.
-  final PlatformInt64 maxLength;
+  final BigInt maxLength;
 
   /// Human-readable description.
   final String description;
@@ -20423,7 +20451,7 @@ class SparseEmbeddingPreset {
       name.hashCode ^
       modelRepo.hashCode ^
       modelFile.hashCode ^
-      additionalFiles.hashCode ^
+      _alefValueHash(additionalFiles) ^
       maxLength.hashCode ^
       description.hashCode;
 
@@ -20435,7 +20463,7 @@ class SparseEmbeddingPreset {
           name == other.name &&
           modelRepo == other.modelRepo &&
           modelFile == other.modelFile &&
-          additionalFiles == other.additionalFiles &&
+          _alefValueEquals(additionalFiles, other.additionalFiles) &&
           maxLength == other.maxLength &&
           description == other.description;
 }
@@ -20538,10 +20566,10 @@ class SsrfPolicy {
   @override
   int get hashCode =>
       denyPrivate.hashCode ^
-      allowlist.hashCode ^
-      denylist.hashCode ^
+      _alefValueHash(allowlist) ^
+      _alefValueHash(denylist) ^
       maxRedirects.hashCode ^
-      schemeAllowlist.hashCode;
+      _alefValueHash(schemeAllowlist);
 
   @override
   bool operator ==(Object other) =>
@@ -20549,10 +20577,10 @@ class SsrfPolicy {
       other is SsrfPolicy &&
           runtimeType == other.runtimeType &&
           denyPrivate == other.denyPrivate &&
-          allowlist == other.allowlist &&
-          denylist == other.denylist &&
+          _alefValueEquals(allowlist, other.allowlist) &&
+          _alefValueEquals(denylist, other.denylist) &&
           maxRedirects == other.maxRedirects &&
-          schemeAllowlist == other.schemeAllowlist;
+          _alefValueEquals(schemeAllowlist, other.schemeAllowlist);
 }
 
 /// Structured data (Schema.org, microdata, RDFa) block.
@@ -20598,7 +20626,7 @@ class StructuredDataResult {
   final Map<String, String> metadata;
 
   /// Number of string fields classified as text-bearing.
-  final PlatformInt64 textFieldCount;
+  final BigInt textFieldCount;
 
   /// The parsed document as a canonical `serde_json::Value` tree.
   /// Successful parsing stores `Some`; TOML dates and times are represented
@@ -20617,7 +20645,7 @@ class StructuredDataResult {
   int get hashCode =>
       content.hashCode ^
       format.hashCode ^
-      metadata.hashCode ^
+      _alefValueHash(metadata) ^
       textFieldCount.hashCode ^
       value.hashCode;
 
@@ -20628,7 +20656,7 @@ class StructuredDataResult {
           runtimeType == other.runtimeType &&
           content == other.content &&
           format == other.format &&
-          metadata == other.metadata &&
+          _alefValueEquals(metadata, other.metadata) &&
           textFieldCount == other.textFieldCount &&
           value == other.value;
 }
@@ -20790,7 +20818,7 @@ class SupportedFormat {
 
   @override
   int get hashCode =>
-      extension_.hashCode ^ mimeType.hashCode ^ aliases.hashCode;
+      extension_.hashCode ^ mimeType.hashCode ^ _alefValueHash(aliases);
 
   @override
   bool operator ==(Object other) =>
@@ -20799,7 +20827,7 @@ class SupportedFormat {
           runtimeType == other.runtimeType &&
           extension_ == other.extension_ &&
           mimeType == other.mimeType &&
-          aliases == other.aliases;
+          _alefValueEquals(aliases, other.aliases);
 }
 
 /// SVG-specific configuration for the image-encode pipeline.
@@ -20936,28 +20964,28 @@ class Table {
 
   @override
   int get hashCode =>
-      cells.hashCode ^
+      _alefValueHash(cells) ^
       pageNumber.hashCode ^
       boundingBox.hashCode ^
       tableId.hashCode ^
-      cellStyles.hashCode ^
-      columns.hashCode ^
+      _alefValueHash(cellStyles) ^
+      _alefValueHash(columns) ^
       hasHeader.hashCode ^
-      cellAnnotations.hashCode;
+      _alefValueHash(cellAnnotations);
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is Table &&
           runtimeType == other.runtimeType &&
-          cells == other.cells &&
+          _alefValueEquals(cells, other.cells) &&
           pageNumber == other.pageNumber &&
           boundingBox == other.boundingBox &&
           tableId == other.tableId &&
-          cellStyles == other.cellStyles &&
-          columns == other.columns &&
+          _alefValueEquals(cellStyles, other.cellStyles) &&
+          _alefValueEquals(columns, other.columns) &&
           hasHeader == other.hasHeader &&
-          cellAnnotations == other.cellAnnotations;
+          _alefValueEquals(cellAnnotations, other.cellAnnotations);
 }
 
 /// An inline annotation of a single table cell's text, located by grid position.
@@ -21056,7 +21084,7 @@ enum TableChunkingMode {
 /// Cell-level changes for a pair of tables that share the same index.
 class TableDiff {
   /// Zero-based index of the table in both `a.tables` and `b.tables`.
-  final PlatformInt64 fromIndex;
+  final BigInt fromIndex;
 
   /// Cell-level changes within the table.
   final List<CellChange> cellChanges;
@@ -21064,7 +21092,7 @@ class TableDiff {
   const TableDiff({required this.fromIndex, required this.cellChanges});
 
   @override
-  int get hashCode => fromIndex.hashCode ^ cellChanges.hashCode;
+  int get hashCode => fromIndex.hashCode ^ _alefValueHash(cellChanges);
 
   @override
   bool operator ==(Object other) =>
@@ -21072,7 +21100,7 @@ class TableDiff {
       other is TableDiff &&
           runtimeType == other.runtimeType &&
           fromIndex == other.fromIndex &&
-          cellChanges == other.cellChanges;
+          _alefValueEquals(cellChanges, other.cellChanges);
 }
 
 /// Structured table grid with cell-level metadata.
@@ -21093,7 +21121,7 @@ class TableGrid {
       cols = cols ?? PlatformInt64Util.from(0);
 
   @override
-  int get hashCode => rows.hashCode ^ cols.hashCode ^ cells.hashCode;
+  int get hashCode => rows.hashCode ^ cols.hashCode ^ _alefValueHash(cells);
 
   @override
   bool operator ==(Object other) =>
@@ -21102,7 +21130,7 @@ class TableGrid {
           runtimeType == other.runtimeType &&
           rows == other.rows &&
           cols == other.cols &&
-          cells == other.cells;
+          _alefValueEquals(cells, other.cells);
 }
 
 /// Which table structure recognition model to use.
@@ -21474,9 +21502,9 @@ class TextMetadata {
       lineCount.hashCode ^
       wordCount.hashCode ^
       characterCount.hashCode ^
-      headers.hashCode ^
-      links.hashCode ^
-      codeBlocks.hashCode;
+      _alefValueHash(headers) ^
+      _alefValueHash(links) ^
+      _alefValueHash(codeBlocks);
 
   @override
   bool operator ==(Object other) =>
@@ -21486,9 +21514,9 @@ class TextMetadata {
           lineCount == other.lineCount &&
           wordCount == other.wordCount &&
           characterCount == other.characterCount &&
-          headers == other.headers &&
-          links == other.links &&
-          codeBlocks == other.codeBlocks;
+          _alefValueEquals(headers, other.headers) &&
+          _alefValueEquals(links, other.links) &&
+          _alefValueEquals(codeBlocks, other.codeBlocks);
 }
 
 /// Controls which conversion tier is used.
@@ -21741,7 +21769,7 @@ class TranslationConfig {
 
   /// Maximum characters of document text in one translation request. Longer text is split at
   /// paragraph, line or word boundaries and translated piece by piece. Zero is rejected.
-  final PlatformInt64 maxSegmentChars;
+  final BigInt maxSegmentChars;
 
   /// LLM configuration used for translation.
   final LlmConfig llm;
@@ -21750,9 +21778,9 @@ class TranslationConfig {
     required this.targetLang,
     this.sourceLang,
     this.preserveMarkup = false,
-    PlatformInt64? maxSegmentChars,
+    BigInt? maxSegmentChars,
     required this.llm,
-  }) : maxSegmentChars = maxSegmentChars ?? PlatformInt64Util.from(16000);
+  }) : maxSegmentChars = maxSegmentChars ?? BigInt.from(16000);
 
   @override
   int get hashCode =>
@@ -21838,8 +21866,8 @@ class TreeSitterConfig {
   int get hashCode =>
       enabled.hashCode ^
       cacheDir.hashCode ^
-      languages.hashCode ^
-      groups.hashCode ^
+      _alefValueHash(languages) ^
+      _alefValueHash(groups) ^
       process.hashCode;
 
   @override
@@ -21849,8 +21877,8 @@ class TreeSitterConfig {
           runtimeType == other.runtimeType &&
           enabled == other.enabled &&
           cacheDir == other.cacheDir &&
-          languages == other.languages &&
-          groups == other.groups &&
+          _alefValueEquals(languages, other.languages) &&
+          _alefValueEquals(groups, other.groups) &&
           process == other.process;
 }
 
@@ -21884,7 +21912,7 @@ class TreeSitterProcessConfig {
   final bool dataExtraction;
 
   /// Maximum chunk size in bytes. `None` disables chunking.
-  final PlatformInt64? chunkMaxSize;
+  final BigInt? chunkMaxSize;
 
   /// Content rendering mode for code extraction.
   final CodeContentMode contentMode;
@@ -22142,14 +22170,14 @@ class VectorDashPattern {
     : dashes = dashes ?? Float64List(0);
 
   @override
-  int get hashCode => dashes.hashCode ^ phase.hashCode;
+  int get hashCode => _alefValueHash(dashes) ^ phase.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is VectorDashPattern &&
           runtimeType == other.runtimeType &&
-          dashes == other.dashes &&
+          _alefValueEquals(dashes, other.dashes) &&
           phase == other.phase;
 }
 
@@ -22214,7 +22242,7 @@ class VectorPath {
 
   @override
   int get hashCode =>
-      subpaths.hashCode ^
+      _alefValueHash(subpaths) ^
       boundingBox.hashCode ^
       fillColor.hashCode ^
       stroke.hashCode ^
@@ -22225,7 +22253,7 @@ class VectorPath {
       identical(this, other) ||
       other is VectorPath &&
           runtimeType == other.runtimeType &&
-          subpaths == other.subpaths &&
+          _alefValueEquals(subpaths, other.subpaths) &&
           boundingBox == other.boundingBox &&
           fillColor == other.fillColor &&
           stroke == other.stroke &&
@@ -22343,7 +22371,8 @@ class VectorSubpath {
   });
 
   @override
-  int get hashCode => start.hashCode ^ segments.hashCode ^ closed.hashCode;
+  int get hashCode =>
+      start.hashCode ^ _alefValueHash(segments) ^ closed.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -22351,7 +22380,7 @@ class VectorSubpath {
       other is VectorSubpath &&
           runtimeType == other.runtimeType &&
           start == other.start &&
-          segments == other.segments &&
+          _alefValueEquals(segments, other.segments) &&
           closed == other.closed;
 }
 
@@ -22632,7 +22661,7 @@ class XlsxAppProperties {
       sharedDoc.hashCode ^
       hyperlinksChanged.hashCode ^
       company.hashCode ^
-      worksheetNames.hashCode;
+      _alefValueHash(worksheetNames);
 
   @override
   bool operator ==(Object other) =>
@@ -22647,7 +22676,7 @@ class XlsxAppProperties {
           sharedDoc == other.sharedDoc &&
           hyperlinksChanged == other.hyperlinksChanged &&
           company == other.company &&
-          worksheetNames == other.worksheetNames;
+          _alefValueEquals(worksheetNames, other.worksheetNames);
 }
 
 /// XML metadata extracted during XML parsing.
@@ -22664,7 +22693,7 @@ class XmlMetadata {
     : elementCount = elementCount ?? PlatformInt64Util.from(0);
 
   @override
-  int get hashCode => elementCount.hashCode ^ uniqueElements.hashCode;
+  int get hashCode => elementCount.hashCode ^ _alefValueHash(uniqueElements);
 
   @override
   bool operator ==(Object other) =>
@@ -22672,7 +22701,7 @@ class XmlMetadata {
       other is XmlMetadata &&
           runtimeType == other.runtimeType &&
           elementCount == other.elementCount &&
-          uniqueElements == other.uniqueElements;
+          _alefValueEquals(uniqueElements, other.uniqueElements);
 }
 
 /// YAKE-specific parameters.
@@ -22680,10 +22709,9 @@ class YakeParams {
   /// Window size for co-occurrence analysis (default: 2).
   ///
   /// Controls the context window for computing co-occurrence statistics.
-  final PlatformInt64 windowSize;
+  final BigInt windowSize;
 
-  YakeParams({PlatformInt64? windowSize})
-    : windowSize = windowSize ?? PlatformInt64Util.from(2);
+  YakeParams({BigInt? windowSize}) : windowSize = windowSize ?? BigInt.from(2);
 
   @override
   int get hashCode => windowSize.hashCode;
@@ -22711,7 +22739,7 @@ class YearRange {
     : years = years ?? Int64List(0);
 
   @override
-  int get hashCode => min.hashCode ^ max.hashCode ^ years.hashCode;
+  int get hashCode => min.hashCode ^ max.hashCode ^ _alefValueHash(years);
 
   @override
   bool operator ==(Object other) =>
@@ -22720,9 +22748,49 @@ class YearRange {
           runtimeType == other.runtimeType &&
           min == other.min &&
           max == other.max &&
-          years == other.years;
+          _alefValueEquals(years, other.years);
 }
 
 class _AlefUnset {
   const _AlefUnset();
+}
+
+bool _alefValueEquals(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_alefValueEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is Map && b is Map) {
+    return a.length == b.length &&
+        a.keys.every(
+          (key) => b.containsKey(key) && _alefValueEquals(a[key], b[key]),
+        );
+  }
+  if (a is Set && b is Set) {
+    return a.length == b.length && a.containsAll(b);
+  }
+  if (a is (Object?, Object?) && b is (Object?, Object?)) {
+    return _alefValueEquals(a.$1, b.$1) && _alefValueEquals(a.$2, b.$2);
+  }
+  return a == b;
+}
+
+int _alefValueHash(Object? value) {
+  if (value is List) return Object.hashAll(value.map(_alefValueHash));
+  if (value is Map) {
+    return Object.hashAllUnordered(
+      value.entries.map(
+        (entry) => Object.hash(entry.key, _alefValueHash(entry.value)),
+      ),
+    );
+  }
+  if (value is Set) return Object.hashAllUnordered(value);
+  if (value is (Object?, Object?)) {
+    return Object.hash(_alefValueHash(value.$1), _alefValueHash(value.$2));
+  }
+  return value.hashCode;
 }

@@ -32,7 +32,7 @@ dotnet = "11.0.101"
 zig = "0.17.1"
 "github:polylint/polylint" = "0.40.1"
 "github:Goldziher/adrlint" = "0.5.5"
-"github:xberg-io/alef" = "1.2.0"
+"github:xberg-io/alef" = "1.6.0"
 cargo-deny = "0.22.3"
 "github:taiki-e/cargo-llvm-cov" = "0.9.4"
 bats = "1.14.0"
@@ -179,6 +179,8 @@ run = [
   "python3 scripts/ci/ruby/test_vendor_xberg_core.py",
   "ruby scripts/ci/test_ruby_native_gem.rb",
   "uv run --frozen --only-dev python -m pytest -q tools/ocr-measure",
+  "python3 scripts/ci/test_check_e2e_fixture_coverage.py",
+  "uv run --frozen --only-dev python -m pytest -q scripts/ci/rust/test_verify_tract_namespace_receipts.py",
   "uv run --no-project --with PyYAML==6.0.3 python scripts/ci/test_every_test_file_is_run.py",
 ]
 
