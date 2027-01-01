@@ -55,6 +55,50 @@ fn assert_refused(renderer: &mut PageRenderer, document: &PdfDocument) {
 }
 
 #[test]
+fn ocr_rgb8_bridge_retries_a_measured_source_refusal_but_keeps_an_admitted_dpi() {
+    const LOW_CAP: usize = 288 * 1024;
+    // The 32 pt page fits 52x52 pixels at this cap (the next pixel exceeds the PNG reserve).
+    // JPEG decode also retains the canvas, so the 600 px image needs a smaller page raster. ~keep
+    const PAGE_ONLY_DPI: u32 = 117;
+    let document = source::document(&source::jpeg(600), 600, false);
+    let options = RenderOptions::with_dpi(300).as_raw();
+    let budget = || {
+        Some(PngRenderBudget {
+            max_working_bytes: LOW_CAP,
+            minimum_dpi: 72,
+        })
+    };
+    let assert_source_refusal = |renderer: &mut PageRenderer| {
+        let error = renderer
+            .render_page_with_budget(0, &document, budget())
+            .err()
+            .expect("render must retain the measured source JPEG refusal");
+        assert!(matches!(error, crate::Error::Image(_)), "{error}");
+        assert!(error.to_string().contains("working budget"), "{error}");
+        assert!(renderer.reported_source_budget_exceeded);
+    };
+
+    let mut stock = PageRenderer::new(options.clone());
+    assert_source_refusal(&mut stock);
+
+    let render = |max_working_bytes| {
+        crate::rendering::render_rgb8_page_with_source_budget_retries(&document, 0, 300, 72, max_working_bytes)
+            .expect("the ordinary unmasked image is reducible within the supplied cap")
+    };
+    let (retried, retry_dpi, _) = render(LOW_CAP);
+    assert!((72..PAGE_ONLY_DPI).contains(&retry_dpi), "retry DPI was {retry_dpi}");
+    assert!(retried.data.as_chunks::<3>().0.iter().any(|pixel| *pixel == [0, 0, 0]));
+
+    let (_, admitted_dpi, _) = render(8 * 1024 * 1024);
+    assert_eq!(admitted_dpi, 300);
+
+    let mut fixed = PageRenderer::new(options);
+    fixed.options.scale_override = Some(PAGE_ONLY_DPI as f32 / 72.0);
+    fixed.retry_source_image_budget = true;
+    assert_source_refusal(&mut fixed);
+}
+
+#[test]
 fn render_bridge_marks_only_a_qualified_source_image_budget_excess() {
     let oversized = source::document(&source::jpeg(LARGE), LARGE, false);
     let (error, exceeded) = super::super::render_png_page_with_budget_evidence(&oversized, 0, 72, 72, TIGHT)
