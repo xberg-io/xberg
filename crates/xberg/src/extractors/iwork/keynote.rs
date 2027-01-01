@@ -1,5 +1,6 @@
 //! Apple Keynote (.key) extractor.
 
+use super::{numbers::storage_texts, read_varint};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::iwork::{
@@ -116,6 +117,54 @@ fn natural_path_order(a: &str, b: &str) -> Ordering {
     left.len().cmp(&right.len()).then_with(|| a.cmp(b))
 }
 
+/// Old fixtures can contain one bare protobuf text field instead of an IWA archive.
+fn is_bare_text_member(data: &[u8]) -> bool {
+    let Some((tag, tag_len)) = read_varint(data, 0) else {
+        return false;
+    };
+    if tag & 7 != 2 || !(1..(1 << 29)).contains(&(tag >> 3)) {
+        return false;
+    }
+    let Some((text_len, prefix_len)) = read_varint(data, tag_len) else {
+        return false;
+    };
+    let Some(text) = data.get(tag_len + prefix_len..) else {
+        return false;
+    };
+    usize::try_from(text_len).ok() == Some(text.len())
+        && std::str::from_utf8(text).is_ok_and(|text| {
+            text.chars()
+                .all(|character| !character.is_control() || matches!(character, '\t' | '\n' | '\r'))
+        })
+}
+
+fn read_member_texts(
+    archive: &mut IworkArchive<'_>,
+    path: &str,
+    budget: &mut SecurityBudget,
+    expansion: &mut IwaExpansionBudget,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> Result<Vec<String>> {
+    use crate::error::XbergError;
+
+    let read =
+        read_iwa_file(archive, path, expansion).and_then(|decompressed| match storage_texts(&decompressed, budget) {
+            Ok(texts) => Ok(texts.body.into_iter().chain(texts.comments).collect()),
+            Err(error @ (XbergError::Security { .. } | XbergError::Cancelled)) => Err(error),
+            Err(_) if is_bare_text_member(&decompressed) => extract_text_from_proto(&decompressed, budget),
+            Err(error) => Err(error),
+        });
+    match read {
+        Ok(texts) => Ok(texts),
+        Err(error @ (XbergError::Security { .. } | XbergError::Cancelled)) => Err(error),
+        Err(error) => {
+            tracing::debug!(member = path, %error, "Skipping unreadable Keynote IWA file");
+            push_member_parse_warning(warnings, path, &error);
+            Ok(Vec::new())
+        }
+    }
+}
+
 /// Read and dedupe the text of every slide IWA, in `slide_paths` order.
 ///
 /// Each slide keeps its own text, deduped only within itself (#101): a
@@ -132,18 +181,9 @@ fn collect_slide_texts(
     let mut slide_texts: Vec<Vec<String>> = Vec::new();
 
     for path in slide_paths {
-        match read_iwa_file(archive, path, expansion) {
-            Ok(decompressed) => {
-                let texts = extract_text_from_proto(&decompressed, budget)?;
-                slide_texts.push(dedup_text(texts));
-            }
-            Err(error) if matches!(&error, crate::error::XbergError::Security { .. }) => return Err(error),
-            Err(error) => {
-                tracing::debug!(%error, "Skipping IWA file (decompression failed): {path}");
-                push_member_parse_warning(warnings, path, &error);
-                slide_texts.push(Vec::new());
-            }
-        }
+        slide_texts.push(dedup_text(read_member_texts(
+            archive, path, budget, expansion, warnings,
+        )?));
     }
 
     Ok(slide_texts)
@@ -190,17 +230,13 @@ fn parse_keynote(
 
     let mut other_raw: Vec<String> = Vec::new();
     for path in &other_paths {
-        match read_iwa_file(&mut archive, path, &mut expansion) {
-            Ok(decompressed) => {
-                let texts = extract_text_from_proto(&decompressed, &mut budget)?;
-                other_raw.extend(texts);
-            }
-            Err(error) if matches!(&error, crate::error::XbergError::Security { .. }) => return Err(error),
-            Err(error) => {
-                tracing::debug!(%error, "Skipping IWA file (decompression failed): {path}");
-                push_member_parse_warning(&mut warnings, path, &error);
-            }
-        }
+        other_raw.extend(read_member_texts(
+            &mut archive,
+            path,
+            &mut budget,
+            &mut expansion,
+            &mut warnings,
+        )?);
     }
 
     let other_texts: Vec<String> = dedup_text(other_raw)
