@@ -353,7 +353,23 @@ fn select_pipeline_stage<'a>(
             "Pipeline: deferring a noisy page read whose second segmentation found no text"
         );
     }
-    if (score >= pipeline.quality_thresholds.pipeline_min_quality && !defer_standalone_read && !defer_blank_second_read)
+    // The PaddleOCR read of the automatic pipeline is printed only when it beats the read kept from
+    // before it. A later stage reaches this with a kept read only after such a deferral or a lower score. ~keep
+    let keeps_earlier_read = automatic_paddle
+        && best_result.as_ref().is_some_and(|(best_text, best_score, ..)| {
+            !should_replace_best_effort_result(
+                *selection,
+                Some(*best_score),
+                Some(best_text),
+                &text,
+                score,
+                &pipeline.quality_thresholds,
+            )
+        });
+    if (score >= pipeline.quality_thresholds.pipeline_min_quality
+        && !defer_standalone_read
+        && !defer_blank_second_read
+        && !keeps_earlier_read)
         || (skip_automatic_paddle && !sparse_trial)
     {
         let (text, stage_page_texts, stage_doc) = with_run_layers_first(

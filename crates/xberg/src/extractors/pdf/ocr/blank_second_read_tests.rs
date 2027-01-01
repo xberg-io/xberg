@@ -14,7 +14,8 @@ const FIRST_READ: &str = "The river runs past the old mill and into the lake bel
 wait for the fields to dry each spring before the planting begins again";
 /// Reads as nothing but broken characters, so it scores under the quality gate.
 const GARBAGE: &str = "\u{fffd}\u{fffd} ~ \u{fffd} =| \u{fffd}\u{fffd} ^ \u{fffd} || \u{fffd}\u{fffd}";
-const PADDLE_READ: &str = "The second engine read this page in full and found every word that the scan holds";
+/// Scores above `FIRST_READ`: a stage score of these stand-ins comes from the text, and longer words raise it.
+const PADDLE_READ: &str = "Another engine transcribed everything printed across scanned document pages correctly";
 const BELOW_GATE: &str = "scored below the configured quality threshold";
 
 struct StandIn {
@@ -135,11 +136,27 @@ fn config(plugins: &Arc<PluginSet>) -> ExtractionConfig {
 
 /// One page of a PDF through the pipeline: its text and its warnings.
 async fn read_page(plugins: Arc<PluginSet>, explicit_pipeline: bool) -> (String, Vec<String>) {
+    read_page_with(
+        plugins,
+        explicit_pipeline.then_some("paddle-ocr"),
+        PageOcrHints::default(),
+    )
+    .await
+}
+
+/// `own_second_stage` names the second stage of a pipeline that the caller lists.
+async fn read_page_with(
+    plugins: Arc<PluginSet>,
+    own_second_stage: Option<&str>,
+    hints: PageOcrHints,
+) -> (String, Vec<String>) {
     let mut config = config(&plugins);
     let ocr = config.ocr.as_mut().unwrap();
     let pipeline: OcrPipelineConfig = ocr.effective_pipeline().expect("the automatic pipeline");
     assert_eq!(pipeline.stages.len(), 2);
-    if explicit_pipeline {
+    let mut pipeline = pipeline;
+    if let Some(second) = own_second_stage {
+        pipeline.stages[1].backend = second.to_owned();
         ocr.pipeline = Some(pipeline.clone());
     }
     let document = xberg_native_pdf::PdfDocument::from_bytes(SCAN).expect("the scan opens");
@@ -155,7 +172,7 @@ async fn read_page(plugins: Arc<PluginSet>, explicit_pipeline: bool) -> (String,
         0,
         false,
         None,
-        Some(PageOcrHints::default()),
+        Some(hints),
         0,
         Some(DetachedOcrPage {
             document: &document,
@@ -223,4 +240,57 @@ async fn the_one_page_first_pass_does_not_accept_a_page_with_a_blank_second_read
     let accepted = first_pass(false).await.expect("the control is accepted");
     assert_eq!(accepted.0.0.trim(), FIRST_READ);
     assert!(first_pass(true).await.is_none());
+}
+
+#[tokio::test]
+async fn the_second_engine_read_is_printed_only_when_it_scores_higher() {
+    // One word scores under a full sentence. ~keep
+    let (lower, warnings) = read_page(engines(FIRST_READ, 40.0, true, Some("Total")), false).await;
+    assert_eq!(lower.trim(), FIRST_READ);
+    assert!(
+        warnings.iter().all(|warning| !warning.contains(BELOW_GATE)),
+        "{warnings:?}"
+    );
+
+    let (higher, _) = read_page(engines(FIRST_READ, 40.0, true, Some(PADDLE_READ)), false).await;
+    assert_eq!(higher.trim(), PADDLE_READ);
+}
+
+/// A standalone picture defers a poor local read to a listed VLM stage, whatever the two scores.
+#[tokio::test]
+async fn a_listed_later_stage_is_printed_though_it_scores_lower() {
+    let plugins = engines(FIRST_READ, 40.0, true, None);
+    plugins
+        .register_ocr_backend(Arc::new(StandIn {
+            name: "vlm",
+            text: Some("Total"),
+            confidence: 5.0,
+            blank_second_read: false,
+        }))
+        .expect("the stand-in registers");
+    let hints = PageOcrHints {
+        standalone_image: true,
+        ..Default::default()
+    };
+
+    let (text, _) = read_page_with(plugins, Some("vlm"), hints).await;
+    assert_eq!(text.trim(), "Total");
+}
+
+/// A trial has no later stage, so a deferred trial read would be declined. A trial sets its own
+/// preprocessing, and such a read never asks for the second segmentation, also on a whole-page scan.
+/// A sparse-glyph trial reads with its own preprocessing, so it never asks for the second
+/// segmentation, and the accept step needs no exception for it.
+#[cfg(paddle_ocr)]
+#[test]
+fn a_sparse_glyph_trial_asks_for_no_second_read() {
+    let extraction = ExtractionConfig::default();
+    let asks = |trial: bool| {
+        let ocr = super::sparse_glyph_read::ocr_config(OcrConfig::default(), trial);
+        super::ocr_config_with_page_rotation_hint(extraction.plugins(), &ocr, 0, Some(120.0), true, false, false)
+            .call_context
+            .automatic_segmentation_retry
+    };
+    assert!(asks(false), "a whole-page scan under the default config asks");
+    assert!(!asks(true));
 }
