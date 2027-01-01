@@ -37,8 +37,9 @@ struct Preparation<'a> {
     /// Whether the candidate being prepared is a genuinely gray raster on the gray contrast path, so the
     /// workspace model charges that path's own peak. Reset when a candidate is decoded. ~keep
     gray_input: std::cell::Cell<bool>,
-    /// Whether the candidate being prepared loses pale text to the binarization that the engine chose.
-    pale_strokes_lost: std::cell::Cell<bool>,
+    /// The size of the candidate being prepared, when it loses pale text to the binarization that the engine
+    /// chose. [`Self::keeps_measured_strokes`] says whether that still describes the prepared raster.
+    pale_strokes_measured: std::cell::Cell<Option<(u32, u32)>>,
 }
 
 struct Assessment {
@@ -102,7 +103,7 @@ pub(super) fn prepare_source(
         // the engine chose may fall back to the largest upscale that fits. ~keep
         allow_bounded_inferred_upscale: allow_bounded_inferred_upscale || config.preprocessing.is_none(),
         gray_input: std::cell::Cell::new(false),
-        pale_strokes_lost: std::cell::Cell::new(false),
+        pale_strokes_measured: std::cell::Cell::new(None),
     };
     let mut assessment = Assessment {
         policy: match &config.preprocessing {
@@ -120,7 +121,7 @@ pub(super) fn prepare_source(
         match preparation.prepare_candidate(decoded)? {
             Candidate::Ready(image) => {
                 return Ok(PreparedOcrImage {
-                    pale_strokes_lost: preparation.pale_strokes_lost.get(),
+                    pale_strokes_lost: preparation.keeps_measured_strokes(&image),
                     ..image
                 });
             }
@@ -141,6 +142,15 @@ impl Preparation<'_> {
                 Ok(image::ImageFormat::Png | image::ImageFormat::Tiff | image::ImageFormat::Jpeg)
             );
         (self.retained, recoverable)
+    }
+
+    /// Whether the pale strokes measured on the decoded raster are still in the prepared one. An upscale keeps
+    /// them. A downscale, for the DPI or for the memory limit, blends thin strokes into the paper, so the
+    /// measure no longer describes the raster that is read and the page keeps its single read. ~keep
+    fn keeps_measured_strokes(&self, prepared: &PreparedOcrImage) -> bool {
+        self.pale_strokes_measured
+            .get()
+            .is_some_and(|(width, height)| prepared.width >= width && prepared.height >= height)
     }
 
     fn is_jpeg(&self) -> bool {
@@ -305,12 +315,12 @@ impl Preparation<'_> {
         );
         let policy = preprocessing.as_deref();
         // A known full-page scan always takes the unbinarized second read, and a caller's own policy never does. ~keep
-        self.pale_strokes_lost.set(
-            self.config.preprocessing.is_none()
-                && !self.config.known_full_page_scan
-                && policy.is_some_and(|policy| policy.binarization_method != "none")
-                && pale_strokes::lost_to_binarization(decoded.image.as_raw(), width),
-        );
+        let pale_strokes_lost = self.config.preprocessing.is_none()
+            && !self.config.known_full_page_scan
+            && policy.is_some_and(|policy| policy.binarization_method != "none")
+            && pale_strokes::lost_to_binarization(decoded.image.as_raw(), width);
+        self.pale_strokes_measured
+            .set(pale_strokes_lost.then_some((width, height)));
         self.gray_input.set(
             policy.is_some_and(native_image_budget::releases_source_rgb)
                 && super::super::super::preprocessing::rgb_is_gray(decoded.image.as_raw()),
@@ -797,6 +807,73 @@ fn retry_candidate(decoded: DecodedOcrImage, preprocessing: Option<&ImagePreproc
 mod tests {
     use super::*;
     use crate::ocr::preprocessing::rgb_is_gray;
+
+    /// A page of black and pale text stems, which the default threshold splits between the two inks.
+    fn pale_text_png() -> Vec<u8> {
+        let image = image::RgbImage::from_fn(PALE_PAGE.0, PALE_PAGE.1, |x, y| {
+            let stem = (4..6).contains(&(x % 10)) && (y / 10).is_multiple_of(2);
+            image::Rgb(match x {
+                _ if !stem => [255; 3],
+                0..400 => [0; 3],
+                _ => [200; 3],
+            })
+        });
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut encoded, image::ImageFormat::Png).unwrap();
+        encoded.into_inner()
+    }
+
+    const PALE_PAGE: (u32, u32) = (800, 400);
+
+    /// The default read's preparation of [`pale_text_png`], as `((width, height), pale_strokes_lost)`.
+    fn prepare_pale_text(source_dpi: f64, max_content_size: usize) -> ((u32, u32), bool) {
+        let prepared = prepare_encoded_ocr_image(
+            &pale_text_png(),
+            &SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            },
+            &TesseractConfig {
+                source_dpi: Some(source_dpi),
+                ..Default::default()
+            },
+            None,
+            false,
+        )
+        .expect("the page is prepared");
+        ((prepared.width, prepared.height), prepared.pale_strokes_lost)
+    }
+
+    #[test]
+    fn lost_pale_strokes_are_reported_only_for_a_raster_that_keeps_them() {
+        let ample = SecurityLimits::default().max_content_size;
+        assert_eq!(
+            prepare_pale_text(300.0, ample),
+            (PALE_PAGE, true),
+            "read at its own size"
+        );
+        assert_eq!(
+            prepare_pale_text(150.0, ample),
+            ((1600, 800), true),
+            "upscaled to 300 DPI"
+        );
+        assert_eq!(
+            prepare_pale_text(600.0, ample),
+            ((400, 200), false),
+            "downscaled to 300 DPI"
+        );
+    }
+
+    #[test]
+    fn a_memory_downscale_drops_the_report_that_the_same_page_has_at_full_size() {
+        let (full_size, lost) = prepare_pale_text(300.0, SecurityLimits::default().max_content_size);
+        assert_eq!((full_size, lost), (PALE_PAGE, true));
+        let (reduced, lost) = prepare_pale_text(300.0, PALE_PAGE_BUDGET);
+        assert!(reduced.0 < PALE_PAGE.0 && reduced.1 < PALE_PAGE.1, "{reduced:?}");
+        assert!(!lost, "the report describes the full size");
+    }
+
+    const PALE_PAGE_BUDGET: usize = 2_000_000;
 
     enum ExpectedImage {
         Original,

@@ -3599,3 +3599,32 @@ fn the_second_read_of_pale_text_sets_a_threshold_for_each_tile() {
     };
     assert_eq!(read(&sauvola, true), (2, false), "the caller's method stays");
 }
+
+#[test]
+fn the_second_read_of_a_scan_keeps_its_configuration_when_no_tesseract_settings_are_given() {
+    let mut scan = OcrConfig::default();
+    scan.call_context.known_full_page_scan = true;
+    assert!(scan.tesseract_config.is_none());
+    // Every field that the read of scans replaced before pale text took this read too. ~keep
+    let mut expected = scan.clone();
+    expected.tesseract_config = Some(crate::types::TesseractConfig::default());
+    expected.preprocessing = Some(ImagePreprocessingConfig {
+        binarization_method: "none".to_owned(),
+        deskew: false,
+        contrast_enhance: true,
+        ..Default::default()
+    });
+    expected.element_config = Some(crate::types::OcrElementConfig {
+        include_elements: true,
+        min_level: OcrElementLevel::Word,
+        ..Default::default()
+    });
+    expected.call_context.automatic_segmentation_retry = false;
+
+    for primary in [ExtractedDocument::default(), read_without_pale_strokes()] {
+        let config = unbinarized_config(&scan, reads_pale_strokes(&scan, &primary));
+        assert_eq!(format!("{config:?}"), format!("{expected:?}"));
+    }
+    assert!(scan.tesseract_config.is_none(), "the caller's configuration stays");
+    assert!(reads_pale_strokes(&OcrConfig::default(), &read_without_pale_strokes()));
+}

@@ -112,6 +112,12 @@ fn lost_pale_strokes(primary: &ExtractedDocument) -> bool {
         .is_some_and(|receipt| receipt.pale_strokes_lost)
 }
 
+/// Whether the second read looks for pale text. A known scan keeps the read that scans have, whatever the
+/// first read reports.
+fn reads_pale_strokes(config: &OcrConfig, primary: &ExtractedDocument) -> bool {
+    !config.call_context.known_full_page_scan && lost_pale_strokes(primary)
+}
+
 /// The second read's configuration: the caller's read settings with only the thresholds replaced. A
 /// scan is read with a contrast stretch. Beside black text, pale text of a flat picture falls to one
 /// threshold for the whole page inside the engine too, so there each tile gets its own, and the pixels
@@ -152,7 +158,7 @@ pub(super) async fn retry(
         tracing::debug!("skipped unbinarized OCR re-read: the page raster carries strong film grain");
     }
     let config = (eligible && !grainy && effective.admit_optional_read())
-        .then(|| unbinarized_config(effective, lost_pale_strokes(&primary)));
+        .then(|| unbinarized_config(effective, reads_pale_strokes(effective, &primary)));
     reread_if_eligible(cancel, config, primary, |config| async move {
         #[cfg(ocr_native)]
         {
