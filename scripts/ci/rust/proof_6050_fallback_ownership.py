@@ -29,6 +29,14 @@ EVENTS = {
     "paddle_stage": re.compile(
         r"proof6050 paddle_stage title_before=(?:true|false) title_after=(?:true|false) offered_native_rows=\d+"
     ),
+    "selection_input": re.compile(
+        r"proof6050 selection_input method=(?:native|mixed|ocr) text_titles=\d+ native_doc_titles=\d+"
+        r" ocr_doc_titles=\d+ ocr_result_pages=\d+"
+    ),
+    "document": re.compile(
+        r"proof6050 document stage=(?:selected_document|final_document) title_elements=\d+"
+        r" native=\d+ ocr=\d+ vlm=\d+ untyped=\d+"
+    ),
 }
 
 
@@ -82,11 +90,12 @@ def run_case(cli: Path, fixture: Path, mode: str, work: Path) -> tuple[dict[str,
         document = json.loads(result.stdout)["result"]
         content = document["content"]
         pages = document["pages"]
-        title_present = any(line.strip() == "SECTION TITLE" for line in content.splitlines())
+        title_lines = sum(line.strip() == "SECTION TITLE" for line in content.splitlines())
         summary = {
             "method": document["extraction_method"],
             "pages": len(pages),
-            "title_present": title_present,
+            "title_present": title_lines > 0,
+            "title_lines": title_lines,
             "words": len(content.split()),
             "failures": len(document.get("ocr_page_failures", [])),
         }
@@ -114,14 +123,28 @@ def main() -> None:
         same_force, same_force_events = run_case(cli, fixture_dir / "same-colour-title.pdf", "force", work)
         photo_auto, photo_auto_events = run_case(cli, fixture_dir / "photo-title.pdf", "auto", work)
 
-    for case, summary, events in (
+    cases = (
         ("same_colour_auto", same_auto, same_auto_events),
         ("same_colour_force", same_force, same_force_events),
-    ):
+        ("photo_auto", photo_auto, photo_auto_events),
+    )
+    for case, summary, events in cases:
+        print(
+            f"proof6050 receipt case={case} method={summary['method']} pages={summary['pages']} "
+            f"title_lines={summary['title_lines']} words={summary['words']} "
+            f"failures={summary['failures']} events={len(events)}"
+        )
+        for event in events:
+            print(event)
+
+    for case, summary, events in cases[:2]:
         if summary["pages"] != 1 or summary["title_present"]:
-            fail(f"proof6050 {case} pages={summary['pages']} title_present={int(summary['title_present'])}")
+            fail(f"proof6050 {case} pages={summary['pages']} title_lines={summary['title_lines']}")
         pipeline = require_event(events, "proof6050 pipeline_discard ", case)
         page_source = require_event(events, "proof6050 page_source ", case)
+        require_event(events, "proof6050 selection_input ", case)
+        require_event(events, "proof6050 document stage=selected_document ", case)
+        require_event(events, "proof6050 document stage=final_document ", case)
         if "collected=1" not in pipeline or "retained=1" not in pipeline:
             fail(f"proof6050 {case} discard_receipt=unexpected")
         if "assembled_title=false" not in page_source:
@@ -135,16 +158,19 @@ def main() -> None:
             if "excluded_pages=1" not in restore or "restored_pages=0" not in restore:
                 fail(f"proof6050 {case} restore_receipt=unexpected")
         print(
-            f"proof6050 {case} method={summary['method']} pages=1 title_present=0"
+            f"proof6050 {case} method={summary['method']} pages=1 title_lines=0"
             f" words={summary['words']} failures={summary['failures']} events={len(events)}"
         )
 
     paddle_read = require_event(photo_auto_events, "proof6050 paddle_read ", "photo_auto")
+    require_event(photo_auto_events, "proof6050 selection_input ", "photo_auto")
+    require_event(photo_auto_events, "proof6050 document stage=selected_document ", "photo_auto")
+    require_event(photo_auto_events, "proof6050 document stage=final_document ", "photo_auto")
     if "title=true" not in paddle_read:
         fail("proof6050 photo_auto paddle_title=0")
     print(
         f"proof6050 photo_auto method={photo_auto['method']} pages={photo_auto['pages']}"
-        f" public_title={int(photo_auto['title_present'])} paddle_title=1 events={len(photo_auto_events)}"
+        f" public_title_lines={photo_auto['title_lines']} paddle_title=1 events={len(photo_auto_events)}"
     )
     print("proof6050 stock_cases=3 same_colour_routes=2 paddle_attribution=1")
 

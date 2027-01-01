@@ -301,7 +301,7 @@ pub(super) async fn build_document(
     )
     .await;
 
-    finish_document(
+    let document = finish_document(
         doc,
         config,
         &mut state,
@@ -322,7 +322,10 @@ pub(super) async fn build_document(
             read_beside_pictures: &read_beside_pictures,
         },
     )
-    .await
+    .await?;
+    #[cfg(feature = "ocr-pipeline")]
+    proof_6050_document_receipt("final_document", &document);
+    Ok(document)
 }
 
 /// Inputs consumed when selecting and finalizing the reconciled document.
@@ -1254,6 +1257,26 @@ pub(super) fn select_pdf_document(
     boundaries: Option<&[crate::types::PageBoundary]>,
     output_format: &crate::core::config::OutputFormat,
 ) -> (InternalDocument, PdfDocumentOrigin, bool) {
+    if std::env::var_os("XBERG_PROOF_6050_STOCK").is_some() {
+        let method = match extraction_method {
+            ExtractionMethod::Native => "native",
+            ExtractionMethod::Mixed => "mixed",
+            ExtractionMethod::Ocr => "ocr",
+        };
+        let text_titles = text.lines().filter(|line| line.trim() == "SECTION TITLE").count();
+        let native_titles = pre_rendered_doc.as_ref().map_or(0, proof_6050_title_elements);
+        let ocr_titles = ocr_internal_doc.as_ref().map_or(0, proof_6050_title_elements);
+        let ocr_result_pages = ocr_results.map_or(0, |results| {
+            results
+                .values()
+                .filter(|read| read.lines().any(|line| line.trim() == "SECTION TITLE"))
+                .count()
+        });
+        eprintln!(
+            "proof6050 selection_input method={method} text_titles={text_titles} "
+            "native_doc_titles={native_titles} ocr_doc_titles={ocr_titles} ocr_result_pages={ocr_result_pages}"
+        );
+    }
     let (mut doc, origin, structured) = match extraction_method {
         ExtractionMethod::Native => {
             let (mut document, structured) = select_native_pdf_document(text, mime_type, pre_rendered_doc, boundaries);
@@ -1330,7 +1353,43 @@ pub(super) fn select_pdf_document(
         ocr::merge_page_segmentation_modes(&mut doc, replacements, pages);
     }
     doc.mime_type = mime_type.to_string();
+    proof_6050_document_receipt("selected_document", &doc);
     (doc, origin, structured)
+}
+
+#[cfg(feature = "ocr-pipeline")]
+fn proof_6050_title_elements(document: &InternalDocument) -> usize {
+    document
+        .elements
+        .iter()
+        .filter(|element| element.text.lines().any(|line| line.trim() == "SECTION TITLE"))
+        .count()
+}
+
+#[cfg(feature = "ocr-pipeline")]
+fn proof_6050_document_receipt(stage: &str, document: &InternalDocument) {
+    if std::env::var_os("XBERG_PROOF_6050_STOCK").is_none() {
+        return;
+    }
+    let mut native = 0;
+    let mut ocr = 0;
+    let mut vlm = 0;
+    let mut untyped = 0;
+    for element in &document.elements {
+        if !element.text.lines().any(|line| line.trim() == "SECTION TITLE") {
+            continue;
+        }
+        match element.source {
+            Some(ElementSource::Native) => native += 1,
+            Some(ElementSource::Ocr) => ocr += 1,
+            Some(ElementSource::Vlm) => vlm += 1,
+            None => untyped += 1,
+        }
+    }
+    eprintln!(
+        "proof6050 document stage={stage} title_elements={} native={native} ocr={ocr} vlm={vlm} untyped={untyped}",
+        native + ocr + vlm + untyped
+    );
 }
 
 #[cfg(all(test, feature = "ocr-pipeline"))]
