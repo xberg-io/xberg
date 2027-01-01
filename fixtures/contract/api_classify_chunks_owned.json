@@ -79,6 +79,11 @@
 			"type": "equals",
 			"field": "chunks[0].metadata.classifications[0].label",
 			"value": "greeting"
+		},
+		{
+			"type": "count_equals",
+			"field": "chunks",
+			"value": 1
 		}
 	]
 }

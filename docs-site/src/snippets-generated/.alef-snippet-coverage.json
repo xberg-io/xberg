@@ -30,12 +30,14 @@
     "c/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "c/contract/api_extract_with_layout_pages.md",
     "c/contract/api_find_unmarked_claims.md",
+    "c/contract/api_find_unmarked_claims_cited_only.md",
     "c/contract/api_map_url_sitemap.md",
     "c/contract/api_max_sim_rank.md",
     "c/contract/api_max_sim_score.md",
     "c/contract/api_redact_external.md",
     "c/contract/api_table_to_markdown.md",
     "c/contract/api_verify_excerpt.md",
+    "c/contract/api_verify_excerpt_missing.md",
     "c/contract/config_document_structure_with_headings.md",
     "c/contract/config_element_types.md",
     "c/contract/config_embedding_plugin.md",
@@ -173,12 +175,14 @@
     "csharp/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "csharp/contract/api_extract_with_layout_pages.md",
     "csharp/contract/api_find_unmarked_claims.md",
+    "csharp/contract/api_find_unmarked_claims_cited_only.md",
     "csharp/contract/api_map_url_sitemap.md",
     "csharp/contract/api_max_sim_rank.md",
     "csharp/contract/api_max_sim_score.md",
     "csharp/contract/api_redact_external.md",
     "csharp/contract/api_table_to_markdown.md",
     "csharp/contract/api_verify_excerpt.md",
+    "csharp/contract/api_verify_excerpt_missing.md",
     "csharp/contract/config_document_structure_with_headings.md",
     "csharp/contract/config_element_types.md",
     "csharp/contract/config_embedding_plugin.md",
@@ -315,12 +319,14 @@
     "dart/contract/api_extract_with_external_redaction_default_encoding.md",
     "dart/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "dart/contract/api_find_unmarked_claims.md",
+    "dart/contract/api_find_unmarked_claims_cited_only.md",
     "dart/contract/api_map_url_sitemap.md",
     "dart/contract/api_max_sim_rank.md",
     "dart/contract/api_max_sim_score.md",
     "dart/contract/api_redact_external.md",
     "dart/contract/api_table_to_markdown.md",
     "dart/contract/api_verify_excerpt.md",
+    "dart/contract/api_verify_excerpt_missing.md",
     "dart/contract/config_document_structure_with_headings.md",
     "dart/contract/config_element_types.md",
     "dart/contract/config_embedding_plugin.md",
@@ -456,12 +462,14 @@
     "elixir/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "elixir/contract/api_extract_with_layout_pages.md",
     "elixir/contract/api_find_unmarked_claims.md",
+    "elixir/contract/api_find_unmarked_claims_cited_only.md",
     "elixir/contract/api_map_url_sitemap.md",
     "elixir/contract/api_max_sim_rank.md",
     "elixir/contract/api_max_sim_score.md",
     "elixir/contract/api_redact_external.md",
     "elixir/contract/api_table_to_markdown.md",
     "elixir/contract/api_verify_excerpt.md",
+    "elixir/contract/api_verify_excerpt_missing.md",
     "elixir/contract/config_document_structure_with_headings.md",
     "elixir/contract/config_element_types.md",
     "elixir/contract/config_embedding_plugin.md",
@@ -599,12 +607,14 @@
     "go/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "go/contract/api_extract_with_layout_pages.md",
     "go/contract/api_find_unmarked_claims.md",
+    "go/contract/api_find_unmarked_claims_cited_only.md",
     "go/contract/api_map_url_sitemap.md",
     "go/contract/api_max_sim_rank.md",
     "go/contract/api_max_sim_score.md",
     "go/contract/api_redact_external.md",
     "go/contract/api_table_to_markdown.md",
     "go/contract/api_verify_excerpt.md",
+    "go/contract/api_verify_excerpt_missing.md",
     "go/contract/config_document_structure_with_headings.md",
     "go/contract/config_element_types.md",
     "go/contract/config_embedding_plugin.md",
@@ -742,12 +752,14 @@
     "java/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "java/contract/api_extract_with_layout_pages.md",
     "java/contract/api_find_unmarked_claims.md",
+    "java/contract/api_find_unmarked_claims_cited_only.md",
     "java/contract/api_map_url_sitemap.md",
     "java/contract/api_max_sim_rank.md",
     "java/contract/api_max_sim_score.md",
     "java/contract/api_redact_external.md",
     "java/contract/api_table_to_markdown.md",
     "java/contract/api_verify_excerpt.md",
+    "java/contract/api_verify_excerpt_missing.md",
     "java/contract/config_document_structure_with_headings.md",
     "java/contract/config_element_types.md",
     "java/contract/config_embedding_plugin.md",
@@ -885,12 +897,14 @@
     "kotlin-android/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "kotlin-android/contract/api_extract_with_layout_pages.md",
     "kotlin-android/contract/api_find_unmarked_claims.md",
+    "kotlin-android/contract/api_find_unmarked_claims_cited_only.md",
     "kotlin-android/contract/api_map_url_sitemap.md",
     "kotlin-android/contract/api_max_sim_rank.md",
     "kotlin-android/contract/api_max_sim_score.md",
     "kotlin-android/contract/api_redact_external.md",
     "kotlin-android/contract/api_table_to_markdown.md",
     "kotlin-android/contract/api_verify_excerpt.md",
+    "kotlin-android/contract/api_verify_excerpt_missing.md",
     "kotlin-android/contract/config_document_structure_with_headings.md",
     "kotlin-android/contract/config_element_types.md",
     "kotlin-android/contract/config_embedding_plugin.md",
@@ -1026,12 +1040,14 @@
     "php/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "php/contract/api_extract_with_layout_pages.md",
     "php/contract/api_find_unmarked_claims.md",
+    "php/contract/api_find_unmarked_claims_cited_only.md",
     "php/contract/api_map_url_sitemap.md",
     "php/contract/api_max_sim_rank.md",
     "php/contract/api_max_sim_score.md",
     "php/contract/api_redact_external.md",
     "php/contract/api_table_to_markdown.md",
     "php/contract/api_verify_excerpt.md",
+    "php/contract/api_verify_excerpt_missing.md",
     "php/contract/config_document_structure_with_headings.md",
     "php/contract/config_element_types.md",
     "php/contract/config_embedding_plugin.md",
@@ -1169,12 +1185,14 @@
     "python/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "python/contract/api_extract_with_layout_pages.md",
     "python/contract/api_find_unmarked_claims.md",
+    "python/contract/api_find_unmarked_claims_cited_only.md",
     "python/contract/api_map_url_sitemap.md",
     "python/contract/api_max_sim_rank.md",
     "python/contract/api_max_sim_score.md",
     "python/contract/api_redact_external.md",
     "python/contract/api_table_to_markdown.md",
     "python/contract/api_verify_excerpt.md",
+    "python/contract/api_verify_excerpt_missing.md",
     "python/contract/config_document_structure_with_headings.md",
     "python/contract/config_element_types.md",
     "python/contract/config_embedding_plugin.md",
@@ -1312,12 +1330,14 @@
     "ruby/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "ruby/contract/api_extract_with_layout_pages.md",
     "ruby/contract/api_find_unmarked_claims.md",
+    "ruby/contract/api_find_unmarked_claims_cited_only.md",
     "ruby/contract/api_map_url_sitemap.md",
     "ruby/contract/api_max_sim_rank.md",
     "ruby/contract/api_max_sim_score.md",
     "ruby/contract/api_redact_external.md",
     "ruby/contract/api_table_to_markdown.md",
     "ruby/contract/api_verify_excerpt.md",
+    "ruby/contract/api_verify_excerpt_missing.md",
     "ruby/contract/config_document_structure_with_headings.md",
     "ruby/contract/config_element_types.md",
     "ruby/contract/config_embedding_plugin.md",
@@ -1455,12 +1475,14 @@
     "rust/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "rust/contract/api_extract_with_layout_pages.md",
     "rust/contract/api_find_unmarked_claims.md",
+    "rust/contract/api_find_unmarked_claims_cited_only.md",
     "rust/contract/api_map_url_sitemap.md",
     "rust/contract/api_max_sim_rank.md",
     "rust/contract/api_max_sim_score.md",
     "rust/contract/api_redact_external.md",
     "rust/contract/api_table_to_markdown.md",
     "rust/contract/api_verify_excerpt.md",
+    "rust/contract/api_verify_excerpt_missing.md",
     "rust/contract/config_document_structure_with_headings.md",
     "rust/contract/config_element_types.md",
     "rust/contract/config_embedding_plugin.md",
@@ -1611,12 +1633,14 @@
     "swift/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "swift/contract/api_extract_with_layout_pages.md",
     "swift/contract/api_find_unmarked_claims.md",
+    "swift/contract/api_find_unmarked_claims_cited_only.md",
     "swift/contract/api_map_url_sitemap.md",
     "swift/contract/api_max_sim_rank.md",
     "swift/contract/api_max_sim_score.md",
     "swift/contract/api_redact_external.md",
     "swift/contract/api_table_to_markdown.md",
     "swift/contract/api_verify_excerpt.md",
+    "swift/contract/api_verify_excerpt_missing.md",
     "swift/contract/config_document_structure_with_headings.md",
     "swift/contract/config_element_types.md",
     "swift/contract/config_embedding_plugin.md",
@@ -1752,12 +1776,14 @@
     "typescript/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "typescript/contract/api_extract_with_layout_pages.md",
     "typescript/contract/api_find_unmarked_claims.md",
+    "typescript/contract/api_find_unmarked_claims_cited_only.md",
     "typescript/contract/api_map_url_sitemap.md",
     "typescript/contract/api_max_sim_rank.md",
     "typescript/contract/api_max_sim_score.md",
     "typescript/contract/api_redact_external.md",
     "typescript/contract/api_table_to_markdown.md",
     "typescript/contract/api_verify_excerpt.md",
+    "typescript/contract/api_verify_excerpt_missing.md",
     "typescript/contract/config_document_structure_with_headings.md",
     "typescript/contract/config_element_types.md",
     "typescript/contract/config_embedding_plugin.md",
@@ -1889,10 +1915,12 @@
     "wasm/contract/api_extract_bytes_input.md",
     "wasm/contract/api_extract_uri.md",
     "wasm/contract/api_find_unmarked_claims.md",
+    "wasm/contract/api_find_unmarked_claims_cited_only.md",
     "wasm/contract/api_map_url_sitemap.md",
     "wasm/contract/api_redact_external.md",
     "wasm/contract/api_table_to_markdown.md",
     "wasm/contract/api_verify_excerpt.md",
+    "wasm/contract/api_verify_excerpt_missing.md",
     "wasm/contract/config_document_structure_with_headings.md",
     "wasm/contract/config_element_types.md",
     "wasm/contract/config_embedding_plugin.md",
@@ -2028,12 +2056,14 @@
     "zig/contract/api_extract_with_external_redaction_invalid_encoding.md",
     "zig/contract/api_extract_with_layout_pages.md",
     "zig/contract/api_find_unmarked_claims.md",
+    "zig/contract/api_find_unmarked_claims_cited_only.md",
     "zig/contract/api_map_url_sitemap.md",
     "zig/contract/api_max_sim_rank.md",
     "zig/contract/api_max_sim_score.md",
     "zig/contract/api_redact_external.md",
     "zig/contract/api_table_to_markdown.md",
     "zig/contract/api_verify_excerpt.md",
+    "zig/contract/api_verify_excerpt_missing.md",
     "zig/contract/config_document_structure_with_headings.md",
     "zig/contract/config_element_types.md",
     "zig/contract/config_embedding_plugin.md",
@@ -2492,6 +2522,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "c"
+      },
+      "path": "c/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "c"
       },
@@ -2564,6 +2606,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "c"
+      },
+      "path": "c/contract/api_verify_excerpt_missing.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "c"
       },
@@ -2596,7 +2650,7 @@
       "target": "c",
       "session": "c",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -4208,6 +4262,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "csharp"
       },
@@ -4280,6 +4346,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "csharp"
+      },
+      "path": "csharp/contract/api_verify_excerpt_missing.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "csharp"
       },
@@ -4312,7 +4390,7 @@
       "target": "csharp",
       "session": "csharp",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -5912,6 +5990,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "dart"
       },
@@ -5984,6 +6074,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "dart"
+      },
+      "path": "dart/contract/api_verify_excerpt_missing.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "dart"
       },
@@ -6016,7 +6118,7 @@
       "target": "dart",
       "session": "dart",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -7604,6 +7706,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "elixir"
       },
@@ -7676,6 +7790,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "elixir"
+      },
+      "path": "elixir/contract/api_verify_excerpt_missing.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "elixir"
       },
@@ -7708,7 +7834,7 @@
       "target": "elixir",
       "session": "elixir",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -9320,6 +9446,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "go"
+      },
+      "path": "go/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "go"
       },
@@ -9392,6 +9530,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "go"
+      },
+      "path": "go/contract/api_verify_excerpt_missing.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "go"
       },
@@ -9424,7 +9574,7 @@
       "target": "go",
       "session": "go",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -11036,6 +11186,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "java"
+      },
+      "path": "java/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "java"
       },
@@ -11108,6 +11270,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "java"
+      },
+      "path": "java/contract/api_verify_excerpt_missing.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "java"
       },
@@ -11140,7 +11314,7 @@
       "target": "java",
       "session": "java",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -12752,6 +12926,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "kotlin_android"
       },
@@ -12824,6 +13010,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/contract/api_verify_excerpt_missing.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "kotlin_android"
       },
@@ -12856,7 +13054,7 @@
       "target": "kotlin_android",
       "session": "kotlin_android",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -14444,6 +14642,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "php"
+      },
+      "path": "php/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "php"
       },
@@ -14516,6 +14726,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "php"
+      },
+      "path": "php/contract/api_verify_excerpt_missing.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "php"
       },
@@ -14548,7 +14770,7 @@
       "target": "php",
       "session": "php",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -16160,6 +16382,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "python"
+      },
+      "path": "python/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "python"
       },
@@ -16232,6 +16466,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "python"
+      },
+      "path": "python/contract/api_verify_excerpt_missing.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "python"
       },
@@ -16264,7 +16510,7 @@
       "target": "python",
       "session": "python",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -17876,6 +18122,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "ruby"
       },
@@ -17948,6 +18206,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "ruby"
+      },
+      "path": "ruby/contract/api_verify_excerpt_missing.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "ruby"
       },
@@ -17980,7 +18250,7 @@
       "target": "ruby",
       "session": "ruby",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -19679,6 +19949,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "rust"
       },
@@ -19763,6 +20045,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "rust"
+      },
+      "path": "rust/contract/api_verify_excerpt_missing.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "rust"
       },
@@ -19804,7 +20098,7 @@
         "crate:serde_json",
         "crate:tokio"
       ],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -21806,6 +22100,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "swift"
       },
@@ -21878,6 +22184,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "swift"
+      },
+      "path": "swift/contract/api_verify_excerpt_missing.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "swift"
       },
@@ -21910,7 +22228,7 @@
       "target": "swift",
       "session": "swift",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -23498,6 +23816,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "node"
       },
@@ -23570,6 +23900,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "node"
+      },
+      "path": "typescript/contract/api_verify_excerpt_missing.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "node"
       },
@@ -23602,7 +23944,7 @@
       "target": "node",
       "session": "node",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -25142,6 +25484,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "wasm"
       },
@@ -25190,6 +25544,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "wasm"
+      },
+      "path": "wasm/contract/api_verify_excerpt_missing.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "wasm"
       },
@@ -25222,7 +25588,7 @@
       "target": "wasm",
       "session": "wasm",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -26810,6 +27176,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_find_unmarked_claims_cited_only",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_find_unmarked_claims_cited_only.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "api_map_url_sitemap",
         "language": "zig"
       },
@@ -26882,6 +27260,18 @@
     },
     {
       "key": {
+        "fixture_id": "api_verify_excerpt_missing",
+        "language": "zig"
+      },
+      "path": "zig/contract/api_verify_excerpt_missing.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "config_document_structure_with_headings",
         "language": "zig"
       },
@@ -26914,7 +27304,7 @@
       "target": "zig",
       "session": "zig",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -29023,6 +29413,66 @@
       "language": "zig"
     },
     {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "zig"
+    },
+    {
       "fixture_id": "api_map_url_sitemap",
       "language": "c"
     },
@@ -29372,6 +29822,66 @@
     },
     {
       "fixture_id": "api_verify_excerpt",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
       "language": "zig"
     },
     {
@@ -37589,6 +38099,66 @@
       "language": "zig"
     },
     {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_find_unmarked_claims_cited_only",
+      "language": "zig"
+    },
+    {
       "fixture_id": "api_map_url_sitemap",
       "language": "c"
     },
@@ -37938,6 +38508,66 @@
     },
     {
       "fixture_id": "api_verify_excerpt",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "c"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "go"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "java"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "node"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "php"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "python"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "api_verify_excerpt_missing",
       "language": "zig"
     },
     {
