@@ -211,3 +211,82 @@ fn a_render_without_images_leaves_out_an_image_mask() {
     assert!(left > 100, "the text still paints: {left}");
     assert!(left < 200 * 200 / 2, "the mask is left out: {left}");
 }
+
+#[test]
+#[expect(clippy::print_stdout, reason = "this proof emits a bounded scalar receipt")]
+fn same_colour_fallback_has_no_visible_native_glyph_paint() {
+    use sha2::{Digest, Sha256};
+
+    const SOURCE: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../xberg/tests/fixtures/pdf/discarded-noise-2312/same-colour-title.pdf",
+    ));
+    const SOURCE_SHA: &str = "3ff8d471039963ace93f29358ca95f5ed289e944a3336e6c13a9102bb685b5f9";
+    const DPI: u32 = 144;
+    const BYTE_LIMIT: usize = 1 << 26;
+    let sha256_hex = |bytes: &[u8]| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    assert_eq!(sha256_hex(SOURCE), SOURCE_SHA);
+
+    let same_colour = PdfDocument::from_bytes(SOURCE.to_vec()).expect("open exact fixture");
+    let visible = text_pdf("0 g BT /F1 60 Tf 20 80 Td (HHH) Tj ET");
+    let faint = text_pdf("0.98 g BT /F1 60 Tf 20 80 Td (HHH) Tj ET");
+    let results = [
+        ("visible", &visible, (400, 400), 1),
+        ("faint", &faint, (400, 400), 1),
+        ("same_colour", &same_colour, (1224, 1584), 2),
+    ]
+    .map(|(case, document, frame, expected_words)| {
+        assert_eq!(document.page_count().ok(), Some(1));
+        let info = document.get_page_info(0).expect("one readable page");
+        let media = info.media_box;
+        assert_eq!(info.rotation, 0);
+        assert!(media.x == 0.0 && media.y == 0.0 && info.crop_box.is_none_or(|crop| crop == media));
+        assert_eq!((media.width * 2.0, media.height * 2.0), (frame.0 as f32, frame.1 as f32));
+
+        let lines = document.extract_text_lines(0).expect("read native lines");
+        let spans = document.extract_painting_spans(0).expect("read native paint provenance");
+        let native_words: Vec<_> = lines.iter().flat_map(|line| line.text.split_whitespace()).collect();
+        let painted_words = spans.iter().flat_map(|span| span.text.split_whitespace());
+        let complete_words = native_words.iter().copied().eq(painted_words);
+        let all_in_frame = spans.iter().all(|span| {
+            let rect = span.bbox;
+            rect.x >= media.x
+                && rect.y >= media.y
+                && rect.width > 0.0
+                && rect.height > 0.0
+                && rect.x + rect.width <= media.width
+                && rect.y + rect.height <= media.height
+        });
+
+        let mask = render_margin_text_ink_rasters(document, 0, DPI, BYTE_LIMIT, || false)
+            .expect("matching full-color raster pair within the work bound")
+            .expect("the raster pair completed");
+        assert_eq!((mask.width, mask.height), frame);
+        assert_eq!(mask.changed.len(), (mask.width * mask.height) as usize);
+        assert!(mask.changed.iter().all(|&pixel| pixel <= 1));
+        let changed = mask.changed.iter().filter(|&&pixel| pixel == 1).count();
+        let mask_hash = sha256_hex(&mask.changed);
+        println!(
+            "proof6050_ink case={case} width={} height={} native_words={} painted_spans={} complete_words={complete_words} all_in_frame={all_in_frame} changed={changed} mask_sha256={mask_hash}",
+            mask.width,
+            mask.height,
+            native_words.len(),
+            spans.len(),
+        );
+        assert_eq!(native_words.len(), expected_words);
+        assert!(!spans.is_empty() && complete_words && all_in_frame);
+        changed
+    });
+
+    assert!(results[0] > 0, "standard visible glyph paint must change pixels");
+    assert!(results[1] > 0, "faint visible glyph paint must change pixels");
+    assert_eq!(
+        results[2], 0,
+        "same-colour title leaves the final full-color page unchanged"
+    );
+}
