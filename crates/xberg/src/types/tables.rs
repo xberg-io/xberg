@@ -178,10 +178,34 @@ impl PartialEq for TableOcrRead {
     }
 }
 
-/// Forget the words that the cells of each table print. A step that turns or mirrors the frame of a
-/// read calls this: the places of the words are parts of the frame as it was read, and after the
-/// step they point at other words of the page. A table without these words stays on the page and
-/// holds no word of another table. A step that only scales the frame keeps them. ~keep
+/// Undo a known turn of the table's entire source raster. The bounds are normalized to each side
+/// independently, so swapping axes and subtracting from the full side also works on nonsquare reads. ~keep
+#[cfg(pdf_ocr)]
+pub(crate) fn undo_ocr_cell_word_rotation(tables: &mut [Arc<Table>], correction: u16) {
+    let full = u16::MAX;
+    let project = |[left, top, right, bottom]| match correction {
+        90 => [top, full - right, bottom, full - left],
+        180 => [full - right, full - bottom, full - left, full - top],
+        270 => [full - bottom, left, full - top, right],
+        _ => [left, top, right, bottom],
+    };
+    for table in tables {
+        if table
+            .ocr_read
+            .0
+            .as_ref()
+            .is_some_and(|read| !read.cell_words.is_empty())
+            && let Some(read) = Arc::make_mut(table).ocr_read.0.as_mut()
+        {
+            for word in &mut Arc::make_mut(read).cell_words {
+                word.bounds = project(word.bounds);
+            }
+        }
+    }
+}
+
+/// Forget table word places when the source raster cannot be projected into the comparison frame.
+/// A table without these words stays on the page and holds no word of another table. ~keep
 #[cfg(pdf_ocr)]
 pub(crate) fn forget_ocr_cell_words(tables: &mut [Arc<Table>]) {
     for table in tables {

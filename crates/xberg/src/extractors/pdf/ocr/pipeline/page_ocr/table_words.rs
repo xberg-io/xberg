@@ -11,8 +11,8 @@ use crate::types::internal::table_grid::TableGridSidecar;
 use crate::types::{OcrCellWord, OcrTableRead, Table};
 
 /// The step of one page: [`drop_tables_held_by_another`], only for a read whose receipt says that its
-/// backend did not turn the raster. The places of the words of a turned read are parts of the turned
-/// raster, so all tables of such a read stay, and so do the tables of a read without a receipt.
+/// backend did not turn the raster. Its word places may be projected across the page's upright
+/// correction. Tables of backend-turned reads and reads without a receipt stay.
 ///
 /// A receipt that a later step builds by default also says that the raster was not turned. Such a
 /// read has no engine table with words: only the Tesseract backend records them, and it writes the
