@@ -1,59 +1,202 @@
-name: CI Rust
+name: Dart native full-width unsigned qualification
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      product_head:
+        description: Signed projection directly on d51a89b1
+        required: true
+        type: string
+      proof_tree:
+        description: Tree of the signed workflow-only child
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  MAIN: d51a89b1217fcee4ea0bd8e2a110cec769d3457e
+  MAIN_TREE: 119e8d30563f5069edce0b7a49f3a3f03bc33ebe
+  PRODUCT_TREE: e3956f3eaac9d1f9051e81adde0335885bb36e9b
+  ORT_VERSION: "1.32.0"
+  BUILD_PROFILE: ci
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  RUST_MIN_STACK: "16777216"
+  DART_SUPPRESS_ANALYTICS: "true"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  dart-native:
+    name: Five named Dart tests against a freshly compiled Linux x86_64 bridge
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact product projection and proof provenance
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = xberg-io/xberg
+          test "$GITHUB_REF" = refs/heads/proof/5881-dart-native-d51a
+          sha='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha && "$PROOF_TREE" =~ $sha ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git show -s --format=%P "$PRODUCT_HEAD")" = "$MAIN"
+          test "$(git rev-parse "$MAIN^{tree}")" = "$MAIN_TREE"
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test -z "$(git status --porcelain)"
+          test "$(git diff --name-only "$PRODUCT_HEAD" HEAD)" = .github/workflows/ci-rust.yaml
+          printf '%s\n' docs-site/src/content/docs/migration/from-xberg-v1.md \
+            packages/dart/test/unsigned_size_test.dart > "$RUNNER_TEMP/5881-product-paths"
+          git diff --name-only "$MAIN" "$PRODUCT_HEAD" | diff -u "$RUNNER_TEMP/5881-product-paths" -
+          sha256sum --check <<'PINNED'
+          4195eb78e36f930ff780c6bcb878c3fa9ac187c44e57b13aeba9a8654f08879e  docs-site/src/content/docs/migration/from-xberg-v1.md
+          3d73a6c830606640df22a0159130f73337268831873c148c477a5210d93c9f0b  packages/dart/test/unsigned_size_test.dart
+          0aa5670fceedee666c7b72962b6636e4774fbfcb4af3299cb6b9bfd456d2a4ff  packages/dart/test/default_config_test.dart
+          ee68e656eaff93f2ec29726affc2737c4425d8480274b8ec50a3d9ad370509f2  packages/dart/test/negative_limit_test.dart
+          PINNED
+          printf 'proof5881 main=%s product=%s product_tree=%s proof_tree=%s\n' "$MAIN" "$PRODUCT_HEAD" "$PRODUCT_TREE" "$PROOF_TREE"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5881-dart-native-x86
+          target: x86_64-unknown-linux-gnu
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: proof-5881-dart-native
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: "3.14.5"
+
+      - name: Build and verify the x86_64 native Dart library
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          dart --version 2>&1 | grep -E '^Dart SDK version: 3\.14\.5 .*"linux_x64"$'
+          unset ALEF_FRB_REGENERATE_ON_BUILD
+          target="$RUNNER_TEMP/5881-dart-target"
+          log="$RUNNER_TEMP/5881-build.log"
+          if ! CARGO_TARGET_DIR="$target" cargo build --locked --release -p xberg-dart > "$log" 2>&1; then
+            echo 'proof5881 native_build=failed'
+            { grep -oE '^error\[E[0-9]{4}\]' "$log" || true; } | sort | uniq -c
+            exit 1
+          fi
+          native="$target/release/libxberg_dart.so"
+          test -s "$native"
+          python3 - "$native" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import sys
+
+          with Path(sys.argv[1]).open('rb') as bridge:
+              header = bridge.read(20)
+              if header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != 62:
+                  raise SystemExit('native artifact is not a little-endian x86_64 ELF')
+              bridge.seek(0)
+              print(f'proof5881 native_sha256={hashlib.file_digest(bridge, "sha256").hexdigest()} elf_bits=64')
+          PY
+          git diff --exit-code HEAD
+          printf 'FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR=%s\n' "$target/release" >> "$GITHUB_ENV"
+
+      - name: Execute the three unsigned cases and two existing controls
+        working-directory: packages/dart
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH="$FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR:${ORT_LIB_LOCATION:-}:/usr/local/lib:${LD_LIBRARY_PATH:-}"
+          dart pub get
+          file="$RUNNER_TEMP/5881-tests.jsonl"
+          status=0
+          dart test --reporter json --concurrency=1 test/unsigned_size_test.dart test/default_config_test.dart \
+            test/negative_limit_test.dart > "$file" 2> "$RUNNER_TEMP/5881-tests.stderr" || status=$?
+          printf 'proof5881 dart_test_exit=%d\n' "$status"
+          python3 - "$file" "$status" <<'PY'
+          import collections
+          import json
+          from pathlib import Path
+          import sys
+
+          wanted = {
+              'test/unsigned_size_test.dart': {
+                  'ArchiveMetadata totalSize round-trips full-width u64 values through Rust': 'u64_result',
+                  'SecurityLimits maxContentSize round-trips and extracts with full-width native usize values': 'usize_result_and_argument',
+                  'maxContentSize rejects negative and wider-than-u64 values with its field name': 'usize_field_range',
+              },
+              'test/default_config_test.dart': {
+                  'an ExtractionConfig with no arguments is the default': 'default_config',
+              },
+              'test/negative_limit_test.dart': {
+                  'extract rejects a negative security limit': 'existing_limit_range',
+              },
+          }
+          events = []
+          malformed = 0
+          for line in Path(sys.argv[1]).read_text(errors='replace').splitlines():
+              try:
+                  event = json.loads(line)
+              except ValueError:
+                  malformed += 1
+                  continue
+              if not isinstance(event, dict):
+                  malformed += 1
+                  continue
+              events.append(event)
+          suite_events = [event['suite'] for event in events if event.get('type') == 'suite']
+          suites = {
+              suite['id']: (Path(suite['path']).resolve(), suite.get('platform'))
+              for suite in suite_events if suite.get('path') is not None
+          }
+          by_path = {Path(path).resolve(): cases for path, cases in wanted.items()}
+          starts = {
+              event['test']['id']: event['test'] for event in events if event.get('type') == 'testStart'
+          }
+          done = [event for event in events if event.get('type') == 'done']
+          expected_cases = collections.Counter(case for cases in wanted.values() for case in cases.values())
+          qualified = collections.Counter()
+          visible = 0
+          for event in events:
+              if event.get('type') != 'testDone' or event.get('hidden') is not False:
+                  continue
+              visible += 1
+              start = starts.get(event['testID'], {})
+              path, platform = suites.get(start.get('suiteID'), (None, None))
+              case = by_path.get(path, {}).get(start.get('name'))
+              if case and platform == 'vm' and event.get('result') == 'success' and event.get('skipped') is False:
+                  qualified[case] += 1
+          exact = sum(qualified[case] == 1 for case in expected_cases)
+          runner_success = len(done) == 1 and done[0].get('success') is True
+          print(f'proof5881 visible={visible} exact={exact} reporter_done={int(runner_success)} malformed={malformed}')
+          for case in sorted(expected_cases):
+              print(f'proof5881 case={case} passed={qualified[case]}')
+          if int(sys.argv[2]) != 0 or not runner_success or visible != 5 or qualified != expected_cases or malformed:
+              raise SystemExit('Dart native receipt did not qualify exactly five named, unskipped cases')
+          PY
+          git diff --exit-code HEAD
