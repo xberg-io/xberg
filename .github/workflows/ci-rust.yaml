@@ -1,59 +1,184 @@
-name: CI Rust
+name: Qualify current Docling OCR cache lifecycle
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof commit tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  docling:
+    name: OCR lifecycle ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [cache, caption, positive]
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5725-classifier-cache-5d0a' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 160
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      RUST_TEST_THREADS: "1"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_REQUIRE_TESSDATA: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      BASE: 5d0a209c36a6aab294f4ac1b06b49249ef06be59
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      DISPATCH_TREE: ${{ inputs.proof_tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          submodules: true
+          persist-credentials: false
+
+      - name: Require exact scratch instrumentation on signed main
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE"
+          test "$DISPATCH_TREE" = "$(git rev-parse 'HEAD^{tree}')"
+          diff -u <(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/core/extractor/cacheability.rs
+          crates/xberg/src/core/extractor/cacheability/request_models.rs
+          crates/xberg/src/extractors/pdf/ocr/number_recovery.rs
+          crates/xberg/src/extractors/pdf/ocr/orientation_retry.rs
+          crates/xberg/src/ocr/cache.rs
+          crates/xberg/src/ocr/processor/execution.rs
+          crates/xberg/tests/helpers/mod.rs
+          crates/xberg/tests/pdf_ocr_caption_2530.rs
+          scripts/ci/probe-5725-cache-finalization.py
+          PATHS
+          ) <(git diff --name-only "$BASE" HEAD)
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          while read -r path blob; do
+            test "$(git rev-parse "HEAD:$path")" = "$blob"
+          done <<'BLOBS'
+          crates/xberg/src/core/extractor/cacheability.rs dc3e411cb989a2e17ca897bca51d894c8ed732ff
+          crates/xberg/src/core/extractor/cacheability/request_models.rs beb012bc54c41e643e840a72bc8f3719fc7be64b
+          crates/xberg/src/extractors/pdf/ocr/number_recovery.rs 10263f5e4b9587b8fa1f8d39f9a5f53fc50f9bcb
+          crates/xberg/src/extractors/pdf/ocr/orientation_retry.rs b9c3692e979dfc994e1c4d5b342b1cc0211bd3f9
+          crates/xberg/src/ocr/cache.rs 061e2ce82db6f5753b6ffa248b687943208962ee
+          crates/xberg/src/ocr/processor/execution.rs e683d8740a96ff7fa59aec65f8dacf6d12a3be1f
+          crates/xberg/tests/helpers/mod.rs edefa00b048004e575e0e2ad85da875edcf24aa3
+          crates/xberg/tests/pdf_ocr_caption_2530.rs 3b5d37fcd6efbd984f0d46ed9f9a09d9c344b1b5
+          BLOBS
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: pdf_scanned/docling_scanned.pdf
+
+      - name: Verify the exact public fixture bytes
+        shell: bash
+        run: |
+          printf '%s  %s\n' 874bada67b7bf700d42df25265823799955ae37ba3ec0e283747d1f2cd5d94f7 \
+            test_documents/pdf_scanned/docling_scanned.pdf | sha256sum --check
+          printf '%s  %s\n' c26eac5214c6b9c6e99ab3d5d5d4640e97d1a8ab2eaebe8194efbb61327aa9c8 \
+            fixtures/images/test_hello_world.png | sha256sum --check --status
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Provision the pinned English and orientation models
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5725-d7-tessdata")"
+          test -s "$tessdata/eng.traineddata"
+          test -s "$tessdata/osd.traineddata"
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Stage the stock pinned document-orientation classifier
+        if: matrix.lane != 'positive'
+        uses: ./.github/actions/setup-paddle-ocr-models
+        with:
+          models: doc-ori
+          cache-key-suffix: document-orientation-onnx
+        env:
+          XBERG_OFFLINE: "0"
+          HF_HUB_OFFLINE: "0"
+
+      - name: Verify the classifier in the exact offline resolver snapshot
+        if: matrix.lane != 'positive'
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision=bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8
+          path="$HF_HUB_CACHE/models--xberg-io--paddleocr-onnx-models/snapshots/$revision/v2/classifiers/PP-LCNet_x1_0_doc_ori.onnx"
+          printf '%s  %s\n' 6b742aebce6f0f7f71f747931ac7becfc7c96c51641e14943b291eeb334e7947 "$path" | sha256sum --check --status
+          test "$XBERG_OFFLINE" = 1
+          test "$HF_HUB_OFFLINE" = 1
+          test -f "$ORT_DYLIB_PATH"
+          echo 'proof5725 classifier_pin=1 offline_resolver_snapshot=1'
+
+      - name: Verify one exact lane and relay only scalar receipts
+        shell: bash
+        env:
+          XBERG_PROOF_5725_CACHE: "1"
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/5725-cache.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          selector=caption_prose_is_identical_with_the_caches_cold_warm_and_off
+          features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+          if [[ "$LANE" == caption ]]; then
+            export XBERG_PROOF_5725_CAPTION_ONLY=1
+          elif [[ "$LANE" == positive ]]; then
+            selector=ordinary_png_ocr_renames_a_cold_entry_and_reads_it_warm
+            controls=(
+              core::extractor::cacheability::request_models::tests::mapped_model_edit_blocks_cache_publication_at_the_request_boundary
+              core::extractor::cacheability::request_models::timed_out_worker_cannot_publish_deferred_ocr_results
+              core::extractor::cacheability::request_models::worker_cannot_enqueue_after_deferred_ocr_queue_is_drained
+              core::extractor::cacheability::request_models::ocr_writes_over_the_queue_bound_are_not_queued
+            )
+            for control in "${controls[@]}"; do
+              if ! env -u XBERG_PROOF_5725_CACHE cargo test --locked -p xberg --features "$features" \
+                --lib -- --exact --test-threads=1 "$control" >"$log" 2>&1; then
+                printf 'proof5725 control=%s status=failed\n' "$control"
+                grep -Eo 'error\[E[0-9]{4}\]' "$log" | sort -u || true
+                exit 1
+              fi
+              test "$(grep -Fxc "test $control ... ok" "$log")" = 1
+              test "$(grep -Ec '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log")" = 1
+              printf 'proof5725 control=%s collected=1 passed=1\n' "$control"
+            done
+          fi
+          rc=0
+          cargo test --locked -p xberg --features "$features" \
+            --test pdf_ocr_caption_2530 -- --exact --show-output --test-threads=1 "$selector" \
+            >"$log" 2>&1 || rc=$?
+          python3 scripts/ci/probe-5725-cache-finalization.py "$log" "$rc" "$selector" "$LANE"

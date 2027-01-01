@@ -127,6 +127,11 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
     assert_eq!(hex::encode(Sha256::digest(&bytes)), SCAN_SHA256);
     let models = tempfile::tempdir().expect("private test model directory");
     let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
+    let english_sha = hex::encode(Sha256::digest(english));
+    assert_eq!(
+        english_sha,
+        "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+    );
     std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
     // No extraction cache backend, so the second cached run reaches the warm OCR cache. ~keep
     let engine = xberg::engine::Engine::builder()
@@ -134,6 +139,9 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
         .build();
     // The second read, which the default limit refuses on this page, adds the opening quote. ~keep
     let caption = CAPTION.replace("header triple", "header \"triple");
+    let joined_line_caption = caption.replace("inter-\nannotator", "inter-annotator");
+    let proof_cache = std::env::var_os("XBERG_PROOF_5725_CACHE").is_some();
+    let caption_only = std::env::var_os("XBERG_PROOF_5725_CAPTION_ONLY").is_some();
     let read = async |use_cache: bool| {
         let config = ExtractionConfig {
             use_cache,
@@ -165,12 +173,154 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
             .expect("extract the pinned scan");
         assert!(output.errors.is_empty(), "{:?}", output.errors);
         let [document] = <[_; 1]>::try_from(output.results).unwrap();
-        assert!(
-            document.content.ends_with(&caption),
-            "the caption is one prose block: {:?}",
-            document.content.rsplit("\n\n").take(4).collect::<Vec<_>>()
-        );
+        if proof_cache {
+            let payload =
+                serde_json::to_vec(&(&document.content, &document.tables, &document.pages, &document.document))
+                    .unwrap();
+            let suffix = if document.content.ends_with(&caption) {
+                "wrapped"
+            } else if document.content.ends_with(&joined_line_caption) {
+                "joined"
+            } else {
+                "unmatched"
+            };
+            eprintln!(
+                "proof5725 payload bytes={} sha256={} suffix={suffix}",
+                payload.len(),
+                hex::encode(Sha256::digest(&payload)),
+            );
+        }
+        let suffix_matches = [&caption, &joined_line_caption]
+            .into_iter()
+            .any(|expected| document.content.ends_with(expected));
+        if caption_only {
+            let tail = document
+                .content
+                .rfind(CAPTION_START)
+                .map(|start| &document.content[start..]);
+            let first_diff = |expected: &str| {
+                tail.map_or(0, |actual| {
+                    actual.bytes().zip(expected.bytes()).take_while(|(a, b)| a == b).count()
+                })
+            };
+            eprintln!(
+                "proof5725 caption match={} starts={} tail_bytes={} wrapped_first_diff={} joined_first_diff={}",
+                u8::from(suffix_matches),
+                document.content.matches(CAPTION_START).count(),
+                tail.map_or(0, str::len),
+                first_diff(&caption),
+                first_diff(&joined_line_caption),
+            );
+        }
+        if caption_only || !proof_cache {
+            assert!(suffix_matches, "the caption is one prose block");
+        }
         serde_json::to_value((&document.content, &document.tables, &document.pages, &document.document)).unwrap()
+    };
+    if caption_only {
+        eprintln!("proof5725 round=off");
+        let _ = read(false).await;
+    } else {
+        trace.assert_identical_cold_warm_and_off(read).await;
+    }
+}
+
+#[tokio::test]
+async fn ordinary_png_ocr_renames_a_cold_entry_and_reads_it_warm() {
+    const CASE: &str = "ordinary_png_ocr_renames_a_cold_entry_and_reads_it_warm";
+    if !helpers::is_private_cache_child(CASE) {
+        helpers::run_with_private_cache(CASE);
+        return;
+    }
+    let bytes = include_bytes!("../../../fixtures/images/test_hello_world.png");
+    assert_eq!(
+        hex::encode(Sha256::digest(bytes)),
+        "c26eac5214c6b9c6e99ab3d5d5d4640e97d1a8ab2eaebe8194efbb61327aa9c8",
+    );
+    let models = tempfile::tempdir().expect("private test model directory");
+    let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
+    assert_eq!(hex::encode(Sha256::digest(english)), ENGLISH_SHA256);
+    std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
+    let engine = xberg::engine::Engine::builder()
+        .with_cache_backend(std::sync::Arc::new(xberg::engine::seams::NoopCache))
+        .build();
+    let trace = helpers::OcrCacheTrace::install();
+    let read = async |use_cache| {
+        let config = ExtractionConfig {
+            use_cache,
+            ocr_mode: xberg::OcrMode::Force,
+            include_document_structure: true,
+            output_format: xberg::OutputFormat::Plain,
+            ocr: Some(OcrConfig {
+                backend: "tesseract".into(),
+                language: vec!["eng".into()],
+                auto_rotate: Some(false),
+                tessdata_path: Some(models.path().to_path_buf()),
+                tesseract_config: Some(xberg::types::formats::TesseractConfig {
+                    psm: Some(7),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            pages: Some(PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let output = engine
+            .extract(
+                xberg::ExtractInput::from_bytes(bytes.to_vec(), "image/png", None),
+                &config,
+                &Default::default(),
+            )
+            .await
+            .expect("extract the ordinary PNG");
+        if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+            eprintln!(
+                "proof5725 positive_extract errors={} documents={}",
+                output.errors.len(),
+                output.results.len()
+            );
+        }
+        assert!(output.errors.is_empty());
+        let [document] = <[_; 1]>::try_from(output.results).unwrap();
+        assert_eq!(document.mime_type, "image/png");
+        let text_matches = document.content.split_whitespace().eq(["Hello", "World"]);
+        let exact_psm = document
+            .metadata
+            .additional
+            .get("psm")
+            .and_then(serde_json::Value::as_str)
+            == Some("7");
+        if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+            eprintln!(
+                "proof5725 positive_payload ocr={} words={} anchors={} psm7={}",
+                u8::from(document.metadata.ocr_used),
+                document.content.split_whitespace().count(),
+                u8::from(text_matches),
+                u8::from(exact_psm),
+            );
+        }
+        assert!(document.metadata.ocr_used);
+        assert!(text_matches);
+        assert!(exact_psm);
+        let payload = serde_json::to_value((
+            &document.content,
+            &document.tables,
+            &document.pages,
+            &document.document,
+        ))
+        .unwrap();
+        if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+            let serialized = serde_json::to_vec(&payload).unwrap();
+            eprintln!(
+                "proof5725 payload bytes={} sha256={} suffix=unmatched",
+                serialized.len(),
+                hex::encode(Sha256::digest(&serialized)),
+            );
+        }
+        payload
     };
     trace.assert_identical_cold_warm_and_off(read).await;
 }

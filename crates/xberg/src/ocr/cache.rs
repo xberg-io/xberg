@@ -337,6 +337,9 @@ impl OcrCache {
             }
             OcrError::CacheError(format!("Failed to rename cache file: {}", e))
         })?;
+        if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+            eprintln!("proof5725 event=rename");
+        }
         Ok(true)
     }
 

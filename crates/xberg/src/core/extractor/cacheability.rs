@@ -450,11 +450,17 @@ pub(crate) use request_models::request_model_digest;
 #[cfg(ocr_native)]
 pub(crate) fn defer_ocr_cache_write(write: impl FnOnce() + Send + 'static) {
     if ocr_stop_requested() {
+        if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+            eprintln!("proof5725 event=admission_stopped");
+        }
         return;
     }
     if let Some(models) = current().and_then(|context| context.3) {
         models.defer(write);
     } else {
+        if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+            eprintln!("proof5725 event=admission_inline");
+        }
         write();
     }
 }

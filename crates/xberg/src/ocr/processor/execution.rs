@@ -2973,10 +2973,21 @@ fn process_source_resolved(
     // document cached as one format for a request for another (#205).
     // A read that counts only when the classifier turns the page cannot take an upright one from
     // the cache. ~keep
+    let proof_cache = std::env::var_os("XBERG_PROOF_5725_CACHE").is_some();
     if config.use_cache
         && !request.read.turned_page_only
-        && let Some((cached_result, observations)) =
-            cache.get_cached_read(&image_hash, "tesseract", &config_str, output_format.as_ref())?
+        && let Some((cached_result, observations)) = {
+            let lookup = cache.get_cached_read(&image_hash, "tesseract", &config_str, output_format.as_ref());
+            if proof_cache {
+                let outcome = match &lookup {
+                    Ok(Some(_)) => "hit",
+                    Ok(None) => "miss",
+                    Err(_) => "error",
+                };
+                eprintln!("proof5725 cache=lookup outcome={outcome}");
+            }
+            lookup?
+        }
         && models.if_result_current(config, || ()).is_some()
         && !crate::core::extractor::cacheability::ocr_stop_requested()
     {
@@ -2984,6 +2995,9 @@ fn process_source_resolved(
         tracing::Span::current().record(crate::telemetry::conventions::CACHE_HIT, true);
         report_geometry(request.read, &observations);
         block_outer_cache_for_retry(&cached_result);
+        if proof_cache {
+            eprintln!("proof5725 cache=usable_hit");
+        }
         return Ok(cached_result);
     }
 
@@ -3013,6 +3027,14 @@ fn process_source_resolved(
     let orientation_failed = result
         .metadata
         .contains_key(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY);
+    if proof_cache {
+        eprintln!(
+            "proof5725 cache=store_gate enabled={} orientation_failed={} stopped={}",
+            u8::from(config.use_cache),
+            u8::from(orientation_failed),
+            u8::from(crate::core::extractor::cacheability::ocr_stop_requested())
+        );
+    }
     if orientation_failed {
         crate::core::extractor::cacheability::block_outer_result_publication();
     }
@@ -3020,10 +3042,16 @@ fn process_source_resolved(
         models.if_result_current(config, || {
             let cache = cache.clone();
             let result = result.clone();
+            if proof_cache {
+                eprintln!("proof5725 cache=store_submitted");
+            }
             crate::core::extractor::cacheability::defer_ocr_cache_write(move || {
                 let format = output_format.as_ref();
                 let stored =
                     cache.set_cached_read(&image_hash, "tesseract", &config_str, format, &result, &observations);
+                if proof_cache {
+                    eprintln!("proof5725 cache=store_completed ok={}", u8::from(stored.is_ok()));
+                }
                 if let Err(error) = stored {
                     tracing::warn!(%error, "Failed to cache the OCR result; the next identical request will re-run OCR");
                 }
