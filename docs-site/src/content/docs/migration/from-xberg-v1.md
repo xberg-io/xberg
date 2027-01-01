@@ -1791,8 +1791,13 @@ In Python, the option classes take keyword arguments only: write `OcrConfig(back
 In Node, Rust `u64` values such as byte counts are returned as `bigint`. Inputs take a `bigint` or a safe-integer
 `number`.
 
-In PHP and Dart, a negative value for an unsigned limit such as `max_archive_size` is an error. Omit the field to keep
-the default.
+In Dart, unsigned Rust `u64` and `usize` fields are `BigInt`, including `ArchiveMetadata.totalSize` and
+`SecurityLimits.maxContentSize`. Use `BigInt.from` or `BigInt.parse` to construct them; do not convert a size through
+`double`. `usize` values still have the native target's pointer-width limit. `XbergBridge` rejects negative values and
+values wider than `u64` with a field-specific `RangeError` before crossing FFI.
+
+In PHP, a negative value for an unsigned limit such as `max_archive_size` is an error. Omit the field to keep the
+default.
 
 In Go, `ExtractInput.Kind` is a pointer, and nil means the default. `ExtractInputFromBytes` and `ExtractInputFromURI`
 set it.
