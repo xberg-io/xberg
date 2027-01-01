@@ -18,9 +18,7 @@ For the example in this section, the rank of the first matrix is $2 (R_{1} = 2)$
 
 - (3) Let *F*<sub>*M*</sub> = the number of matrices with *R*<sub></sub>= *M* (full rank),
 
-*F*<sub>*M-1*</sub> = the number of matrices with *R*<sub></sub>= *M-1* (full rank - 1), *N – F*<sub>*M*</sub>
-
-- *F*<sub>*M-1*</sub> = the number of matrices remaining.
+*F*<sub>*M-1*</sub> = the number of matrices with *R*<sub></sub>= *M-1* (full rank - 1), *N – F*<sub>*M*</sub> *- F*<sub>*M-1*</sub> = the number of matrices remaining.
 
 For the example in this section, *F*<sub>*M*</sub> *= F*<sub>*3*</sub> *= 1* (*R*<sub>*2*</sub> has the full rank of 3 *), F*<sub>*M-1*</sub> *= F*<sub>*2*</sub> *= 1* (*R*<sub>*1*</sub> has rank 2), and no matrix has any lower rank.
 

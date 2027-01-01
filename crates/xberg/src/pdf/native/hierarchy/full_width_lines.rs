@@ -15,8 +15,10 @@ const MAX_MARK_SHIFT_EM: f32 = 0.55;
 const MAX_MARK_SIZE_RATIO: f32 = 0.8;
 /// Space between a mark and the text it is set at.
 const MAX_MARK_GAP_EM: f32 = 0.15;
-/// How many spans back the text of a mark is searched. A line with formulas has a few dozen spans.
-const MAX_SPANS_BEFORE_MARK: usize = 64;
+/// An accent stands over a letter that is drawn on its own, not over a longer piece of text.
+const MAX_ACCENTED_LETTERS: usize = 2;
+/// How many spans away the text of a mark is searched. A line with formulas has a few dozen spans.
+const MAX_SPANS_TO_MARK: usize = 64;
 /// Names of variables and functions in formulas are mostly shorter than this.
 const MIN_WORD_LETTERS: usize = 4;
 
@@ -53,7 +55,7 @@ pub(super) fn keep_lowered_marks_in_their_line(spans: &mut [TextSpan]) {
         if !is_usable_span(mark) || !is_unrotated(mark) || mark.wmode != 0 || !follows_next_line(&spans[index - 1]) {
             continue;
         }
-        let first = index.saturating_sub(MAX_SPANS_BEFORE_MARK);
+        let first = index.saturating_sub(MAX_SPANS_TO_MARK);
         let base = spans[first..index].iter().rposition(|span| {
             let size = span.font_size;
             let drop = span.reading_order_y() - mark.reading_order_y();
@@ -67,6 +69,38 @@ pub(super) fn keep_lowered_marks_in_their_line(spans: &mut [TextSpan]) {
         });
         if let Some(base) = base {
             spans[first + base + 1..=index].rotate_right(1);
+        }
+    }
+}
+
+/// Put each accent that the rows read before its line behind the letter it stands over.
+///
+/// TeX draws the hat of a letter as a glyph of its own, above the letter's baseline. ~keep
+pub(super) fn keep_accents_at_their_letter(spans: &mut [TextSpan]) {
+    for index in (0..spans.len()).rev() {
+        let accent = &spans[index];
+        let mut glyphs = accent.text.trim().chars();
+        let is_accent = matches!(
+            (glyphs.next(), glyphs.next()),
+            (Some(glyph), None) if xberg_native_pdf::text::spacing_accent_combining_mark(glyph).is_some()
+        );
+        if !is_accent || !is_unrotated(accent) || accent.wmode != 0 {
+            continue;
+        }
+        let center = (accent.bbox.x + accent.bbox.right()) * 0.5;
+        let end = (index + 1 + MAX_SPANS_TO_MARK).min(spans.len());
+        let letter = spans[index + 1..end].iter().position(|span| {
+            let rise = accent.reading_order_y() - span.reading_order_y();
+            is_unrotated(span)
+                && span.wmode == 0
+                && span.font_size >= accent.font_size * MAX_MARK_SIZE_RATIO
+                && rise > 0.0
+                && rise <= accent.font_size * MAX_MARK_SHIFT_EM
+                && (span.bbox.x..=span.bbox.right()).contains(&center)
+                && span.text.trim().chars().count() <= MAX_ACCENTED_LETTERS
+        });
+        if let Some(letter) = letter {
+            spans[index..=index + 1 + letter].rotate_left(1);
         }
     }
 }
@@ -212,7 +246,7 @@ mod tests {
 
     use super::super::select_reading_order;
     use super::super::test_spans::{span, texts};
-    use super::{full_width_lines, keep_lowered_marks_in_their_line};
+    use super::{full_width_lines, keep_accents_at_their_letter, keep_lowered_marks_in_their_line};
 
     const SIZE: f32 = 12.0;
 
@@ -275,6 +309,38 @@ mod tests {
                 "and observe that"
             ]
         );
+    }
+
+    #[test]
+    fn a_hat_follows_the_letter_it_stands_over() {
+        let mut spans = vec![
+            span("be expressed as", 72.0, 714.0, 100.0, SIZE),
+            span("\u{2c6}", 201.0, 703.0, 5.0, SIZE),
+            span("where", 72.0, 700.0, 30.0, SIZE),
+            span("f", 200.0, 700.0, 6.0, SIZE),
+            span("denotes the value", 210.0, 700.0, 90.0, SIZE),
+        ];
+        keep_accents_at_their_letter(&mut spans);
+        assert_eq!(
+            texts(&spans),
+            ["be expressed as", "where", "f", "\u{2c6}", "denotes the value"]
+        );
+    }
+
+    /// A formula in larger type reaches over the row of prose above it. The row keeps its place as column text.
+    #[test]
+    fn a_large_formula_takes_no_row_of_the_columns_above_it() {
+        let mut spans: Vec<_> = (0..4)
+            .flat_map(|index| {
+                let y = 620.0 + index as f32 * 18.0;
+                [
+                    span("The left column line carries prose", 72.0, y, 220.0, SIZE),
+                    span("The right column line carries prose", 320.0, y, 220.0, SIZE),
+                ]
+            })
+            .collect();
+        spans.extend((0..12).map(|index| span("x", 72.0 + index as f32 * 39.0, 600.0, 40.0, 24.0)));
+        assert_eq!(select_reading_order(&spans, 612.0, 792.0), ReadingOrder::ColumnAware);
     }
 
     #[test]

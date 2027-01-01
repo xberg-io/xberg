@@ -205,3 +205,20 @@ fn should_start_a_paragraph_at_a_new_line_after_a_sign() {
     ];
     assert_eq!(texts(&group(line)), ["the value =", "Results of the test"]);
 }
+
+/// NIST SP 800-22 page 33 sets `N \u{2013} F`, a lowered `M`, and a hyphen for the next minus sign.
+#[test]
+fn should_read_a_hyphen_after_a_lowered_mark_as_a_minus_sign() {
+    let mark = SegmentData {
+        font_size: 7.0,
+        height: 7.0,
+        ..seg("M", 133.0, 6.0, 373.0)
+    };
+    let line = vec![
+        seg("N \u{2013} F", 108.0, 25.0, 375.1),
+        mark,
+        seg("- ", 142.0, 7.0, 375.1),
+        seg("F = the rest", 149.0, 60.0, 375.1),
+    ];
+    assert_eq!(texts(&group(line)), ["N \u{2013} F M - F = the rest"]);
+}

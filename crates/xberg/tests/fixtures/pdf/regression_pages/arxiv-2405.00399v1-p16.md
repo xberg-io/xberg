@@ -1,12 +1,8 @@
 And considering (3.22), we have the following estimate ( ) η<sup>2</sup> <sub>a</sub>(W<sub>H</sub>) 1
 
-(ℓ)
+2 (ℓ)
 
-¯
-
-2
-
-$u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ ≤ λ<sub>i,h</sub> 1 + ( )<sub>2</sub> 1 + η<sub>a</sub>(W<sub>H</sub>) u¯<sub>i,h</sub> − E<sub>i,h</sub>u<sub>i,h</sub> ¯
+$u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ ≤ λ¯<sub>i,h</sub> 1 + ( )<sub>2</sub> 1 + η<sub>a</sub>(W<sub>H</sub>) u<sub>i,h</sub> ¯ − E<sub>i,h</sub>u<sub>i,h</sub> ¯
 
 $$
 {}_{a,h}.
@@ -26,15 +22,15 @@ $$
 
 From (3.23) and (3.24), the proof is completed.
 
-**Corollary 3.1.** Under the conditions of Theorem 3.2, the eigenfunction approximation $u_{i,h}^{(\ell+1)}$ has the following error estimates
-
-¯ $u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ `{}_{a,h}\leq{}^{(}`$\gamma(\lambda_{i,h})^{)&#95;{\ell}}$ $u_{i,h}-E_{i,h}^{(1)}u_{i,h}$¯ ¯
+**Corollary 3.1.** Under the conditions of Theorem 3.2, the eigenfunction approximation $u_{i,h}^{(\ell+1)}$ has the following error estimates $u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ `{}_{a,h}\leq{}^{(}`$\gamma(\lambda_{i,h})^{)&#95;{\ell}}$¯ $u_{i,h}-E_{i,h}^{(1)}u_{i,h}$¯ ¯
 
 $$
 {}_{a,h},
 $$
 
-(3.25) ( ) $u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯
+(3.25)
+
+( ) $u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯
 
 $$
 {}_{b}\leq
@@ -48,13 +44,11 @@ $$
 
 (3.26)
 
-where ( ) η<sup>2</sup> ¯ ¯ <sub>a</sub>(W<sub>H</sub>) 1
+where ( ) η<sup>2</sup> <sub>a</sub>(W<sub>H</sub>) 1
 
 2
 
-$$
-γ(λ_{i,h}) = λ_{i,h} 1 + ( )_{2} 1 + η_{a}(W_{H}). (3.27)
-$$
+γ(λ¯<sub>i,h</sub>) = λ¯<sub>i,h</sub> 1 + ( )<sub>2</sub> 1 + η<sub>a</sub>(W<sub>H</sub>). (3.27)
 
 (ℓ+1) (ℓ)
 

@@ -3396,7 +3396,9 @@ fn blocks_to_paragraphs_with_column_breaks(
                     && (next.upright_baseline() - line.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             });
             let whole_visual_line = visual_line_texts.of_segment(line_idx);
+            // A minus sign after a lowered mark is back on the baseline of its own line, so it opens no entry. ~keep
             let is_list = starts_new_line
+                && !returns_to_line_after_marks(&current_lines, line)
                 && !super::list_marker::opens_middle_dot_ellipsis(whole_visual_line)
                 && (looks_like_list_item(&line.text) || (has_same_line_follower && is_bare_list_marker(&line.text)));
             // A numbered section heading always begins a new element. Without this

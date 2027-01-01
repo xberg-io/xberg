@@ -756,6 +756,7 @@ fn apply_xy_cut_if_column_aware(
 
     let order = select_page_column_order(spans, page_width, page_height);
     if order == PageColumnOrder::FullWidthLines {
+        full_width_lines::keep_accents_at_their_letter(spans);
         full_width_lines::keep_lowered_marks_in_their_line(spans);
     }
     if matches!(order, PageColumnOrder::Row | PageColumnOrder::FullWidthLines) {
