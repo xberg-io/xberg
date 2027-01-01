@@ -1,59 +1,122 @@
-name: CI Rust
+name: CI Rust E2E renderer isolation proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      product:
+        description: Exact signed renderer isolation product commit
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  BUILD_PROFILE: ci
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_TERM_COLOR: never
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  ORT_VERSION: "1.32.0"
+  RUST_MIN_STACK: 16777216
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  rust-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          submodules: recursive
+
+      - name: Verify the exact proof and corpus provenance
+        shell: bash
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/proof/rust-e2e-renderer-isolation ]]
+          [[ "$PRODUCT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git show --no-patch --format=%P HEAD)" == "$PRODUCT" ]]
+          [[ "$(git diff --name-only "$PRODUCT" HEAD)" == .github/workflows/ci-rust.yaml ]]
+          corpus_pin=282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          [[ "$(git rev-parse "$PRODUCT:test_documents")" == "$corpus_pin" ]]
+          [[ "$(git -C test_documents rev-parse HEAD)" == "$corpus_pin" ]]
+          grep -Fqx 'e2e = "bash scripts/e2e/run-rust.sh"' alef.toml
+          printf 'Product %s tree %s, corpus %s\n' "$PRODUCT" "$(git rev-parse "$PRODUCT^{tree}")" "$corpus_pin"
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Verify the URI fixture
+        shell: bash
+        run: |
+          printf '%s  %s\n' f54e68281e2018cc3200626aa3cc970c63b4ff2f3afb89a4204207a66f5a2aeb \
+            test_documents/pdf/fake_memo.pdf | sha256sum --check --status
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: e2e-rust
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: e2e-rust
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - uses: xberg-io/actions/install-alef@v1
+        env:
+          RUSTFLAGS: ""
+
+      - name: Require the URI contract and separate renderer executions
+        shell: bash
+        env:
+          TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
+        run: |
+          set -euo pipefail
+          log=$(mktemp "$RUNNER_TEMP/rust-e2e-renderers.XXXXXX")
+          status=0
+          mise run rust:e2e >"$log" 2>&1 || status=$?
+          python3 - "$log" "$status" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          raw = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
+          output = re.sub(r"(?m)^[ \t]*(?:\[rust\]|\[rust:e2e\])[ \t]*", "", output)
+          sections = re.split(r"(?m)^[ \t]*(?:Running |Doc-tests )", output)
+          contracts = [part for part in sections if part.startswith("tests/contract_test.rs (")]
+          renderers = [part for part in sections if part.startswith("tests/renderer_management_test.rs (")]
+
+          print(f"Rust E2E exit={sys.argv[2]} contract_processes={len(contracts)} renderer_processes={len(renderers)}")
+          if (len(contracts), len(renderers)) != (1, 2):
+              raise SystemExit("Expected one contract process and two renderer processes")
+
+          def require(section, count, name):
+              collected = re.findall(r"(?m)^running (\d+) tests?$", section)
+              summaries = re.findall(r"(?m)^test result: ok\. (\d+) passed; 0 failed;.*$", section)
+              passes = re.findall(r"(?m)^test (\w+) \.\.\. ok$", section)
+              print(f"{name} collected={collected} passing_rows={len(passes)} named_passes={passes.count(name)}")
+              if collected != [str(count)] or summaries != [str(count)] or len(passes) != count:
+                  raise SystemExit(f"Unexpected collection or passing count for {name}")
+              if passes.count(name) != 1:
+                  raise SystemExit(f"Expected one passing {name} row")
+
+          require(contracts[0], 51, "test_api_extract_uri")
+          require(renderers[0], 1, "test_renderers_list")
+          require(renderers[1], 1, "test_renderers_clear")
+          if sys.argv[2] != "0":
+              raise SystemExit("Rust E2E suite failed")
+          PY
