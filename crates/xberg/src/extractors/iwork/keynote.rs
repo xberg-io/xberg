@@ -151,7 +151,9 @@ fn read_member_texts(
         match keynote_storage_lines(&decompressed, budget) {
             Ok(texts) => Ok(texts),
             Err(error @ (XbergError::Security { .. } | XbergError::Cancelled)) => Err(error),
-            Err(_) if is_bare_text_member(&decompressed) => extract_text_from_proto(&decompressed, budget),
+            Err(_) if is_bare_text_member(&decompressed) => {
+                extract_text_from_proto(&decompressed, budget).map(dedup_text)
+            }
             Err(error) => Err(error),
         }
     });
@@ -166,12 +168,9 @@ fn read_member_texts(
     }
 }
 
-/// Read and dedupe the text of every slide IWA, in `slide_paths` order.
-///
-/// Each slide keeps its own text, deduped only within itself (#101): a
-/// footer or title legitimately repeated across slides must survive on
-/// every slide it appears on, not just the first. A slide with no text, or one
-/// that could not be read, keeps an empty entry so later slides keep their number.
+/// Read each slide IWA in `slide_paths` order, preserving typed paragraph occurrences.
+/// A slide with no text, or one that could not be read, keeps an empty entry so
+/// later slides keep their number.
 fn collect_slide_texts(
     archive: &mut IworkArchive<'_>,
     slide_paths: &[&String],
@@ -182,9 +181,7 @@ fn collect_slide_texts(
     let mut slide_texts: Vec<Vec<String>> = Vec::new();
 
     for path in slide_paths {
-        slide_texts.push(dedup_text(read_member_texts(
-            archive, path, budget, expansion, warnings,
-        )?));
+        slide_texts.push(read_member_texts(archive, path, budget, expansion, warnings)?);
     }
 
     Ok(slide_texts)
@@ -412,6 +409,7 @@ mod tests {
         let mut member = Vec::new();
         append_archive(&mut member, 91, &[(2001, 3, "Upper title"), (3056, 1, "Early comment")]);
         append_archive(&mut member, 3, &[(2001, 3, "Later body")]);
+        append_archive(&mut member, 7, &[(2001, 3, "Later body")]);
         let mut frame = vec![1, member.len() as u8, 0, 0];
         frame.extend(member);
         let archive = keynote_zip(&[("Index/Slide-1.iwa", &frame)]);
@@ -422,9 +420,10 @@ mod tests {
             [vec![
                 "Upper title".to_string(),
                 "Early comment".to_string(),
-                "Later body".to_string()
+                "Later body".to_string(),
+                "Later body".to_string(),
             ]],
-            "Keynote text and comments follow archive order"
+            "Keynote text and comments follow archive order, including repeated paragraphs"
         );
         assert!(data.warnings.is_empty());
     }
