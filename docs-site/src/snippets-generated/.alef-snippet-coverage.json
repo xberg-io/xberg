@@ -402,6 +402,7 @@
     "dart/plugin_api/ocr_backends_list.md",
     "dart/plugin_api/post_processors_clear.md",
     "dart/plugin_api/post_processors_list.md",
+    "dart/plugin_api/register_renderer_rejects_whitespace_name.md",
     "dart/plugin_api/renderers_clear.md",
     "dart/plugin_api/renderers_list.md",
     "dart/plugin_api/tokenizer_backends_clear.md",
@@ -1415,6 +1416,7 @@
     "ruby/plugin_api/ocr_backends_list.md",
     "ruby/plugin_api/post_processors_clear.md",
     "ruby/plugin_api/post_processors_list.md",
+    "ruby/plugin_api/register_renderer_rejects_whitespace_name.md",
     "ruby/plugin_api/renderers_clear.md",
     "ruby/plugin_api/renderers_list.md",
     "ruby/plugin_api/tokenizer_backends_clear.md",
@@ -1568,6 +1570,7 @@
     "rust/plugin_api/register_embedding_backend_trait_bridge.md",
     "rust/plugin_api/register_ocr_backend_trait_bridge.md",
     "rust/plugin_api/register_post_processor_trait_bridge.md",
+    "rust/plugin_api/register_renderer_rejects_whitespace_name.md",
     "rust/plugin_api/register_reranker_backend_trait_bridge.md",
     "rust/plugin_api/register_tokenizer_backend_trait_bridge.md",
     "rust/plugin_api/register_validator_trait_bridge.md",
@@ -1862,6 +1865,7 @@
     "typescript/plugin_api/ocr_backends_list.md",
     "typescript/plugin_api/post_processors_clear.md",
     "typescript/plugin_api/post_processors_list.md",
+    "typescript/plugin_api/register_renderer_rejects_whitespace_name.md",
     "typescript/plugin_api/renderers_clear.md",
     "typescript/plugin_api/renderers_list.md",
     "typescript/plugin_api/tokenizer_backends_clear.md",
@@ -1997,6 +2001,7 @@
     "wasm/plugin_api/ocr_backends_list.md",
     "wasm/plugin_api/post_processors_clear.md",
     "wasm/plugin_api/post_processors_list.md",
+    "wasm/plugin_api/register_renderer_rejects_whitespace_name.md",
     "wasm/plugin_api/renderers_clear.md",
     "wasm/plugin_api/renderers_list.md",
     "wasm/plugin_api/tokenizer_backends_clear.md",
@@ -6983,6 +6988,20 @@
       "target": "dart",
       "session": "dart",
       "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "register_renderer_rejects_whitespace_name",
+        "language": "dart"
+      },
+      "path": "dart/plugin_api/register_renderer_rejects_whitespace_name.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [
+        "feature:renderer-callback-snippet"
+      ],
       "side_effect": "safe"
     },
     {
@@ -19143,6 +19162,20 @@
     },
     {
       "key": {
+        "fixture_id": "register_renderer_rejects_whitespace_name",
+        "language": "ruby"
+      },
+      "path": "ruby/plugin_api/register_renderer_rejects_whitespace_name.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [
+        "feature:renderer-callback-snippet"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "renderers_clear",
         "language": "ruby"
       },
@@ -21269,6 +21302,20 @@
       "target": "rust",
       "session": "rust",
       "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "register_renderer_rejects_whitespace_name",
+        "language": "rust"
+      },
+      "path": "rust/plugin_api/register_renderer_rejects_whitespace_name.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "feature:renderer-callback-snippet"
+      ],
       "side_effect": "safe"
     },
     {
@@ -24852,6 +24899,20 @@
     },
     {
       "key": {
+        "fixture_id": "register_renderer_rejects_whitespace_name",
+        "language": "node"
+      },
+      "path": "typescript/plugin_api/register_renderer_rejects_whitespace_name.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [
+        "feature:renderer-callback-snippet"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "renderers_clear",
         "language": "node"
       },
@@ -26468,6 +26529,20 @@
       "target": "wasm",
       "session": "wasm",
       "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "register_renderer_rejects_whitespace_name",
+        "language": "wasm"
+      },
+      "path": "wasm/plugin_api/register_renderer_rejects_whitespace_name.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [
+        "feature:renderer-callback-snippet"
+      ],
       "side_effect": "safe"
     },
     {
@@ -35741,6 +35816,34 @@
       "language": "rust"
     },
     {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "node"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "php"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "zig"
+    },
+    {
       "fixture_id": "register_reranker_backend_trait_bridge",
       "language": "rust"
     },
@@ -44427,6 +44530,26 @@
       "language": "rust"
     },
     {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "node"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "register_renderer_rejects_whitespace_name",
+      "language": "wasm"
+    },
+    {
       "fixture_id": "register_reranker_backend_trait_bridge",
       "language": "rust"
     },
@@ -45976,6 +46099,22 @@
       },
       "reason": "The WASM binding leaves out this function: its target is built without the feature",
       "reference": "docs-site/src/content/docs/features.mdx"
+    },
+    {
+      "key": {
+        "fixture_id": "register_renderer_rejects_whitespace_name",
+        "language": "php"
+      },
+      "reason": "The PHP callback bridge does not expose this renderer fixture.",
+      "reference": "docs-site/src/content/docs/guides/plugins.mdx"
+    },
+    {
+      "key": {
+        "fixture_id": "register_renderer_rejects_whitespace_name",
+        "language": "zig"
+      },
+      "reason": "The generated callback stub replaces the invalid name with a valid one.",
+      "reference": "docs-site/src/content/docs/guides/plugins.mdx"
     },
     {
       "key": {
