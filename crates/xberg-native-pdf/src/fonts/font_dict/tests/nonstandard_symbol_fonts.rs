@@ -224,6 +224,143 @@ fn tex_tall_radical_uses_the_named_glyph_when_tounicode_omits_its_slot() {
 }
 
 #[test]
+fn tex_sized_delimiters_keep_their_unicode_without_tounicode() {
+    let names = [
+        ("parenleftbig", "("),
+        ("parenleftBig", "("),
+        ("parenleftbigg", "("),
+        ("parenleftBigg", "("),
+        ("parenrightbig", ")"),
+        ("parenrightBig", ")"),
+        ("parenrightbigg", ")"),
+        ("parenrightBigg", ")"),
+        ("bracketleftbig", "["),
+        ("bracketleftBig", "["),
+        ("bracketleftbigg", "["),
+        ("bracketleftBigg", "["),
+        ("bracketrightbig", "]"),
+        ("bracketrightBig", "]"),
+        ("bracketrightbigg", "]"),
+        ("bracketrightBigg", "]"),
+        ("braceleftbig", "{"),
+        ("braceleftBig", "{"),
+        ("braceleftbigg", "{"),
+        ("braceleftBigg", "{"),
+        ("bracerightbig", "}"),
+        ("bracerightBig", "}"),
+        ("bracerightbigg", "}"),
+        ("bracerightBigg", "}"),
+    ];
+    let mappings = names
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| (0x41 + index as u8, *name))
+        .collect::<Vec<_>>();
+    let program = type1_program(&mappings);
+    let font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+
+    for (index, (_, expected)) in names.iter().enumerate() {
+        assert_codes(&font, &[(0x41 + index as u32, *expected)]);
+    }
+
+    for (piece, expected) in [
+        ("parenlefttp", Some('\u{F8EB}')),
+        ("parenleftex", Some('\u{F8EC}')),
+        ("parenleftbt", Some('\u{F8ED}')),
+        ("parenrighttp", Some('\u{F8F6}')),
+        ("parenrightex", Some('\u{F8F7}')),
+        ("parenrightbt", Some('\u{F8F8}')),
+        ("bracelefttp", Some('\u{F8F1}')),
+        ("braceleftex", None),
+        ("braceleftbt", Some('\u{F8F3}')),
+        ("bracerighttp", Some('\u{F8FC}')),
+        ("bracerightex", None),
+        ("bracerightbt", Some('\u{F8FE}')),
+    ] {
+        assert_eq!(glyph_name_to_unicode(piece), expected, "{piece}");
+    }
+    assert_eq!(glyph_name_to_unicode("zzPrivate"), None);
+    assert_codes(
+        &type1_font("/BaseFont /ABCDEF+CMEX10", &type1_program(&[(0x49, "zzPrivate")])),
+        &[(0x49, "�")],
+    );
+}
+
+#[test]
+fn explicit_tounicode_still_overrides_a_sized_delimiter_name() {
+    let program = type1_program(&[(0x41, "parenleftbigg"), (0x50, "braceleftBigg")]);
+    let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    font.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+
+    assert_codes(&font, &[(0x41, "Z"), (0x50, "{")]);
+}
+
+#[test]
+#[ignore = "manual scalar receipt for the pinned public p458 fixture"]
+fn report_p458_native_cmex_delimiter_locations() {
+    use sha2::{Digest, Sha256};
+
+    // The full public-page digest is pinned in xberg's regression_pages.sha256 manifest.
+    const PDF_SHA256: [u8; 32] = hex_literal::hex!("f073871cd757fe2c2e29b4da24f1d92c42bd3ded897653d39e6f10791a8f90f0");
+    let path = std::env::var_os("XBERG_P458_FIXTURE").expect("set XBERG_P458_FIXTURE to the pinned public PDF");
+    let bytes = std::fs::read(path).expect("read the pinned public PDF");
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    assert_eq!(digest, PDF_SHA256);
+    let pdf_sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+
+    let document = crate::document::PdfDocument::from_bytes(bytes).expect("parse the pinned public PDF");
+    assert_eq!(document.page_count().expect("page count"), 1);
+    let chars = document.extract_chars(0).expect("extract native page characters");
+    let cmex_chars = chars
+        .iter()
+        .filter(|character| character.font_name.as_str().ends_with("CMEX10"))
+        .collect::<Vec<_>>();
+    assert!(!cmex_chars.is_empty(), "the pinned page uses its TeX extension font");
+
+    let mut cmex_targets = 0;
+    let mut other_font_delimiters = [0; 6];
+    for (index, character) in chars.iter().enumerate() {
+        let (category, delimiter_index) = match character.char {
+            '(' => ("left_paren", Some(0)),
+            ')' => ("right_paren", Some(1)),
+            '[' => ("left_bracket", Some(2)),
+            ']' => ("right_bracket", Some(3)),
+            '{' => ("left_brace", Some(4)),
+            '}' => ("right_brace", Some(5)),
+            '\u{FFFD}' => ("unmapped", None),
+            _ => continue,
+        };
+        let is_cmex = character.font_name.as_str().ends_with("CMEX10");
+        if is_cmex {
+            cmex_targets += 1;
+        } else if let Some(delimiter_index) = delimiter_index {
+            other_font_delimiters[delimiter_index] += 1;
+            continue;
+        } else {
+            continue;
+        }
+        println!(
+            "p458-native-glyph font=CMEX10 category={category} char_index={index} size_mpt={} bbox_mpt={},{},{},{}",
+            (character.font_size * 1000.0).round() as i64,
+            (character.bbox.x * 1000.0).round() as i64,
+            (character.bbox.y * 1000.0).round() as i64,
+            (character.bbox.width * 1000.0).round() as i64,
+            (character.bbox.height * 1000.0).round() as i64,
+        );
+    }
+    println!(
+        "p458-native-summary pdf_sha256={pdf_sha256} pages=1 cmex10_chars={} cmex10_target_chars={cmex_targets} other_left_paren={} other_right_paren={} other_left_bracket={} other_right_bracket={} other_left_brace={} other_right_brace={}",
+        cmex_chars.len(),
+        other_font_delimiters[0],
+        other_font_delimiters[1],
+        other_font_delimiters[2],
+        other_font_delimiters[3],
+        other_font_delimiters[4],
+        other_font_delimiters[5],
+    );
+}
+
+#[test]
 fn tex_text_summation_uses_the_glyph_name_unless_tounicode_maps_the_code() {
     let program = type1_program(&[(0x41, "summationtext"), (0x50, "summationtext")]);
     let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
