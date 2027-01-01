@@ -1,59 +1,124 @@
-name: CI Rust
-
+name: Verify iWork child extraction on composed main
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Signed workflow-only overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: iWork ${{ matrix.lane }} on composed main
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6095-cloud-current-attachment-offload'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [native, generated-rust]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+      RUST_BACKTRACE: short
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Require exact current main and signed PR parents
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          base=77f2e089e2a4cb9b400c8362f98b574024783372
+          head=3955b6551f1aed2b9a97b47a17902abb8e3c0968
+          product=$(git rev-parse HEAD^)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git show -s --format=%P "$product")" = "$head $base"
+          test "$(git rev-parse "$product^{tree}")" = 8227c281735083d9661342292f79092df3ca0c7d
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          git switch --detach "$product"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          sha256sum --check <<'PINNED'
+          8a8af8ca409a10d8cca0dff10671cf570b45aee9807bb13db677fcdfb887b067  crates/xberg/tests/fixtures/iwork/embedded.key
+          4540bac58a4d719fbf21620d0ad21d20f2b2fc999ea53b590243d1560efad91a  crates/xberg/tests/fixtures/iwork/embedded.numbers
+          f870be3436200636c0b28f78628144979be18ad38dc0f3578c5e18b99804ff45  crates/xberg/tests/fixtures/iwork/embedded.pages
+          c6317b75983d7b214ed660fab7463cb073806c5c844c9a32df754ed487f2ac42  crates/xberg/tests/fixtures/known_text/deck.key
+          PINNED
+      - uses: actions/checkout@v7
+        if: matrix.lane == 'generated-rust'
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          persist-credentials: false
+      - name: Fetch mock server corpus bodies
+        if: matrix.lane == 'generated-rust'
+        uses: xberg-io/actions/fetch-test-documents@v1
+      - name: Check the body that blocked mock server startup
+        if: matrix.lane == 'generated-rust'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:test_documents)" = "$(git -C test_documents rev-parse HEAD)"
+          echo 'f54e68281e2018cc3200626aa3cc970c63b4ff2f3afb89a4204207a66f5a2aeb  test_documents/pdf/fake_memo.pdf' | sha256sum --check
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 6095-iwork-${{ matrix.lane }}
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - name: Verify the native child extraction and Keynote routes
+        if: matrix.lane == 'native'
+        run: |
+          set -euo pipefail
+          features=formats,pdf,ocr,bundle-tessdata-eng
+          run_case() {
+            local label=$1 count=$2
+            shift 2
+            cargo test --locked -p xberg --features "$features" "$@" --test-threads=1 --color never \
+              | tee "$RUNNER_TEMP/6095-$label.log"
+            grep -E "^test result: ok\. $count passed; 0 failed; 0 ignored;" "$RUNNER_TEMP/6095-$label.log"
+          }
+          run_case child 4 --test iwork_embedded_files --
+          for name in pages_returns_the_placed_file numbers_returns_the_placed_file \
+            keynote_returns_the_placed_file_and_not_the_one_on_a_template_slide \
+            a_limit_on_the_search_for_files_does_not_change_the_parent_text; do
+            grep -Fx "test $name ... ok" "$RUNNER_TEMP/6095-child.log"
+          done
+          run_case keynote 12 --lib -- extractors::iwork::keynote::tests::
+          grep -Fx 'test extractors::iwork::keynote::tests::keeps_interleaved_storage_and_comment_messages_in_archive_order ... ok' "$RUNNER_TEMP/6095-keynote.log"
+          run_case framed 1 --test known_text_corpus_formats -- --exact samples::keynote_deck_keeps_every_word
+          grep -Fx 'test samples::keynote_deck_keeps_every_word ... ok' "$RUNNER_TEMP/6095-framed.log"
+          for name in the_scan_leaves_the_calling_thread_and_returns_the_charged_package the_scan_stays_on_a_worker_the_registry_already_uses a_package_over_the_content_limit_is_not_copied_for_the_scan blocking_work_scope_restores_its_parent_and_unwinds; do
+            run_case "$name" 1 --lib -- "$name"
+            test "$(grep -Ec "^test ([a-z0-9_]+::)*${name} \.\.\. ok$" "$RUNNER_TEMP/6095-$name.log")" = 1
+          done
+          cargo check --locked -p xberg --no-default-features --features iwork --lib --message-format=json > "$RUNNER_TEMP/6095-inline-build.jsonl"
+          jq -se '[.[]|select(.reason=="compiler-artifact" and .target.name=="xberg" and (.target.src_path|endswith("/crates/xberg/src/lib.rs")))]|length==1' "$RUNNER_TEMP/6095-inline-build.jsonl"
+          echo 'iwork_without_tokio=verified'
+      - uses: ./.github/actions/setup-onnx-runtime
+        if: matrix.lane == 'generated-rust'
+        with:
+          dest-dir: ort-libs
+      - name: Verify the generated Pages URI recipe
+        if: matrix.lane == 'generated-rust'
+        working-directory: e2e/rust
+        run: |
+          set -euo pipefail
+          name=test_format_pages_embedded_file
+          cargo test --locked --test format_specific_test "$name" -- --exact --color never \
+            | tee "$RUNNER_TEMP/6095-pages-recipe.log"
+          grep -Fx "test $name ... ok" "$RUNNER_TEMP/6095-pages-recipe.log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/6095-pages-recipe.log"
+          cargo test --locked --test format_specific_test test_format_mov -- --exact --color never | tee "$RUNNER_TEMP/6095-mov-recipe.log"
+          grep -Fx 'test test_format_mov ... ok' "$RUNNER_TEMP/6095-mov-recipe.log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/6095-mov-recipe.log"
