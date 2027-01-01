@@ -1,6 +1,6 @@
 //! Resolve a page's layout tables and return rejected text to the paragraph stream.
 
-use super::super::document::processed_ocr_layout_dimensions;
+use super::super::document::page_read_dimensions;
 use super::super::rendering::{EncodedPage, PageBoxPt, PageSource};
 use super::super::table_words::drop_tables_of_an_unturned_read;
 use super::{
@@ -80,7 +80,7 @@ pub(super) fn restore_rejected_text(
         && frame.margins.top == 0.0
         && frame.margins.bottom == 0.0
         && config.content_filter.is_none()
-        && processed_ocr_layout_dimensions(&read.metadata) == Some(frame.raster))
+        && page_read_dimensions(read) == Some(frame.raster))
     .then_some(RejectedTableEvidence {
         elements: &read.ocr_elements,
         word_lines,
@@ -193,6 +193,104 @@ pub(super) async fn recognize(
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    use crate::ocr::layout_assembly::RejectedTableRegion;
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    use crate::ocr_receipt::OcrReadReceipt;
+    use crate::types::{OcrBoundingGeometry, OcrElement, OcrElementLevel};
+
+    fn restored_text(receipt: Option<OcrReadReceipt>, public_raster_side: f64) -> Vec<String> {
+        let hocr = r#"<div class="ocr_page" title="bbox 0 0 100 100; ppageno 0">
+          <p class="ocr_par" title="bbox 5 10 70 20"><span class="ocr_line" title="bbox 5 10 70 20">
+          <span class="ocrx_word" title="bbox 45 10 70 20">42</span>
+          <span class="ocrx_word" title="bbox 5 10 30 20">Total</span></span></p></div>"#;
+        let document = crate::ocr::hocr_parser::parse_hocr_to_internal_document(hocr);
+        let mut paragraphs = crate::pdf::structure::adapters::ocr_doc_to_paragraphs(
+            &document,
+            100,
+            crate::pdf::structure::adapters::OcrFontSizeScale::uniform(1.0),
+        );
+        let word = |text: &str, left, width| OcrElement {
+            text: text.into(),
+            geometry: OcrBoundingGeometry::Rectangle {
+                left,
+                top: 10,
+                width,
+                height: 10,
+            },
+            level: OcrElementLevel::Word,
+            ..Default::default()
+        };
+        let mut read = ExtractedDocument {
+            ocr_elements: vec![word("Total", 5, 25), word("42", 45, 25), word("audited", 71, 29)],
+            ocr_read_receipt: receipt,
+            ..Default::default()
+        };
+        for key in [
+            OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+            OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
+        ] {
+            read.metadata.additional.insert(key.into(), public_raster_side.into());
+        }
+        let recognized = RecognizedTablesOutcome {
+            unrecognized_table_text: vec![RejectedTableRegion {
+                text: "Total 42 audited".into(),
+                element_lines: vec![vec![0, 1, 2]],
+            }],
+            ..Default::default()
+        };
+        restore_rejected_text(
+            &mut paragraphs,
+            &recognized,
+            &read,
+            &document.ocr_word_lines,
+            RejectedTextFrame {
+                raster: (100, 100),
+                turned: false,
+                margins: PageMarginFractions::default(),
+            },
+            &ExtractionConfig::default(),
+        );
+        paragraphs
+            .iter()
+            .map(|paragraph| paragraph.text.trim().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn rejected_layout_text_uses_matching_native_frame_over_stale_public_dimensions() {
+        let native = OcrReadReceipt {
+            processed_size: Some((100, 100)),
+            ..Default::default()
+        };
+        assert_eq!(restored_text(Some(native), 200.0), ["42 Total", "audited"]);
+    }
+
+    #[test]
+    fn rejected_layout_text_preserves_full_fallback_for_mismatching_native_frame() {
+        let native = OcrReadReceipt {
+            processed_size: Some((200, 200)),
+            ..Default::default()
+        };
+        assert_eq!(restored_text(Some(native), 100.0), ["42 Total", "Total 42 audited"]);
+    }
+
+    #[test]
+    fn rejected_layout_text_preserves_full_fallback_for_unknown_or_empty_native_frame() {
+        for processed_size in [None, Some((100, 0))] {
+            let native = OcrReadReceipt {
+                processed_size,
+                ..Default::default()
+            };
+            assert_eq!(restored_text(Some(native), 100.0), ["42 Total", "Total 42 audited"]);
+        }
+    }
+
+    #[test]
+    fn rejected_layout_text_accepts_integral_legacy_float_dimensions() {
+        assert_eq!(restored_text(None, 100.0), ["42 Total", "audited"]);
+        assert_eq!(restored_text(None, 100.5), ["42 Total", "Total 42 audited"]);
+    }
 
     #[tokio::test]
     async fn unmapped_word_geometry_warns_once_and_leaves_the_read_as_text() {
