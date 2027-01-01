@@ -1,59 +1,136 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed workflow-only overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+  ORT_VERSION: "1.32.0"
+  ORT_PREFER_DYNAMIC_LINK: "1"
+  RUST_MIN_STACK: "16777216"
+  HF_HUB_OFFLINE: "1"
+  XBERG_OFFLINE: "1"
+  XBERG_TESSDATA_SYSTEM_PATHS: "0"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Pale screenshot OCR (PNG and MSG)
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6237-684-pale-screenshots' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Require exact current product, screenshot and model pin
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" = 2
+          test "$(git rev-parse 'HEAD^1^{tree}')" = a1d05637ec51f17d876a4d72a6632233c2eef07b
+          test "$(git rev-parse HEAD^1^1)" = 684d323f4bd51fdd631b25cd04fc47df3caa2800
+          test "$(git rev-parse HEAD^1^2)" = 5dc7fbd32b2a56f493835b457b8b08751a16f1ad
+          test "$(git rev-list --parents -n 1 HEAD^1 | awk '{print NF}')" = 3
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+          git switch --detach HEAD^1
+          test "$(git rev-parse HEAD:crates/xberg/tests/ocr_pale_text_5203.rs)" = 3eb9222e859cc6b7b154b5c10d8f7c954eb6a6af
+          test "$(git rev-parse HEAD:crates/xberg-tesseract/build.rs)" = 85b39f4d7b8eac2c352c33d7c49de2aee88a2722
+          test "$(git rev-parse HEAD:Cargo.lock)" = 1c317fa966dac896529fad738f9c829a1c685f24
+          printf '%s  %s\n' 5c97edacb273f437ef41bd086d36d2005910beba921217ac90b5e2276fa2ff6c \
+            crates/xberg/tests/fixtures/ocr_pale_text_5203/code-editor.png | sha256sum --check --status
+          echo 'product_projection=1 screenshot_sha=1 fixture_images=1 corpus_reads=0'
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 6237-684-pale-screenshot
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Qualify exact screenshot and preparation controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/6237-pale-target"
+          out="$RUNNER_TEMP/6237-receipts"
+          mkdir "$out"
+          args=(test --locked -p xberg --features "pdf,ocr,email,bundle-tessdata-eng")
+          run_logged() {
+            local log="$1"
+            shift
+            if ! cargo "${args[@]}" "$@" > "$log" 2>&1; then
+              echo 'required_cargo_invocation=failed'
+              grep -Eo 'error\[E[0-9]{4}\]|signal: [0-9]+' "$log" | sort -u || true
+              exit 1
+            fi
+          }
+
+          run_logged "$out/compile.log" --test ocr_pale_text_5203 --no-run
+          count=0
+          while IFS= read -r -d '' model; do
+            printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 "$model" | sha256sum --check --status
+            count=$((count + 1))
+          done < <(find "$CARGO_TARGET_DIR" -type f \
+            \( -path '*/build/xberg-tesseract-*/out/eng.traineddata' -o -path '*/build/xberg-tesseract/*/out/eng.traineddata' \) \
+            -print0)
+          printf 'verified_bundled_english_outputs=%d\n' "$count"
+          test "$count" -ge 1
+
+          cases=(
+            helpers::tests::test_get_test_documents_dir
+            helpers::tests::test_test_documents_available
+            pale_text_of_a_screenshot_attached_to_an_outlook_message_is_read
+            pale_text_of_a_screenshot_is_read_beside_its_black_text
+            the_screenshot_is_the_checked_in_one
+          )
+          run_logged "$out/public-list.log" --test ocr_pale_text_5203 -- --list --color never
+          grep -Fxq '5 tests, 0 benchmarks' "$out/public-list.log"
+          run_logged "$out/public-run.log" --test ocr_pale_text_5203 -- --test-threads=1 --color never
+          grep -Fxq 'running 5 tests' "$out/public-run.log"
+          grep -Eq '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$out/public-run.log"
+          for name in "${cases[@]}"; do
+            test "$(grep -Fxc "$name: test" "$out/public-list.log")" = 1
+            test "$(grep -Fxc "test $name ... ok" "$out/public-run.log")" = 1
+          done
+          echo 'synthetic_integration_collected=5 passed=5 screenshot_and_msg=2 fixture_pin=1 shared_helpers=2'
+
+          unit_cases=(
+            ocr::processor::execution::encoded_image::tests::lost_pale_strokes_are_reported_only_for_a_raster_that_keeps_them
+            ocr::processor::execution::encoded_image::tests::a_memory_downscale_drops_the_report_that_the_same_page_has_at_full_size
+            extractors::image::image_unbinarized_retry::tests::the_second_read_of_a_scan_keeps_its_configuration_when_no_tesseract_settings_are_given
+          )
+          for name in "${unit_cases[@]}"; do
+            run_logged "$out/unit-list.log" --lib -- --exact "$name" --list --color never
+            grep -Fxq '1 test, 0 benchmarks' "$out/unit-list.log"
+            test "$(grep -Fxc "$name: test" "$out/unit-list.log")" = 1
+            run_logged "$out/unit-run.log" --lib -- --exact "$name" --color never
+            grep -Fxq 'running 1 test' "$out/unit-run.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$out/unit-run.log"
+            test "$(grep -Fxc "test $name ... ok" "$out/unit-run.log")" = 1
+            printf 'unit_pass=%s collected=1 passed=1\n' "$name"
+          done
+          echo 'unit_collected=3 passed=3'
