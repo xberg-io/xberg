@@ -30,6 +30,8 @@ mod native_evidence;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pages/native_text_recovery.rs"]
 mod native_text_recovery;
+#[path = "pages/page_result_accounting.rs"]
+mod page_result_accounting;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", not(feature = "layout-detection")))]
 #[path = "pages/paragraph_filtering.rs"]
 mod paragraph_filtering;
@@ -571,41 +573,25 @@ impl PageOcrContext<'_> {
             image_fallback_warnings.push(recovered.warning);
         }
 
-        // Read after the fallback above, which drops the metadata of a read it replaces. ~keep
-        // #1575: capture once, from the first page that has any -- see this function's
-        // `backend_additional_metadata` declaration for why a single representative page
-        // is the right granularity here.
-        if backend_additional_metadata.is_none() && !ocr_result.metadata.additional.is_empty() {
-            backend_additional_metadata = Some(ocr_result.metadata.additional.clone());
-        }
-        if let Some(conf_val) = ocr_result
-            .metadata
-            .additional
-            .get("mean_text_conf")
-            .and_then(|v| v.as_i64())
-        {
-            conf_sum += conf_val as f64;
-            conf_count += 1;
-        }
-
-        // Report a page whose backend call failed, now that the fallback above has had
-        // its chance to recover it (#1444). Either way the failure is visible: a page
-        // that vanishes silently is the defect this replaces.
-        if let Some((backend_error, error)) = reads.errors[offset].take() {
-            let report = backend_failure::report(
-                document_page_number,
-                error,
-                &ocr_result.content,
-                pages_with_recovered_xobject_payload[page_idx],
+        page_result_accounting::account(
+            page_result_accounting::Page {
+                index: page_idx,
+                number: document_page_number,
+                read: &ocr_result,
+                backend_error: reads.errors[offset].take(),
+                recovered_xobject_payload: pages_with_recovered_xobject_payload[page_idx],
                 xobject_retry_ran_empty,
-            );
-            if report.empty_xobject_retry {
-                pages_with_empty_xobject_retry.push(document_page_number);
-            }
-            pending_page_failure_warnings.push((page_idx, report.failure.recovered, report.warning));
-            page_failures.push(report.failure);
-            page_backend_errors.push(backend_error);
-        }
+            },
+            page_result_accounting::State {
+                backend_additional_metadata: &mut backend_additional_metadata,
+                confidence_sum: &mut conf_sum,
+                confidence_count: &mut conf_count,
+                empty_xobject_retries: &mut pages_with_empty_xobject_retry,
+                pending_failure_warnings: &mut pending_page_failure_warnings,
+                failures: &mut page_failures,
+                backend_errors: &mut page_backend_errors,
+            },
+        );
 
         // Both are read by the `pdf` margin-warning/page-content code below in every
         // feature set, but only written inside the two assembly blocks -- so with
