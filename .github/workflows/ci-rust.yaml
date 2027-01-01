@@ -86,8 +86,9 @@ jobs:
           set -euo pipefail
           product=799dc935191c10792aff3933c32286c283e1dd7e
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 995caf9a45ac1080989140524306081b2b8905ce
-          test "$(git rev-parse HEAD~2)" = "$product"
+          test "$(git rev-parse HEAD^)" = e9240c408c76957ece3e0aa259ca7e622e99f254
+          test "$(git rev-parse HEAD~2)" = 995caf9a45ac1080989140524306081b2b8905ce
+          test "$(git rev-parse HEAD~3)" = "$product"
           test "$(git rev-parse "$product^{tree}")" = 2042bda0adba63ed31ce11db99e6513bdfe2e059
           diff -u <(printf '%s\n' \
             .github/workflows/ci-rust.yaml \

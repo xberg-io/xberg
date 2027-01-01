@@ -1273,8 +1273,8 @@ pub(super) fn select_pdf_document(
                 .count()
         });
         eprintln!(
-            "proof6050 selection_input method={method} text_titles={text_titles} "
-            "native_doc_titles={native_titles} ocr_doc_titles={ocr_titles} ocr_result_pages={ocr_result_pages}"
+            "proof6050 selection_input method={method} text_titles={text_titles} \
+             native_doc_titles={native_titles} ocr_doc_titles={ocr_titles} ocr_result_pages={ocr_result_pages}"
         );
     }
     let (mut doc, origin, structured) = match extraction_method {
