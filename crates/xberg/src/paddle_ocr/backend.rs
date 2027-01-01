@@ -78,6 +78,79 @@ fn paddle_accel_builder_fn(
 }
 
 #[cfg(feature = "paddle-ocr-ort")]
+const PADDLE_DETECTOR_MEMORY_PATTERN_ENV: &str = "XBERG_PADDLE_DETECTOR_MEMORY_PATTERN";
+
+#[cfg(feature = "paddle-ocr-ort")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DetectorMemoryPattern {
+    Inherit,
+    Disabled,
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
+struct PaddleOrtSessionConfig {
+    acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
+    detector_memory: DetectorMemoryPattern,
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
+impl DetectorMemoryPattern {
+    fn resolve(
+        value: Option<&std::ffi::OsStr>,
+        acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
+        options: &crate::inference::options::OrtSessionOptions,
+    ) -> Result<Self> {
+        use crate::core::config::acceleration::ExecutionProviderType;
+
+        let Some(value) = value else {
+            return Ok(Self::Inherit);
+        };
+        match value.to_str().map(str::trim) {
+            Some("" | "on") => Ok(Self::Inherit),
+            Some("off") => Ok(
+                if options.memory_pattern
+                    && acceleration.is_some_and(|accel| accel.provider == ExecutionProviderType::Cpu)
+                {
+                    Self::Disabled
+                } else {
+                    Self::Inherit
+                },
+            ),
+            _ => Err(crate::XbergError::validation(format!(
+                "{PADDLE_DETECTOR_MEMORY_PATTERN_ENV} expects 'off' or 'on'"
+            ))),
+        }
+    }
+
+    fn pool_key(self, mut key: String) -> String {
+        if self == Self::Disabled {
+            key.push_str("/det-mp0");
+        }
+        key
+    }
+
+    fn builder_hooks(self, standard: Option<PaddleBuilderHook>) -> [Option<PaddleBuilderHook>; 3] {
+        let detector = if self == Self::Disabled {
+            Some(paddle_detector_without_memory_pattern as PaddleBuilderHook)
+        } else {
+            standard
+        };
+        [detector, standard, standard]
+    }
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
+fn paddle_detector_without_memory_pattern(
+    builder: ort::session::builder::SessionBuilder,
+) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
+    let builder = paddle_accel_builder_fn(builder)?
+        .with_memory_pattern(false)
+        .map_err(|error| ort::Error::new(error.message()))?;
+    tracing::debug!(target: "xberg::paddle::memory", memory_pattern = false, "PaddleOCR detector ORT session");
+    Ok(builder)
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
 fn paddle_ort_acceleration(
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
 ) -> std::result::Result<
@@ -1557,10 +1630,20 @@ impl PaddleOcrBackend {
         #[cfg(feature = "paddle-ocr-ort")]
         let accel = selected.as_ref();
         let options = crate::inference::options::ort_session_options();
-        let plan = EnginePlan::new(
-            config,
-            engine_pool_key(version, tier, &resolved.model_key, accel, backend, &options),
-        );
+        let engine_key = engine_pool_key(version, tier, &resolved.model_key, accel, backend, &options);
+        #[cfg(feature = "paddle-ocr-ort")]
+        let detector_memory = if backend == PaddleInferenceBackend::Ort {
+            DetectorMemoryPattern::resolve(
+                std::env::var_os(PADDLE_DETECTOR_MEMORY_PATTERN_ENV).as_deref(),
+                accel,
+                &options,
+            )?
+        } else {
+            DetectorMemoryPattern::Inherit
+        };
+        #[cfg(feature = "paddle-ocr-ort")]
+        let engine_key = detector_memory.pool_key(engine_key);
+        let plan = EnginePlan::new(config, engine_key);
 
         // A read without angle classification is served by the classified engine of its family, version,
         // tier and accelerator when one exists, rather than building a second set of detector and
@@ -1579,8 +1662,15 @@ impl PaddleOcrBackend {
                     Self::get_or_init_shared_paths(model_manager, shared_paths, config, plan.angle_classifier)?;
                 #[cfg(feature = "paddle-ocr-ort")]
                 let _options_guard = PaddleOptionsGuard::set(options);
-                let (engine, loaded) =
-                    Self::initialize_engine(family, tier, plan.models(&shared, &resolved), accel.cloned(), backend)?;
+                let (engine, loaded) = Self::initialize_engine(
+                    family,
+                    tier,
+                    plan.models(&shared, &resolved),
+                    accel.cloned(),
+                    backend,
+                    #[cfg(feature = "paddle-ocr-ort")]
+                    detector_memory,
+                )?;
                 // The engines open the model files by path, after the checksum was verified.
                 confirm_models_unchanged(&loaded)?;
                 tracing::info!(family, model_key = %resolved.model_key, "PaddleOCR engine initialized successfully");
@@ -1640,6 +1730,7 @@ impl PaddleOcrBackend {
         models: EngineModels<'_>,
         accel: Option<crate::core::config::acceleration::AccelerationConfig>,
         backend: PaddleInferenceBackend,
+        #[cfg(feature = "paddle-ocr-ort")] detector_memory: DetectorMemoryPattern,
     ) -> Result<(Arc<PaddleOcrEngine>, Vec<VerifiedSnapshot>)> {
         let resolved = models.rec;
         tracing::info!(
@@ -1680,7 +1771,10 @@ impl PaddleOcrBackend {
                 cls_model_path,
                 rec_model_path,
                 dict_path,
-                accel,
+                PaddleOrtSessionConfig {
+                    acceleration: accel,
+                    detector_memory,
+                },
             )
             .map_err(|error| engine_init_error(family, &resolved.model_key, "ort", error))?,
             #[cfg(feature = "paddle-ocr-tract")]
@@ -1721,9 +1815,9 @@ impl PaddleOcrBackend {
         cls_model_path: Option<&str>,
         rec_model_path: &str,
         dict_path: &str,
-        accel: Option<crate::core::config::acceleration::AccelerationConfig>,
+        config: PaddleOrtSessionConfig,
     ) -> std::result::Result<(), xberg_paddle_ocr::OcrError> {
-        let _acceleration_guard = PaddleAccelerationGuard::set(accel);
+        let _acceleration_guard = PaddleAccelerationGuard::set(config.acceleration);
         crate::inference::discovery::ensure_ort_available();
         // An unloaded runtime must not become an `ort::Error`: building one makes ort retry
         // its own library search. ~keep
@@ -1741,13 +1835,13 @@ impl PaddleOcrBackend {
             &PADDLE_TL_OPTIONS.with(|cell| cell.borrow().clone()),
         );
 
-        ocr_engine.init_models_with_optional_classifier_custom(
+        ocr_engine.init_models_with_optional_classifier_builders(
             det_model_path,
             cls_model_path,
             rec_model_path,
             dict_path,
             paddle_inference_thread_count(),
-            builder_fn,
+            config.detector_memory.builder_hooks(builder_fn),
         )
     }
 
@@ -3477,6 +3571,81 @@ mod tests {
 
     #[cfg(feature = "paddle-ocr-ort")]
     #[test]
+    fn detector_memory_pattern_override_separates_only_the_explicit_cpu_detector() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+        use crate::inference::options::OrtSessionOptions;
+        use std::ffi::OsStr;
+
+        let options = OrtSessionOptions::default();
+        let cpu = AccelerationConfig {
+            provider: ExecutionProviderType::Cpu,
+            ..Default::default()
+        };
+        let request = Some(OsStr::new("off"));
+        let enabled = DetectorMemoryPattern::resolve(request, Some(&cpu), &options).unwrap();
+        let stock = DetectorMemoryPattern::resolve(None, Some(&cpu), &options).unwrap();
+        let common_hook = paddle_builder_hook(true, &options).unwrap();
+        let key = engine_pool_key(
+            "v6",
+            "small",
+            "latin",
+            Some(&cpu),
+            PaddleInferenceBackend::Ort,
+            &options,
+        );
+        assert_eq!(stock.pool_key(key.clone()), key);
+        assert_ne!(enabled.pool_key(key.clone()), key);
+
+        for hook in stock.builder_hooks(Some(common_hook)) {
+            assert!(std::ptr::fn_addr_eq(hook.unwrap(), common_hook));
+        }
+        let [detector, classifier, recognizer] = enabled.builder_hooks(Some(common_hook));
+        assert!(std::ptr::fn_addr_eq(
+            detector.unwrap(),
+            paddle_detector_without_memory_pattern as PaddleBuilderHook
+        ));
+        assert!(std::ptr::fn_addr_eq(classifier.unwrap(), common_hook));
+        assert!(std::ptr::fn_addr_eq(recognizer.unwrap(), common_hook));
+
+        for provider in [
+            ExecutionProviderType::Auto,
+            ExecutionProviderType::CoreMl,
+            ExecutionProviderType::Cuda,
+            ExecutionProviderType::TensorRt,
+        ] {
+            let other = AccelerationConfig {
+                provider,
+                ..cpu.clone()
+            };
+            assert_eq!(
+                DetectorMemoryPattern::resolve(request, Some(&other), &options).unwrap(),
+                stock
+            );
+        }
+        assert_eq!(DetectorMemoryPattern::resolve(request, None, &options).unwrap(), stock);
+
+        let global_off = OrtSessionOptions {
+            memory_pattern: false,
+            ..options.clone()
+        };
+        assert_eq!(
+            DetectorMemoryPattern::resolve(request, Some(&cpu), &global_off).unwrap(),
+            stock
+        );
+        assert_eq!(
+            DetectorMemoryPattern::resolve(Some(OsStr::new("on")), Some(&cpu), &global_off).unwrap(),
+            stock
+        );
+        assert!(
+            DetectorMemoryPattern::resolve(Some(OsStr::new("typo")), Some(&cpu), &options)
+                .unwrap_err()
+                .to_string()
+                .contains(PADDLE_DETECTOR_MEMORY_PATTERN_ENV)
+        );
+    }
+
+    #[cfg(feature = "paddle-ocr-ort")]
+    #[test]
     fn paddle_environment_provider_selects_the_hook_and_engine_pool() {
         use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
         use crate::inference::options::OrtSessionOptions;
@@ -3492,6 +3661,27 @@ mod tests {
             }
 
             let provider = paddle_ort_acceleration(None).expect("valid override");
+            if case == "cpu" {
+                let configured = AccelerationConfig {
+                    provider: ExecutionProviderType::CoreMl,
+                    device_id: 0,
+                };
+                let selected = paddle_ort_acceleration(Some(&configured)).expect("valid CPU override");
+                assert_eq!(
+                    selected.as_ref().map(|accel| &accel.provider),
+                    Some(&ExecutionProviderType::Cpu)
+                );
+                assert_eq!(
+                    DetectorMemoryPattern::resolve(
+                        std::env::var_os(PADDLE_DETECTOR_MEMORY_PATTERN_ENV).as_deref(),
+                        selected.as_ref(),
+                        &defaults,
+                    )
+                    .unwrap(),
+                    DetectorMemoryPattern::Disabled,
+                );
+                return;
+            }
             let expected = if case == "cuda" { "cuda:0" } else { "auto" };
             assert_eq!(acceleration_pool_key(provider.as_ref()), expected);
             assert_ne!(key(provider.as_ref()), key(None));
@@ -3508,7 +3698,12 @@ mod tests {
             return;
         }
 
-        for (case, value) in [("cuda", " CUDA "), ("auto", "auto"), ("invalid", "cudaa")] {
+        for (case, value) in [
+            ("cuda", " CUDA "),
+            ("auto", "auto"),
+            ("cpu", "cpu"),
+            ("invalid", "cudaa"),
+        ] {
             let output = std::process::Command::new(std::env::current_exe().expect("locate the test executable"))
                 .args([
                     "--exact",
@@ -3517,6 +3712,7 @@ mod tests {
                 ])
                 .env(CHILD, case)
                 .env("XBERG_ORT_EP", value)
+                .env(PADDLE_DETECTOR_MEMORY_PATTERN_ENV, "off")
                 .output()
                 .expect("run the isolated Paddle provider test");
             assert!(
@@ -3923,7 +4119,15 @@ mod tests {
             rec: &rec,
         };
 
-        let outcome = PaddleOcrBackend::initialize_engine("latin", "small", models, None, PaddleInferenceBackend::Ort);
+        let outcome = PaddleOcrBackend::initialize_engine(
+            "latin",
+            "small",
+            models,
+            None,
+            PaddleInferenceBackend::Ort,
+            #[cfg(feature = "paddle-ocr-ort")]
+            DetectorMemoryPattern::Inherit,
+        );
         assert!(outcome.is_err(), "a model missing from the cache fails the start");
 
         assert!(forget_shared_on_failure(outcome, &pool, "cls:v6/small").is_err());
