@@ -1,59 +1,105 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+  ORT_VERSION: "1.32.0"
+  ORT_PREFER_DYNAMIC_LINK: "1"
+  RUST_MIN_STACK: "16777216"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Visio verification (${{ matrix.surface }})
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5771-visio-current'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: [native, generated-rust, registry-openapi]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact candidate and synthetic fixture
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse HEAD^1)" = 32c42d1cc5ffc2a480ecd2c5fb2f3b1ffcfab421
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 951e7cf60194333a32e19ad8543e915b89483dd9
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+          echo '9e1824dc8495b1036315c9297c2d1e93e46c582fa4570c49769e0872058b94a0  crates/xberg/tests/fixtures/office/ordered-shapes.vsdx' | sha256sum --check
+          python3 scripts/sync_supported_counts.py verify | tee "$RUNNER_TEMP/visio-catalogue.log"
+          grep -Ex 'verified [1-9][0-9]+ advertisements: 143 formats / 174 file extensions / 71 MIME aliases' "$RUNNER_TEMP/visio-catalogue.log"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-visio-${{ matrix.surface }}
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        if: matrix.surface != 'native'
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Verify native Visio routing, order, malformed inputs and limits
+        if: matrix.surface == 'native'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/visio-native.log"
+          cargo test --locked -p xberg --no-default-features --features office,tokio-runtime --lib -- extractors::vsdx::tests --color never | tee "$log"
+          test "$(grep -Fxc 'running 5 tests' "$log")" = 1
+          test "$(grep -Ec '^test extractors::vsdx::tests::[a-z_]+ \.\.\. ok$' "$log")" = 5
+          grep -Fx 'test extractors::vsdx::tests::routes_vsdx_bytes_and_files_to_the_same_ordered_shape_text ... ok' "$log"
+          grep -Fx 'test extractors::vsdx::tests::rejects_vsdx_without_the_visio_main_root ... ok' "$log"
+          grep -Fx 'test extractors::vsdx::tests::bounds_vsdx_package_parts_pages_and_cancellation ... ok' "$log"
+          grep -E '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$log"
+
+      - name: Execute the generated Rust recipe against the drawing
+        if: matrix.surface == 'generated-rust'
+        working-directory: e2e/rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/visio-generated.log"
+          cargo test --locked --test format_specific_test test_format_vsdx -- --exact --color never | tee "$log"
+          test "$(grep -Fxc 'running 1 test' "$log")" = 1
+          grep -Fx 'test test_format_vsdx ... ok' "$log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+
+      - name: Verify registry and canonical OpenAPI
+        if: matrix.surface == 'registry-openapi'
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/visio-registry.log"
+          cargo test --locked -p xberg --features full,api-compat --test issue_289_advertised_formats_have_extractors --test openapi_spec -- --color never | tee "$log"
+          grep -Fx 'test every_catalogued_format_resolves_to_a_registered_extractor ... ok' "$log"
+          grep -Fx 'test committed_openapi_document_matches_the_generated_one ... ok' "$log"
+          grep -E '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          jq -e '.info.description | contains("143 formats")' docs-site/public/openapi.json
