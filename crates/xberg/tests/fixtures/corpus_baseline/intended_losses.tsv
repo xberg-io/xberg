@@ -967,6 +967,9 @@ pdf/pdfa_033.pdf	llœ	1	0	musical notation glyphs are now joined into one token:
 pdf/pdfa_033.pdf	œ	77	59	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/pdfa_033.pdf	œœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/regression_pages/arxiv-2302.00681v1-p3.pdf	10	6	0	a figure axis tick 10^0 is printed as 100: superscripts and subscripts join their base in plain output
+pdf/regression_pages/arxiv-2305.08917v2-p2.pdf	P	2	0	positioned TeX CMEX slot 0x50 (summationtext, slot label P) decodes to a sum operator in this page's native read
+pdf/regression_pages/arxiv-2305.08917v2-p2.pdf	X	2	0	positioned TeX CMEX slot 0x58 (summationdisplay, slot label X) decodes to a sum operator in this page's native read
+pdf/regression_pages/arxiv-2305.08917v2-p2.pdf	XY	1	0	an adjacent positioned TeX CMEX 0x58/0x59 pair (slot labels X/Y) decodes to sum and product operators in this page's native read
 pdf/regression_pages/arxiv-2403.00970v1-p3.pdf	Z	7	0	TeX integral glyphs now read as integral signs instead of the slot letter Z
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
