@@ -1,59 +1,241 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact diagnostic source tree before the workflow overlay
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  placement:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6145-independent-placement' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      EXPECTED_PARENT: 50c076db4c813f17cda87bfb3cff5c94b9958562
+      EXPECTED_PARENT_TREE: fbc1fff480d2665d4e6486638ee5a3777c9257fa
+      EXPECTED_PROOF_TREE: d36ea0b04c9b553903618012166ca711bf1c05bc
+      DISPATCH_PROOF_TREE: ${{ inputs.proof_tree }}
+      SELECTOR: native_curved_labels_keep_every_word_in_plain_and_markdown
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact product and diagnostic blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$DISPATCH_PROOF_TREE" = "$EXPECTED_PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$EXPECTED_PARENT"
+          test "$(git rev-parse "$EXPECTED_PARENT^{tree}")" = "$EXPECTED_PARENT_TREE"
+          diff -u <(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/pdf/native/text.rs
+          crates/xberg/src/pdf/native/text/curved_label_proof.rs
+          crates/xberg/tests/pdf_curved_labels_6145.rs
+          PATHS
+          ) <(git diff --name-only "$EXPECTED_PARENT" HEAD)
+          while read -r blob file; do
+            test "$(git rev-parse "HEAD:$file")" = "$blob"
+          done <<'BLOBS'
+          140378e9010b7b85d0df1d2f76727af67a69ef3a crates/xberg/src/pdf/native/text.rs
+          a52e0e504f86f0eb0d7f00264cc72d033b97d170 crates/xberg/src/pdf/native/text/curved_label_proof.rs
+          ac5840981ab1b56a4d5e6e1a15105d97c0f96b78 crates/xberg/tests/pdf_curved_labels_6145.rs
+          BLOBS
+          source_index="$RUNNER_TEMP/placement-source.index"
+          GIT_INDEX_FILE="$source_index" git read-tree HEAD
+          GIT_INDEX_FILE="$source_index" git update-index --cacheinfo 100644,93797e9a3192852d2bf28644163b0f52901f8981,.github/workflows/ci-rust.yaml
+          test "$(GIT_INDEX_FILE="$source_index" git write-tree)" = "$EXPECTED_PROOF_TREE"
+          printf 'parent=%s proof_tree=%s\n' "$EXPECTED_PARENT" "$EXPECTED_PROOF_TREE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6145-curved-label-placement
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Generate and verify the two exact synthetic PDFs
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          directory="$RUNNER_TEMP/6145-fixtures"
+          mkdir "$directory"
+          cd "$directory"
+          cat > generator.py <<'GENERATOR'
+          import math
+
+          NAMES = [
+              "Riverside Avenue",
+              "Meadow Street",
+              "Harbor Road",
+              "Chestnut Lane",
+              "Orchard Drive",
+              "Mill Bridge",
+              "Station Plaza",
+              "Willow Court",
+              "Garden Terrace",
+              "Market Square",
+              "Riverside Avenue",
+              "Meadow Street",
+          ]
+          SIZE = 5.5
+          ops = []
+          for i, name in enumerate(NAMES):  # four rows of three labels
+              x, y, angle = 60 + i % 3 * 180, 60 + i // 3 * 52, 20.0
+              for ch in name:  # each letter has its own text matrix and turns 4 degrees more than the one before
+                  c, s = SIZE * math.cos(math.radians(angle)), SIZE * math.sin(math.radians(angle))
+                  ops.append(f"BT /F1 1 Tf {c:.4f} {s:.4f} {-s:.4f} {c:.4f} {x:.3f} {y:.3f} Tm ({ch}) Tj ET")
+                  x, y, angle = x + 0.72 * c, y + 0.72 * s, angle - 4
+          content = "\n".join(ops).encode()
+          objects = [
+              b"<</Type/Catalog/Pages 2 0 R>>",
+              b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+              b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+              b"<</Length %d>>\nstream\n" % len(content) + content + b"\nendstream",
+              b"<</Type/Font/Subtype/Type1/BaseFont/Courier>>",
+          ]
+          out, offsets = b"%PDF-1.4\n", []
+          for number, body in enumerate(objects, 1):
+              offsets.append(len(out))
+              out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+          start = len(out)
+          out += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+          out += b"trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % start
+          open("labels.pdf", "wb").write(out)
+          GENERATOR
+          python3 generator.py
+          python3 - <<'CONTROL'
+          import runpy
+          from pathlib import Path
+
+          original = Path("generator.py").read_text()
+          control = original.replace(", 20.0", ", 0.0").replace("angle - 4", "angle")
+          control = control.replace('"labels.pdf"', '"straight.pdf"')
+          Path("straight.py").write_text(control)
+          runpy.run_path("straight.py")
+          CONTROL
+          if ! sha256sum --check <<'PINNED'
+          f347be839ac1b24f5b97e17df3b96a269ca35a05d50cd75c9449851fa07edb1c  labels.pdf
+          2bda8e6e43ac0d0e22c9a2fdccb308e2faa1cc842eaa02d74548612931a596af  straight.pdf
+          PINNED
+          then
+            echo fixture_pin_mismatch=1
+            exit 1
+          fi
+          printf 'XBERG_PROOF_6145_CURVED=%s/labels.pdf\nXBERG_PROOF_6145_STRAIGHT=%s/straight.pdf\n' \
+            "$directory" "$directory" >> "$GITHUB_ENV"
+
+      - name: Collect exact placement proof and expected curved RED
+        shell: bash
+        env:
+          XBERG_PROOF_6145_CURVED_GEOMETRY: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/6145-compile.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          features=pdf,tokio-runtime
+          status=0
+          cargo test --locked -p xberg --no-default-features --features "$features" \
+            --test pdf_curved_labels_6145 --no-run > "$log" 2>&1 || status=$?
+          if (( status != 0 )); then
+            python3 - "$log" "$status" <<'COMPILE'
+          import re
+          import sys
+          from pathlib import Path
+
+          diagnostic = Path(sys.argv[1]).read_text(errors="replace")
+          codes = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", diagnostic, re.MULTILINE)))
+          known = (("storage", r"No space left"), ("dependency", r"failed to (?:download|fetch)"),
+                   ("linker", r"linking with|undefined reference"), ("terminated", r"SIGKILL|signal: 9"))
+          reasons = [name for name, pattern in known if re.search(pattern, diagnostic)]
+          print(f"compile_exit={int(sys.argv[2])} codes={','.join(codes) or 'none'} "
+                f"reasons={','.join(reasons) or 'unclassified'}")
+          COMPILE
+            exit "$status"
+          fi
+          echo compile_exit=0
+          control=pdf::native::text::curved_label_proof::tests::curved_placement_evidence_distinguishes_variable_turn_from_sideways_and_gutter
+          if ! cargo test --locked -p xberg --no-default-features --features "$features" \
+            --lib -- --exact "$control" --show-output > "$log" 2>&1; then
+            grep -Eo '^error\[E[0-9]{4}\]' "$log" | sort -u || true
+            echo 'geometry_control=failed'
+            exit 1
+          fi
+          test "$(grep -Fxc 'running 1 test' "$log")" = 1
+          grep -Fxq "test $control ... ok" "$log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+          echo 'geometry_control=1'
+          status=0
+          cargo test --locked -p xberg --no-default-features --features "$features" \
+            --test pdf_curved_labels_6145 -- --ignored --exact --show-output --test-threads=1 "$SELECTOR" \
+            > "$log" 2>&1 || status=$?
+          python3 - "$log" "$status" <<'PYCODE'
+          import collections
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          exit_code = int(sys.argv[2])
+          selected = re.findall(r"^running ([0-9]+) tests?$", log, re.MULTILINE)
+          name = re.escape(os.environ["SELECTOR"])
+          failed = "test result: FAILED. 0 passed; 1 failed; 0 ignored;" in log
+          named = re.search(r"^    " + name + r"$", log, re.MULTILINE)
+          failure = re.search(
+              r"^assertion `left == right` failed: curved label occurrence and fragmentation counts\n"
+              r"  left: \[\((\d+), (\d+), (\d+)\), \((\d+), (\d+), (\d+)\)\]\n"
+              r" right: \[\(24, 0, 0\), \(24, 0, 0\)\]$", log, re.MULTILINE,
+          )
+          scalar = re.compile(
+              r"proof6145 route=(?:native_text|structured) (?:"
+              r"spans=\d+ single=\d+ turned=\d+ mostly_turned=(?:true|false) fragmented=(?:true|false) +"
+              r"unique_seams=\d+ source_successors=\d+ nearby_tangent_seams=\d+ +"
+              r"variable_angle_seams=\d+ nearby_space_seams=\d+ longest_run=\d+ +separated_runs=\d+|"
+              r"frame=over_span_limit spans=\d+|selected=constant_rotation_repair)$"
+          )
+          rows = [match.group() for line in log.splitlines() if (match := scalar.search(line))]
+          geometric = re.compile(
+              r"proof6145_geometry route=(native_text|structured) spans=([0-9]{1,4}) "
+              r"gap_equal=[0-9]+ gap_one=[0-9]+ gap_small=[0-9]+ gap_large=[0-9]+ "
+              r"adjacent_tangent=[0-9]+ adjacent_turning=[0-9]+ adjacent_space=[0-9]+ "
+              r"geometric_edges=[0-9]+ unique_edges=[0-9]+ reversed_edges=[0-9]+ "
+              r"turning_unique=[0-9]+ space_unique=[0-9]+ pair_scan=true"
+          )
+          geometry = [m for line in log.splitlines() if (m := geometric.fullmatch(line))]
+          coverage = collections.Counter(m.groups() for m in geometry)
+          for m in geometry[:128]:
+              print(m.group())
+          for route in ("native_text", "structured"):
+              if not all(coverage[route, size] >= 2 for size in ("13", "134")):
+                  raise SystemExit("Required straight and curved geometry lanes were missing")
+
+          hist = collections.Counter(row.split()[1] for row in rows)
+          counts = list(map(int, failure.groups())) if failure else []
+          exact_red = counts == [0, 117, 129, 0, 117, 129]
+          print(f"exit={exit_code} collected={','.join(selected) or 'none'} named_failure={int(bool(named))} "
+                f"straight_controls_reached={int(bool(failure))} curved_counts={counts} "
+                f"target_assertion={int(exact_red)} trace_rows={len(rows)} stages={dict(sorted(hist.items()))}")
+          for row in rows[:128]:
+              print(row)
+          if not (exit_code == 101 and selected == ["1"] and failed and named and exact_red
+                  and any("route=native_text spans=" in row for row in rows)):
+              raise SystemExit("Required exact curved RED and native placement trace did not qualify")
+          PYCODE
