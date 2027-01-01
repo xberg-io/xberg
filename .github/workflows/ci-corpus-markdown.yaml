@@ -25,6 +25,10 @@ on:
         type: string
         default: a5566aa30621a2a236c75a478601e24fb02b07d01b293163dbb4bf14ce91915f
 
+concurrency:
+  group: ci-corpus-markdown-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   actions: read
   contents: read
@@ -152,7 +156,7 @@ jobs:
           if-no-files-found: error
 
   check:
-    if: github.run_attempt == '1'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
     needs: build-cli
     runs-on: ubuntu-latest
     timeout-minutes: 120
