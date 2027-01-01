@@ -1,49 +1,453 @@
-name: CI E2E
+name: Proof - #6160 current C# x86 E2E
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_sha:
+        description: Signed proof commit SHA; must match the checked-out proof
+        required: true
+        type: string
+      proof_tree:
+        description: Committed tree SHA; must match the checked-out proof
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-5806-csharp-x86-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EXPECTED_PRODUCT_SHA: "be98d5bd548f448693b1506d8794fee2a8b411a8"
+  EXPECTED_PRODUCT_TREE: "09bd8b6047258366e9017ff019b803a69c9a20ef"
+  EXPECTED_PROOF_SHA: ${{ inputs.proof_sha }}
+  EXPECTED_PROOF_TREE: ${{ inputs.proof_tree }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_RELEASE_LTO: fat
+  RUST_BACKTRACE: full
+  RUST_MIN_STACK: 16777216
+  ORT_VERSION: "1.32.0"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+  guard:
+    name: Verify proof ref and tree
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.verify.outputs.sha }}
+      tree: ${{ steps.verify.outputs.tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Verify the exact dispatch
+        id: verify
+        shell: bash
+        env:
+          DISPATCH_SHA: ${{ inputs.proof_sha }}
+          DISPATCH_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "xberg-io/xberg" ]]
+          [[ "$GITHUB_REF" == "refs/heads/proof/6160-csharp-current-next" ]]
+          [[ "$EXPECTED_PROOF_SHA" =~ ^[0-9a-f]+$ ]]
+          [[ ${#EXPECTED_PROOF_SHA} -eq 40 ]]
+          [[ "$EXPECTED_PROOF_TREE" =~ ^[0-9a-f]+$ ]]
+          [[ ${#EXPECTED_PROOF_TREE} -eq 40 ]]
+          [[ "$GITHUB_SHA" == "$EXPECTED_PROOF_SHA" ]]
+          [[ "$DISPATCH_SHA" == "$EXPECTED_PROOF_SHA" ]]
+          [[ "$DISPATCH_TREE" == "$EXPECTED_PROOF_TREE" ]]
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_PROOF_SHA" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$EXPECTED_PROOF_TREE" ]]
+          commit_parents() {
+            git cat-file commit "$1" | awk 'BEGIN { header = 1 } /^$/ { header = 0 } header && /^parent / { print $2 }' | paste -sd ' ' -
+          }
+          proof_parents=$(commit_parents "$EXPECTED_PROOF_SHA")
+          product_parents=$(commit_parents "$EXPECTED_PRODUCT_SHA")
+          printf 'guard_proof_parents=%s\nguard_product_parents=%s\n' "$proof_parents" "$product_parents"
+          [[ "$proof_parents" == "$EXPECTED_PRODUCT_SHA" ]]
+          [[ "$product_parents" == "b71783b72855c557ddb42194af368a8a4edfc42f b75865687c1a9113d29d8c03bd23d4a31b2acf94" ]]
+          [[ "$(git rev-parse "$EXPECTED_PRODUCT_SHA^{tree}")" == "$EXPECTED_PRODUCT_TREE" ]]
+          [[ "$(git diff --name-only "$EXPECTED_PRODUCT_SHA" "$EXPECTED_PROOF_SHA")" == .github/workflows/ci-e2e.yaml ]]
+          [[ "$(git rev-parse "$EXPECTED_PRODUCT_SHA:e2e/csharp/tests/ContractTests.cs")" == 72a6af303fd185d02cdd6a22dbb29c8bb3033c93 ]]
+          [[ "$(git -C test_documents rev-parse HEAD)" == "$(git rev-parse "$EXPECTED_PRODUCT_SHA:test_documents")" ]]
+          printf 'sha=%s\n' "$EXPECTED_PROOF_SHA" >> "$GITHUB_OUTPUT"
+          printf 'tree=%s\n' "$EXPECTED_PROOF_TREE" >> "$GITHUB_OUTPUT"
+
+  build-ffi-x86:
+    name: Build same-source x86 FFI
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    outputs:
+      ffi_source_hash: ${{ steps.ffi-hash.outputs.value }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Recheck proof checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_PROOF_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
+
+      - name: Compute FFI source hash
+        id: ffi-hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          hash=$(find \
+            Cargo.toml Cargo.lock rust-toolchain.toml \
+            vendored \
+            crates/xberg \
+            crates/xberg-ffi \
+            crates/xberg-cli \
+            crates/xberg-tesseract \
+            crates/xberg-paddle-ocr \
+            -type f \
+            \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \
+               -o -name 'build.rs' -o -name '*.h' -o -name '*.c' \
+               -o -name '*.pc' -o -name 'rust-toolchain.toml' \) \
+            2>/dev/null | LC_ALL=C sort | xargs sha256sum 2>/dev/null | sha256sum | cut -d' ' -f1)
+          [[ "$hash" =~ ^[0-9a-f]+$ ]]
+          [[ ${#hash} -eq 64 ]]
+          printf 'value=%s\n' "$hash" >> "$GITHUB_OUTPUT"
+          printf 'ffi_source_hash=%s\n' "$hash"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5806-ffi-x86_64
+          target: x86_64-unknown-linux-gnu
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Build FFI library
+        uses: xberg-io/actions/build-rust-ffi@v1
+        with:
+          crate-name: xberg-ffi
+
+      - name: Build CLI and generated FFI header
+        uses: xberg-io/actions/build-rust-cli@v1
+        with:
+          package-name: xberg-cli
+          binary-name: xberg
+          extra-cargo-args: --features all
+
+      - name: Write same-source artifact receipt
+        shell: bash
+        env:
+          FFI_SOURCE_HASH: ${{ steps.ffi-hash.outputs.value }}
+        run: |
+          set -euo pipefail
+          artifacts=(
+            target/release/libxberg_ffi.so
+            target/release/xberg
+            crates/xberg-ffi/include/xberg.h
+          )
+          for artifact in "${artifacts[@]}"; do
+            test -s "$artifact"
+          done
+          {
+            printf 'source=%s\ntarget=x86_64-unknown-linux-gnu\nffi_source_hash=%s\n' "$GITHUB_SHA" "$FFI_SOURCE_HASH"
+            sha256sum -- "${artifacts[@]}"
+          } > target/release/xberg-e2e-ffi.receipt
+
+      - name: Upload same-run FFI artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ffi-x86_64-5806-proof
+          path: |
+            target/release/libxberg_ffi.so
+            target/release/xberg
+            target/release/xberg-e2e-ffi.receipt
+            crates/xberg-ffi/include/xberg.h
+          retention-days: 7
+          if-no-files-found: error
+
+  csharp-e2e-x86:
+    name: C# .NET 10 E2E (x86_64)
+    needs: [guard, build-ffi-x86]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      UV_PYTHON_PREFERENCE: only-system
+      FFI_SOURCE_HASH: ${{ needs.build-ffi-x86.outputs.ffi_source_hash }}
+      TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Recheck proof source and generated C# tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_PROOF_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
+          test "$(git rev-parse HEAD:e2e/csharp/tests/ContractTests.cs)" = 72a6af303fd185d02cdd6a22dbb29c8bb3033c93
+
+      - name: Fetch test_documents fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5806-mock-server
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Setup Tesseract cache
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: proof-5806-csharp-x86
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download same-run FFI artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ffi-x86_64-5806-proof
+          path: ${{ runner.temp }}/ffi-artifacts
+
+      - name: Materialize the pinned receipt validator
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/5806-csharp-x86-receipt.py" <<'VALIDATOR'
+          """Validate the safe scalar receipts for the #5806/#6132 x86 C# E2E proof."""
+
+          import argparse
+          import hashlib
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          TARGET = "x86_64-unknown-linux-gnu"
+          TEST_SOURCE_BLOB = "72a6af303fd185d02cdd6a22dbb29c8bb3033c93"
+          EXPECTED_TESTS = (
+              "Test_ApiClassifyChunksOwned",
+              "Test_ApiMapUrlSitemap",
+              "Test_ApiMaxSimRank",
+              "Test_ApiMaxSimScore",
+              "Test_ApiRedactExternal",
+              "Test_ApiTableToMarkdown",
+          )
+          ARTIFACTS = (
+              "target/release/libxberg_ffi.so",
+              "target/release/xberg",
+              "crates/xberg-ffi/include/xberg.h",
+          )
+
+
+          def fail(message: str) -> None:
+              raise SystemExit(message)
+
+
+          def sha256(path: Path) -> str:
+              try:
+                  with path.open("rb") as stream:
+                      return hashlib.file_digest(stream, "sha256").hexdigest()
+              except OSError:
+                  fail("artifact file unavailable")
+
+
+          def local_name(tag: str) -> str:
+              return tag.rsplit("}", 1)[-1]
+
+
+          def validate_artifact_receipt(root: Path, source_sha: str, ffi_source_hash: str) -> dict[str, str]:
+              receipt_path = root / "target/release/xberg-e2e-ffi.receipt"
+              try:
+                  lines = receipt_path.read_text(encoding="utf-8").splitlines()
+              except OSError:
+                  fail("FFI receipt unavailable")
+              fields: dict[str, str] = {}
+              digests: dict[str, str] = {}
+              for line in lines:
+                  if "=" in line and not line.startswith("sha256="):
+                      key, value = line.split("=", 1)
+                      fields[key] = value
+                  elif "  " in line:
+                      digest, artifact = line.split("  ", 1)
+                      digests[artifact] = digest
+              if fields != {"source": source_sha, "target": TARGET, "ffi_source_hash": ffi_source_hash}:
+                  fail("FFI source/target provenance mismatch")
+              if set(digests) != set(ARTIFACTS):
+                  fail("FFI receipt artifact set mismatch")
+              for artifact in ARTIFACTS:
+                  if sha256(root / artifact) != digests[artifact]:
+                      fail("FFI artifact digest mismatch")
+              return digests
+
+
+          def validate_trx(path: Path) -> tuple[int, int, int, int]:
+              try:
+                  root = ET.parse(path).getroot()
+              except (OSError, ET.ParseError):
+                  fail("TRX unavailable or invalid")
+              counters = next((node for node in root.iter() if local_name(node.tag) == "Counters"), None)
+              if counters is None:
+                  fail("TRX counters missing")
+              try:
+                  total = int(counters.attrib["total"])
+                  executed = int(counters.attrib["executed"])
+                  passed = int(counters.attrib["passed"])
+                  failed = int(counters.attrib["failed"])
+                  not_executed = int(counters.attrib.get("notExecuted", "0"))
+                  not_runnable = int(counters.attrib.get("notRunnable", "0"))
+              except (KeyError, ValueError):
+                  fail("TRX counters invalid")
+              results = [node for node in root.iter() if local_name(node.tag) == "UnitTestResult"]
+              if total <= 0 or passed <= 0 or failed != 0 or not_executed != 0 or not_runnable != 0:
+                  fail("TRX includes zero-work, failed, or skipped cases")
+              if executed != total or len(results) != total or passed != total:
+                  fail("TRX counters do not match completed test results")
+              outcomes: dict[str, list[str]] = {name: [] for name in EXPECTED_TESTS}
+              for result in results:
+                  name = result.attrib.get("testName", "")
+                  short_name = name.rsplit(".", 1)[-1]
+                  if short_name in outcomes:
+                      outcomes[short_name].append(result.attrib.get("outcome", ""))
+              if any(outcomes[name] != ["Passed"] for name in EXPECTED_TESTS):
+                  fail("one or more corrected C# E2E cases did not pass exactly once")
+              return total, executed, passed, not_executed + not_runnable
+
+
+          def main() -> None:
+              parser = argparse.ArgumentParser(description=__doc__)
+              parser.add_argument("--trx", type=Path)
+              parser.add_argument("--artifact-only", action="store_true")
+              parser.add_argument("--artifact-root", type=Path, required=True)
+              parser.add_argument("--source-sha", required=True)
+              parser.add_argument("--ffi-source-hash", required=True)
+              parser.add_argument("--test-source-blob", required=True)
+              args = parser.parse_args()
+              if args.test_source_blob != TEST_SOURCE_BLOB:
+                  fail("C# E2E source blob mismatch")
+              digests = validate_artifact_receipt(args.artifact_root, args.source_sha, args.ffi_source_hash)
+              if args.artifact_only:
+                  print(
+                      f"5806 artifact source={args.source_sha} target={TARGET} ffi_source_hash={args.ffi_source_hash} "
+                      f"native_sha={digests[ARTIFACTS[0]]} cli_sha={digests[ARTIFACTS[1]]} "
+                      f"header_sha={digests[ARTIFACTS[2]]} test_source_blob={args.test_source_blob}"
+                  )
+                  return
+              if args.trx is None:
+                  fail("TRX path required")
+              total, executed, passed, skipped = validate_trx(args.trx)
+              print(
+                  f"5806 source={args.source_sha} target={TARGET} ffi_source_hash={args.ffi_source_hash} "
+                  f"native_sha={digests[ARTIFACTS[0]]} cli_sha={digests[ARTIFACTS[1]]} "
+                  f"header_sha={digests[ARTIFACTS[2]]} test_source_blob={args.test_source_blob} "
+                  f"total={total} executed={executed} passed={passed} failed=0 skipped={skipped} "
+                  f"selected=6 cases=" + ",".join(f"{name}:passed" for name in EXPECTED_TESTS)
+              )
+
+
+          if __name__ == "__main__":
+              main()
+          VALIDATOR
+          test "$(git hash-object "$RUNNER_TEMP/5806-csharp-x86-receipt.py")" = eb8a8e8dafc9f0738512237db7f226446dcf90df
+
+      - name: Verify artifact and source provenance before staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sdk=$(dotnet --list-sdks | awk '$1 ~ /^10[.][0-9]+[.][0-9]+$/ { print $1 }' | sort -V | tail -1)
+          [[ "$sdk" =~ ^10[.][0-9]+[.][0-9]+$ ]]
+          test ! -e global.json
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$sdk" > global.json
+          selected=$(dotnet --version)
+          printf 'dotnet_sdk_selected=%s\n' "$selected"
+          test "$selected" = "$sdk"
+          hash=$(find \
+            Cargo.toml Cargo.lock rust-toolchain.toml \
+            vendored \
+            crates/xberg \
+            crates/xberg-ffi \
+            crates/xberg-cli \
+            crates/xberg-tesseract \
+            crates/xberg-paddle-ocr \
+            -type f \
+            \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \
+               -o -name 'build.rs' -o -name '*.h' -o -name '*.c' \
+               -o -name '*.pc' -o -name 'rust-toolchain.toml' \) \
+            2>/dev/null | LC_ALL=C sort | xargs sha256sum 2>/dev/null | sha256sum | cut -d' ' -f1)
+          if [[ "$hash" != "$FFI_SOURCE_HASH" ]]; then
+            echo '::error::Managed checkout FFI input digest differs from the native producer'
+            exit 1
+          fi
+          python3 "$RUNNER_TEMP/5806-csharp-x86-receipt.py" \
+            --artifact-only \
+            --artifact-root "$RUNNER_TEMP/ffi-artifacts" \
+            --source-sha "$GITHUB_SHA" \
+            --ffi-source-hash "$FFI_SOURCE_HASH" \
+            --test-source-blob "$(git rev-parse HEAD:e2e/csharp/tests/ContractTests.cs)"
+
+      - name: Stage verified FFI artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/release crates/xberg-ffi/include
+          cp -f "$RUNNER_TEMP/ffi-artifacts/target/release/libxberg_ffi.so" target/release/
+          cp -f "$RUNNER_TEMP/ffi-artifacts/target/release/xberg" target/release/
+          chmod +x target/release/xberg
+          cp -f "$RUNNER_TEMP/ffi-artifacts/crates/xberg-ffi/include/xberg.h" crates/xberg-ffi/include/
+          sudo cp -f "$RUNNER_TEMP/ffi-artifacts/target/release/libxberg_ffi.so" /usr/local/lib/
+          sudo ldconfig
+          if [[ -n "${ORT_LIB_LOCATION:-}" && -f "$ORT_LIB_LOCATION/libonnxruntime.so.1" ]]; then
+            cp -f "$ORT_LIB_LOCATION/libonnxruntime.so.1" target/release/
+          fi
+          bash scripts/e2e/build-mock-server.sh
+          bash scripts/stage_csharp_native_local.sh
+          mkdir -p e2e/csharp/bin/Debug/net10.0
+          cp -f target/release/libxberg_ffi.so e2e/csharp/bin/Debug/net10.0/
+          if [[ -f target/release/libonnxruntime.so.1 ]]; then
+            cp -f target/release/libonnxruntime.so.1 e2e/csharp/bin/Debug/net10.0/
+          fi
+
+      - name: Run .NET 10 C# E2E and validate safe receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          results="$RUNNER_TEMP/5806-trx"
+          mkdir -p "$results"
+          log="$RUNNER_TEMP/5806-dotnet.log"
+          status=0
+          dotnet test e2e/csharp \
+            --logger "trx;LogFileName=5806-csharp-e2e.trx" \
+            --results-directory "$results" > "$log" 2>&1 || status=$?
+          if (( status != 0 )); then
+            printf 'dotnet_test_exit=%s\n' "$status"
+            grep -Eo '(MSB|NETSDK|NU|CS)[0-9]{4}' "$log" | sort -u || true
+          fi
+          python3 "$RUNNER_TEMP/5806-csharp-x86-receipt.py" \
+            --trx "$results/5806-csharp-e2e.trx" \
+            --artifact-root "$RUNNER_TEMP/ffi-artifacts" \
+            --source-sha "$GITHUB_SHA" \
+            --ffi-source-hash "$FFI_SOURCE_HASH" \
+            --test-source-blob "$(git rev-parse HEAD:e2e/csharp/tests/ContractTests.cs)"
+          test "$status" -eq 0
