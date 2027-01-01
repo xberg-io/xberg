@@ -80,6 +80,7 @@
     "crates/xberg/src/extractors/mhtml": "own",
     "crates/xberg/src/extractors/odp": "own",
     "crates/xberg/src/extractors/odt": "own",
+    "crates/xberg/src/extractors/onenote": "own",
     "crates/xberg/src/extractors/opml": "own",
     "crates/xberg/src/extractors/orgmode": "own",
     "crates/xberg/src/extractors/parquet": "own",

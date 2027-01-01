@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 144 file formats across 175 unique file extensions and accepts 71 compatibility MIME aliases.
+Xberg supports 145 file formats across 176 unique file extensions and accepts 72 compatibility MIME aliases.
 
 ## Overview
 
@@ -44,6 +44,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | OpenDocument Presentation | `.odp`                                                                     | `application/vnd.oasis.opendocument.presentation`                          | Native Rust (roxmltree) | Yes (for embedded images) | Slide extraction, tables, images, metadata                  |
 | OpenDocument Drawing | `.odg`, `.fodg` | `application/vnd.oasis.opendocument.graphics`, `application/vnd.oasis.opendocument.graphics-flat-xml` | Native Rust | No | Text extraction, metadata |
 | dBASE                    | `.dbf`                                                                      | `application/vnd.dbf`                                                       | Native Rust (dbase)     | No                        | Table data extraction, field type support                   |
+| OneNote Section          | `.one`                                                                      | `application/onenote`                                                       | Native Rust             | No                        | Current page text, lists, tables and links; files saved by OneNote for Windows and downloaded from OneDrive |
 | ESRI Shapefile           | `.shp`                                                                      | `application/vnd.shp`                                                       | Native Rust             | No                        | Geometry type, feature count, bounding box, feature table   |
 | Zipped Shapefile         | `.shz`                                                                      | `application/vnd.shp+zip`                                                   | Native Rust (zip)       | No                        | Every layer's geometry, CRS and `.dbf` rows, plus members   |
 | ASCII and binary DXF     | `.dxf`                                                                      | `image/vnd.dxf`                                                             | Native Rust             | No                        | Text, MTEXT, attributes, layers, block references, header metadata |
@@ -57,6 +58,8 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | WordPerfect              | `.wpd`, `.wp`, `.wp5`, `.wp6`                                               | `application/vnd.wordperfect`                                               | Native libwpd binding   | No                        | WP 4.2–X-series document extraction                          |
 
 HWP can return recognized compound-file `Package` streams from `BinData` as child documents. HWPX can return the same kind of child when an explicit OLE reference names a local BinData member in the manifest. The archive depth and per-object limits apply to these children.
+
+OneNote extraction returns the title and text of each page as it was last saved. Earlier revisions, version history, deleted pages and conflict copies that the file still holds are left out. Images, ink, recordings and attached files are not extracted. Notebook packages (`.onepkg`) and tables of contents (`.onetoc2`) are not supported. A page that is damaged or has a password is skipped, and an unreadable part of a page is left out; check `processing_warnings` for incomplete results. A section with only password-protected pages is an error.
 
 ODT and ODP extraction return referenced OLE objects as child documents when Xberg recognizes the embedded format.
 Archive depth, file count, and embedded size limits apply.
@@ -273,7 +276,7 @@ Xberg uses Cargo feature flags to enable optional format and processing support.
 | ------------ | ------- |
 | `pdf`        | PDF extraction through xberg-native-pdf, PDF images, PDF rendering helpers |
 | `excel` / `excel-wasm` | Excel spreadsheets through calamine |
-| `office`     | DOCX/PPTX, legacy `.doc`/`.ppt`, OpenDocument, dBASE, academic citation formats |
+| `office`     | DOCX/PPTX, legacy `.doc`/`.ppt`, OpenDocument, OneNote, dBASE, academic citation formats |
 | `hwp` / `hwpx` | Hangul Word Processor formats |
 | `iwork`      | Apple Pages, Numbers, and Keynote |
 | `email`      | EML, MSG, and PST-backed Outlook metadata |
