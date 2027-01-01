@@ -1019,7 +1019,7 @@ impl<'doc> TextExtractor<'doc> {
     /// restates holds none. ~keep
     pub(super) fn restate_run_under_stretched_tm(buffer: &mut TjBuffer, a: f32, e: f32) {
         let ratio = buffer.start_matrix.a / a;
-        for width in &mut buffer.char_widths {
+        for width in buffer.char_widths.iter_mut().chain(&mut buffer.glyph_widths) {
             *width *= ratio;
         }
         buffer.user_h_scale /= ratio;

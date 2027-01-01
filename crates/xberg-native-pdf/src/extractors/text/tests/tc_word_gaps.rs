@@ -227,3 +227,32 @@ fn should_keep_the_letters_at_their_places_after_a_spacing_is_taken_back() {
     }
     assert!((span.bbox.width - 48.6).abs() < 0.05, "{:?}", span.bbox);
 }
+
+/// A spacing that a `Tm` takes back can let the run go on under another horizontal scale. The glyphs
+/// before that `Tm` keep the widths they were drawn with.
+#[test]
+fn should_keep_the_glyph_widths_of_a_run_that_goes_on_under_another_scale() {
+    let mut font = create_test_font();
+    font.widths = Some(vec![500.0; 95]);
+    font.first_char = Some(32);
+    font.last_char = Some(126);
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), font);
+    let shows = [
+        (10.0, "rive", 0.0, 0.0),
+        (10.0, "rb", 0.36, 0.0),
+        (7.6, "ank", 0.0, 0.0),
+    ];
+    let stream = format!("BT /F1 1 Tf {} ET", placed_strings(&shows, "", ""));
+    let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+    let [span] = spans.as_slice() else {
+        panic!("expected one span: {spans:?}");
+    };
+    assert_eq!(span.text, "river bank");
+    let expected = [5.0, 5.0, 5.0, 5.0, 5.0, 0.0, 5.0, 3.8, 3.8, 3.8];
+    let widths = span.glyph_widths().expect("the widths of measured glyphs");
+    assert_eq!(widths.len(), expected.len());
+    for (width, expected) in widths.iter().zip(expected) {
+        assert!((width - expected).abs() < 0.01, "{widths:?}");
+    }
+}
