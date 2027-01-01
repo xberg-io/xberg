@@ -1,59 +1,163 @@
-name: CI Rust
+name: Verify current standalone native paint retention
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      product_head:
+        description: Signed exact main-plus-6217 merge projection
+        required: true
+        type: string
+      proof_tree:
+        description: Exact signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Native paint retention (${{ matrix.profile }})
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6217-52a-native-paint' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [native, layout, wasm]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Require exact standalone projection and unchanged public fixtures
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          sha='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha && "$PROOF" =~ $sha ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git show -s --format=%P "$PRODUCT_HEAD")" = "52a73354d2182c86d86faeca014b46a9fad6c1ad b63f745ed9c53a9ed78bd5f310ab363d05a0d9ec"
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = fc389ea0410a55ff7a142d0c812701e4e7294468
+          overlay=$'.github/workflows/ci-rust.yaml\nscripts/ci/probe-6217-paint.py'
+          diff -u <(printf '%s\n' "$overlay") <(git diff --name-only "$PRODUCT_HEAD" HEAD)
+          test -z "$(git status --porcelain)"
+          sha256sum --check --status <<'FIXTURES'
+          d9c21380343a4c9d512eb590f67958e3ff16098edf18b9d9b9f8e84a174639b0  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/photo-title.pdf
+          58cdef59d376ee94fe87278e8e415e705f5bb873a41bb57cef17e6c0b4439233  crates/xberg/tests/fixtures/ocr_photo_noise_2312/photo-only.pdf
+          06f4eda5e3b5c6bc2afd8b99b7e3c827e282be571db45651101838e58bca7550  crates/xberg/tests/fixtures/ocr_photo_noise_2312/prose-then-photo.pdf
+          70f054ecc625e50a3707d9c5b1e3d31bc8adaac82518e3378ca5e7d78891671a  crates/xberg/tests/fixtures/ocr/picture_beside_page_read_4836/scan_and_readable_line.pdf
+          fab41b015fd8c70ae33b9d9a415b8c98988dc16613cd4b4e929803f6ad86907b  crates/xberg/tests/fixtures/ocr/picture_beside_page_read_4836/scan_and_readable_line_on_a_moved_page.pdf
+          FIXTURES
+          printf 'CARGO_TARGET_DIR=%s/6217-%s\n' "$RUNNER_TEMP" "${{ matrix.profile }}" >> "$GITHUB_ENV"
+          echo 'proof6217 product_projection=1 public_fixture_pins=5'
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          target: ${{ matrix.profile == 'wasm' && 'wasm32-unknown-unknown' || '' }}
+          cache-key-prefix: 6217-52a-native-paint-${{ matrix.profile }}
+          use-sccache: "true"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+        if: matrix.profile != 'wasm'
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        if: matrix.profile == 'layout'
+        with:
+          ort-version: "1.32.0"
+          dest-dir: ort-libs
+
+      - uses: ./.github/actions/setup-layout-models
+        if: matrix.profile == 'layout'
+
+      - name: Verify the two pinned models
+        if: matrix.profile == 'layout'
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$HOME/.cache/xberg/layout"
+          test -f "$ORT_DYLIB_PATH"
+          printf 'XBERG_CACHE_DIR=%s/.cache/xberg\n' "$HOME" >> "$GITHUB_ENV"
+          echo 'proof6217 ort_ready=1 layout_models_verified=2'
+
+      - uses: xberg-io/actions/install-wasi-sdk@v1
+        if: matrix.profile == 'wasm'
+
+      - name: Stage pinned Fast OCR and orientation model
+        if: matrix.profile != 'wasm'
+        run: |
+          set -euo pipefail
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/6217-tessdata")"
+          printf 'TESSDATA_PREFIX=%s\nXBERG_REQUIRE_TESSDATA=1\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Apply exact unrelated baseline warning fixes, then qualify the selected profile
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          trap 'git restore --source=HEAD -- crates/xberg/src/core/config/extraction/mod.rs crates/xberg/src/ocr/processor/execution/table_text_mark_tests.rs' EXIT
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          paths = [
+              (
+                  "crates/xberg/src/core/config/extraction/mod.rs",
+                  "6996faf9c888be9d3a4d83db9870865699c4d666", "58c433557070d450afaf26f7364be7c6a766bbd5",
+                  [(b'pub(crate) use self::types::normalize_archive_image_ocr_rules;',
+                    b'#[cfg(any(feature = "archives", feature = "api", feature = "mcp"))]\n')],
+              ),
+              (
+                  "crates/xberg/src/ocr/processor/execution/table_text_mark_tests.rs",
+                  "9b34ee16ae40e942dede6e4d81d41b0225929267", "ef849a4822ae9d13d4d250af369d4fd6b3394c6f",
+                  [(b'use crate::core::config::OutputFormat;', b'#[cfg(any(feature = "pdf", feature = "bundle-tessdata-eng"))]\n'),
+                   (b'fn marked(result: &OcrExtractionResult)', b'#[cfg(any(feature = "pdf", feature = "bundle-tessdata-eng"))]\n')],
+              ),
+          ]
+
+          def blob(data):
+              return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+
+          for filename, before, after, anchors in paths:
+              path = Path(filename)
+              data = path.read_bytes()
+              if blob(data) != before:
+                  raise SystemExit("proof6217 cfg_fix_preimage_mismatch")
+              for line, attribute in anchors:
+                  if data.count(line) != 1:
+                      raise SystemExit("proof6217 cfg_fix_anchor_mismatch")
+                  data = data.replace(line, attribute + line, 1)
+              if blob(data) != after:
+                  raise SystemExit("proof6217 cfg_fix_blob_mismatch")
+              path.write_bytes(data)
+          PY
+          expected=$'crates/xberg/src/core/config/extraction/mod.rs\ncrates/xberg/src/ocr/processor/execution/table_text_mark_tests.rs'
+          diff -u <(printf '%s\n' "$expected") <(git diff --name-only)
+          echo 'proof6217 unrelated_cfg_fix_files=2'
+          if [[ "$PROFILE" == wasm ]]; then
+            test -x "$WASI_SDK_PATH/bin/clang"
+            test -d "$WASI_SYSROOT"
+          fi
+          export RUSTFLAGS="${RUSTFLAGS:-} -D warnings"
+          export CARGO_BUILD_WARNINGS=deny
+          python3 scripts/ci/probe-6217-paint.py "$PROFILE"
