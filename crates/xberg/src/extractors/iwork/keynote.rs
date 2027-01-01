@@ -349,6 +349,49 @@ mod tests {
         assert!(types.contains(&"application/x-iwork-keynote-sffkey"));
     }
 
+    #[test]
+    fn keeps_interleaved_storage_and_comment_messages_in_archive_order() {
+        fn append_archive(member: &mut Vec<u8>, id: u8, messages: &[(u32, u8, &str)]) {
+            let mut header = vec![8, id];
+            let mut payloads = Vec::new();
+            for &(kind, text_field, text) in messages {
+                let payload = [vec![(text_field << 3) | 2, text.len() as u8], text.as_bytes().to_vec()].concat();
+                let info = [
+                    8,
+                    ((kind & 0x7f) as u8) | 0x80,
+                    (kind >> 7) as u8,
+                    24,
+                    payload.len() as u8,
+                ];
+                header.extend([18, info.len() as u8]);
+                header.extend(info);
+                payloads.extend(payload);
+            }
+            member.push(header.len() as u8);
+            member.extend(header);
+            member.extend(payloads);
+        }
+
+        let mut member = Vec::new();
+        append_archive(&mut member, 91, &[(2001, 3, "Upper title"), (3056, 1, "Early comment")]);
+        append_archive(&mut member, 3, &[(2001, 3, "Later body")]);
+        let mut frame = vec![1, member.len() as u8, 0, 0];
+        frame.extend(member);
+        let archive = keynote_zip(&[("Index/Slide-1.iwa", &frame)]);
+        let data = parse_keynote(&archive, &SecurityLimits::default(), None).unwrap();
+
+        assert_eq!(
+            data.slide_texts,
+            [vec![
+                "Upper title".to_string(),
+                "Early comment".to_string(),
+                "Later body".to_string()
+            ]],
+            "Keynote text and comments follow archive order"
+        );
+        assert!(data.warnings.is_empty());
+    }
+
     /// Build an uncompressed (chunk type 0x01) IWA byte stream wrapping a
     /// single length-delimited protobuf text field.
     fn iwa_text_frame(text: &str) -> Vec<u8> {
