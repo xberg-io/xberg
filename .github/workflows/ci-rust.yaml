@@ -1,59 +1,248 @@
-name: CI Rust
-
+name: Verify #6202 ordinary scan compatibility
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Signed workflow-only overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: six ordinary scans, Auto and Force, two budgets
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6202-ordinary-scan-matrix'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/6202-b2fb-target
+      OMP_THREAD_LIMIT: "1"
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact current product and workflow-only overlay
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          product=b2fba78e80278ff77ef63b77d1a4fffb3bc2992f
+          product_tree=3a37da6b2efdcd3a4ccc31ddd48df72414d67344
+          [[ "$PROOF" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = "$product_tree"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          git switch --detach "$product"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "true"
+          install-args: python uv
+          cache: "false"
+
+      - uses: xberg-io/actions/check-toolchain@v1
+
+      - uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: "false"
+
+      - name: Build same-source OCR CLI
+        run: cargo build --locked -p xberg-cli --no-default-features --features ocr
+
+      - name: Run the six ordinary reporter scans with pinned OCR inputs
+        env:
+          TESSDATA_DIR: ${{ runner.temp }}/6202-tessdata
+          CASE_DIR: ${{ runner.temp }}/6202-reporter-pdfs
+          CLI: ${{ github.workspace }}/target/6202-b2fb-target/debug/xberg
+        run: |
+          set -euo pipefail
+          actual_tessdata=$(scripts/ci/corpus-baseline-tessdata.sh "$TESSDATA_DIR")
+          test "$actual_tessdata" = "$TESSDATA_DIR"
+          eng_sha=$(sha256sum "$TESSDATA_DIR/eng.traineddata" | cut -d' ' -f1)
+          osd_sha=$(sha256sum "$TESSDATA_DIR/osd.traineddata" | cut -d' ' -f1)
+          test "$eng_sha" = 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+          test "$osd_sha" = 9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff
+          version=$(tesseract --version 2>&1 | sed -n '1s/^tesseract \([^ ]*\).*/\1/p')
+          test -n "$version"
+          export TESSDATA_PREFIX="$TESSDATA_DIR"
+          languages=$(tesseract --list-langs 2>&1)
+          grep -Fxq eng <<< "$languages"
+          grep -Fxq osd <<< "$languages"
+
+          uv run --isolated --no-project --python 3.15.3 --with 'Pillow==12.1.1' python - "$CASE_DIR" "$CLI" <<'PY'
+          import collections
+          import hashlib
+          import io
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          import PIL
+          from PIL import Image, ImageCms, ImageDraw, ImageFont, features
+
+          EXPECTED_PILLOW = "12.1.1"
+          EXPECTED_FONT_SHA256 = "69853909b940023570964e29cffe30da95aea8de3627736b5cd15ab30143169f"
+          WORDS = ("harbor meadow council library garden bicycle painter orchard window bridge lantern festival "
+                   "schedule winter market teacher museum river station village").split()
+          PAGES = {
+              "portrait": ((3300, 5100), (792, 1224), "DeviceRGB", False, 60),
+              "landscape": ((5100, 3300), (1224, 792), "DeviceRGB", False, 36),
+              "portrait-icc": ((3300, 5100), (792, 1224), "ICCBased", False, 60),
+              "portrait-decodeparms": ((3300, 5100), (792, 1224), "DeviceRGB", True, 60),
+              "landscape-under": ((3700, 2394), (1224, 792), "DeviceRGB", False, 36),
+              "portrait-half-blank": ((3300, 5100), (792, 1224), "DeviceRGB", False, 36),
+          }
+
+          def generated_words(lines):
+              return [WORDS[(line * 7 + word) % len(WORDS)] for line in range(lines) for word in range(8)]
+
+          def jpeg(size, lines):
+              base = (3300, 5100) if size[1] > size[0] else (5100, 3300)
+              image = Image.new("RGB", base, (250, 248, 240))
+              draw = ImageDraw.Draw(image)
+              font = ImageFont.load_default(size=52)
+              text = generated_words(lines)
+              for line in range(lines):
+                  draw.text((250, 250 + line * 76), " ".join(text[line * 8:line * 8 + 8]),
+                            fill=(20, 20, 30), font=font)
+              if image.size != size:
+                  image = image.resize(size, Image.Resampling.LANCZOS)
+              out = io.BytesIO()
+              image.save(out, "JPEG", quality=85)
+              return out.getvalue()
+
+          def stream(keys, data):
+              return b"<< " + keys + f" /Length {len(data)} >>\nstream\n".encode() + data + b"\nendstream"
+
+          def pdf(lines, size, points, space, parms):
+              data = jpeg(size, lines)
+              profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+              paint = f"q {points[0]} 0 0 {points[1]} 0 0 cm /Im0 Do Q".encode()
+              colour = "[/ICCBased 6 0 R]" if space == "ICCBased" else "/DeviceRGB"
+              extra = " /DecodeParms << /ColorTransform 1 >>" if parms else ""
+              objects = [
+                  b"<< /Type /Catalog /Pages 2 0 R >>",
+                  b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                  (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {points[0]} {points[1]}] "
+                   f"/Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>").encode(),
+                  stream(b"", paint),
+                  stream((f"/Type /XObject /Subtype /Image /Width {size[0]} /Height {size[1]} "
+                          f"/ColorSpace {colour} /BitsPerComponent 8 /Filter /DCTDecode{extra}").encode(), data),
+                  stream(b"/N 3", profile),
+              ]
+              out = bytearray(b"%PDF-1.6\n")
+              offsets = []
+              for number, body in enumerate(objects, 1):
+                  offsets.append(len(out))
+                  out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+              start = len(out)
+              out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+              out += "".join(f"{offset:010d} 00000 n \n" for offset in offsets).encode()
+              out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode()
+              return bytes(out)
+
+          def counter(text):
+              return collections.Counter(re.findall(r"[A-Za-z0-9]+", text.lower()))
+
+          case_dir = Path(sys.argv[1])
+          cli = Path(sys.argv[2])
+          case_dir.mkdir(parents=True, exist_ok=True)
+          if PIL.__version__ != EXPECTED_PILLOW:
+              raise SystemExit("pillow_version_mismatch")
+          font = ImageFont.load_default(size=52)
+          font_bytes = font.path.getvalue() if hasattr(font.path, "getvalue") else Path(font.path).read_bytes()
+          font_hash = hashlib.sha256(font_bytes).hexdigest()
+          if font_hash != EXPECTED_FONT_SHA256:
+              raise SystemExit("font_hash_mismatch")
+          if font.getname() != ("Aileron", "Regular"):
+              raise SystemExit("font_name_mismatch")
+          print(f"pillow={PIL.__version__} font_name={font.getname()[0]} font_sha256={font_hash} "
+                f"littlecms={features.version('littlecms2')} jpeg={features.version('jpg')}")
+
+          fixtures = {}
+          for name, (size, points, space, parms, lines) in PAGES.items():
+              path = case_dir / f"{name}.pdf"
+              path.write_bytes(pdf(lines, size, points, space, parms))
+              fixtures[name] = path
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              expected = collections.Counter(generated_words(lines))
+              print(f"fixture={name} sha256={digest} bytes={path.stat().st_size} expected_words={sum(expected.values())} "
+                    f"expected_distinct={len(expected)}")
+
+          failures = 0
+          cases = 0
+          for name, (_, _, _, _, lines) in PAGES.items():
+              expected = collections.Counter(generated_words(lines))
+              for mode in ("auto", "force"):
+                  for budget in ("default", "256m"):
+                      config = {
+                          "use_cache": False,
+                          "output_format": "plain",
+                          "pages": {"extract_pages": True},
+                          "ocr": {"backend": "tesseract"},
+                      }
+                      if budget == "256m":
+                          config["security_limits"] = {"max_content_size": 268435456}
+                      args = [str(cli), "extract", str(fixtures[name]), "--format", "json",
+                              "--no-config-discovery", "--no-cache", "--config-json", json.dumps(config)]
+                      if mode == "force":
+                          args.append("--force-ocr")
+                      process = subprocess.run(args, capture_output=True, check=False)
+                      reason = "cli_exit" if process.returncode else "invalid_receipt"
+                      actual_total = missing = extra = page_count = 0
+                      method_ocr = ocr_used = page_exact = False
+                      if process.returncode == 0:
+                          try:
+                              result = json.loads(process.stdout)["result"]
+                              content = result["content"]
+                              actual = counter(content)
+                              metadata = result.get("metadata", {})
+                              method_ocr = str(result.get("extraction_method", "")).lower() == "ocr"
+                              ocr_used = metadata.get("ocr_used") is True
+                              missing = sum(max(count - actual[token], 0) for token, count in expected.items())
+                              extra = sum(max(actual[token] - count, 0) for token, count in expected.items())
+                              extra += sum(count for token, count in actual.items() if token not in expected)
+                              pages = result.get("pages", [])
+                              page_count = len(pages)
+                              page_exact = (page_count == 1 and counter(pages[0].get("content", "")) == expected)
+                              actual_total = sum(actual.values())
+                              reason = "ok"
+                          except (KeyError, TypeError, ValueError):
+                              reason = "invalid_receipt"
+                      exact = (process.returncode == 0 and not missing and not extra and page_exact
+                               and method_ocr and ocr_used)
+                      if not exact:
+                          failures += 1
+                          if reason == "ok":
+                              reason = "word_or_route_mismatch"
+                      cases += 1
+                      print(f"case={name}_{mode}_{budget} status={'pass' if exact else 'fail'} reason={reason} "
+                            f"expected_words={sum(expected.values())} actual_words={actual_total} missing={missing} "
+                            f"extra={extra} page_count={page_count} page_exact={str(page_exact).lower()} "
+                            f"method_ocr={str(method_ocr).lower()} ocr_used={str(ocr_used).lower()}")
+          print(f"matrix_cases={cases} expected_cases=24 failures={failures}")
+          if cases != 24 or failures:
+              raise SystemExit(1)
+          PY
+
+          echo "engine=$(tesseract --version 2>&1 | sed -n '1p') eng_sha256=$eng_sha osd_sha256=$osd_sha"
