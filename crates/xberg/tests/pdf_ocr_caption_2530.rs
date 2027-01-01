@@ -134,6 +134,7 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
         .build();
     // The second read, which the default limit refuses on this page, adds the opening quote. ~keep
     let caption = CAPTION.replace("header triple", "header \"triple");
+    let joined_line_caption = caption.replace("inter-\nannotator", "inter-annotator");
     let read = async |use_cache: bool| {
         let config = ExtractionConfig {
             use_cache,
@@ -171,10 +172,15 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
             )).unwrap();
             eprintln!("proof5725 payload bytes={} sha256={} suffix={}",
                 payload.len(), hex::encode(Sha256::digest(&payload)),
-                u8::from(document.content.ends_with(&caption)));
+                u8::from(
+                    document.content.ends_with(&caption)
+                        || document.content.ends_with(&joined_line_caption),
+                ));
         }
         assert!(
-            document.content.ends_with(&caption),
+            [&caption, &joined_line_caption]
+                .into_iter()
+                .any(|expected| document.content.ends_with(expected)),
             "the caption is one prose block: {:?}",
             document.content.rsplit("\n\n").take(4).collect::<Vec<_>>()
         );

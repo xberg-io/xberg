@@ -32,12 +32,12 @@ jobs:
       HF_HUB_OFFLINE: "1"
       BASE: bcfed27862e4f5d593d8617d90f47c000bb91282
       CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
-      SOURCE_TREE: 5359eb35be74c6982bcadfa3390793311d820e08
+      SOURCE_TREE: bab2158494b8a9b41149b696c2a9132b8850ec03
       DISPATCH_TREE: ${{ inputs.proof_tree }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           submodules: true
           persist-credentials: false
 
@@ -46,16 +46,17 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = "$BASE"
+          test "$(git rev-parse HEAD^)" = 81d9ef3ef880ee94f12d7a78937da5c57d6f196c
+          test "$(git rev-parse HEAD^^)" = "$BASE"
           test "$DISPATCH_TREE" = "$SOURCE_TREE"
           diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml crates/xberg/src/ocr/processor/execution.rs \
             crates/xberg/tests/helpers/mod.rs crates/xberg/tests/pdf_ocr_caption_2530.rs) \
-            <(git diff --name-only HEAD^ HEAD)
+            <(git diff --name-only "$BASE" HEAD)
           test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
           test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
           index="$RUNNER_TEMP/caption-source.index"
           GIT_INDEX_FILE="$index" git read-tree HEAD
-          workflow_blob=$(git rev-parse HEAD^:.github/workflows/ci-rust.yaml)
+          workflow_blob=$(git rev-parse "$BASE:.github/workflows/ci-rust.yaml")
           GIT_INDEX_FILE="$index" git update-index --cacheinfo "100644,$workflow_blob,.github/workflows/ci-rust.yaml"
           test "$(GIT_INDEX_FILE="$index" git write-tree)" = "$SOURCE_TREE"
 
