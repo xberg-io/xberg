@@ -801,7 +801,7 @@ pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
         security_limits,
         source_budget_exceeded,
         preprocessing_dpi,
-        xberg_native_pdf::rendering::render_png_page_with_budget_evidence,
+        xberg_native_pdf::rendering::render_png_page_with_source_budget_retries,
         warnings,
     )
 }
@@ -824,7 +824,7 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
         security_limits,
         source_budget_exceeded,
         preprocessing_dpi,
-        xberg_native_pdf::rendering::render_rgb8_page_with_budget_evidence,
+        xberg_native_pdf::rendering::render_rgb8_page_with_source_budget_retries,
         warnings,
     )
 }
@@ -847,7 +847,7 @@ pub(crate) fn render_pdf_ocr_rgb8_page_without_text(
         security_limits,
         source_budget_exceeded,
         preprocessing_dpi,
-        xberg_native_pdf::rendering::render_rgb8_page_without_text_with_budget_evidence,
+        xberg_native_pdf::rendering::render_rgb8_page_without_text_with_source_budget_retries,
         warnings,
     )
 }

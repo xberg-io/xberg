@@ -1,0 +1,42 @@
+{
+  "id": "format_xps",
+  "category": "format_specific",
+  "description": "Extract stored Unicode text from synthetic XPS fixed pages",
+  "docs": {
+    "topic": "format_specific",
+    "title": "XPS stored Unicode text extraction",
+    "description": "With the Rust office feature, read stored Glyphs UnicodeString values in package and XML order. Visual layout and glyph-index decoding are outside this extraction path.",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "format_specific",
+    "xps",
+    "text_extraction"
+  ],
+  "call": "extract_native_office_probe",
+  "input": {
+    "kind": "uri",
+    "uri": "../../crates/xberg/tests/fixtures/office/ordered-glyphs.xps"
+  },
+  "config": {},
+  "assertions": [
+    {
+      "type": "not_error"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Orchard & garden"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Nested label"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Harbor inventory"
+    }
+  ]
+}

@@ -359,7 +359,7 @@ mod tests {
         );
         assert_eq!(
             classify_wrap("Physician\u{00ad}", &tail.text, &witnesses),
-            WrapHyphen::Weld
+            WrapHyphen::KeepHyphen
         );
         assert_eq!(classify_wrap("adminis-", "tered", &witnesses), WrapHyphen::Weld);
     }

@@ -224,6 +224,78 @@ fn tex_tall_radical_uses_the_named_glyph_when_tounicode_omits_its_slot() {
 }
 
 #[test]
+fn tex_sized_delimiters_keep_their_unicode_without_tounicode() {
+    let names = [
+        ("parenleftbig", "("),
+        ("parenleftBig", "("),
+        ("parenleftbigg", "("),
+        ("parenleftBigg", "("),
+        ("parenrightbig", ")"),
+        ("parenrightBig", ")"),
+        ("parenrightbigg", ")"),
+        ("parenrightBigg", ")"),
+        ("bracketleftbig", "["),
+        ("bracketleftBig", "["),
+        ("bracketleftbigg", "["),
+        ("bracketleftBigg", "["),
+        ("bracketrightbig", "]"),
+        ("bracketrightBig", "]"),
+        ("bracketrightbigg", "]"),
+        ("bracketrightBigg", "]"),
+        ("braceleftbig", "{"),
+        ("braceleftBig", "{"),
+        ("braceleftbigg", "{"),
+        ("braceleftBigg", "{"),
+        ("bracerightbig", "}"),
+        ("bracerightBig", "}"),
+        ("bracerightbigg", "}"),
+        ("bracerightBigg", "}"),
+    ];
+    let mappings = names
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| (0x41 + index as u8, *name))
+        .collect::<Vec<_>>();
+    let program = type1_program(&mappings);
+    let font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+
+    for (index, (_, expected)) in names.iter().enumerate() {
+        assert_codes(&font, &[(0x41 + index as u32, *expected)]);
+    }
+
+    for (piece, expected) in [
+        ("parenlefttp", Some('\u{F8EB}')),
+        ("parenleftex", Some('\u{F8EC}')),
+        ("parenleftbt", Some('\u{F8ED}')),
+        ("parenrighttp", Some('\u{F8F6}')),
+        ("parenrightex", Some('\u{F8F7}')),
+        ("parenrightbt", Some('\u{F8F8}')),
+        ("bracelefttp", Some('\u{F8F1}')),
+        ("braceleftex", None),
+        ("braceleftbt", Some('\u{F8F3}')),
+        ("bracerighttp", Some('\u{F8FC}')),
+        ("bracerightex", None),
+        ("bracerightbt", Some('\u{F8FE}')),
+    ] {
+        assert_eq!(glyph_name_to_unicode(piece), expected, "{piece}");
+    }
+    assert_eq!(glyph_name_to_unicode("zzPrivate"), None);
+    assert_codes(
+        &type1_font("/BaseFont /ABCDEF+CMEX10", &type1_program(&[(0x49, "zzPrivate")])),
+        &[(0x49, "�")],
+    );
+}
+
+#[test]
+fn explicit_tounicode_still_overrides_a_sized_delimiter_name() {
+    let program = type1_program(&[(0x41, "parenleftbigg"), (0x50, "braceleftBigg")]);
+    let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    font.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+
+    assert_codes(&font, &[(0x41, "Z"), (0x50, "{")]);
+}
+
+#[test]
 fn tex_text_summation_uses_the_glyph_name_unless_tounicode_maps_the_code() {
     let program = type1_program(&[(0x41, "summationtext"), (0x50, "summationtext")]);
     let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);

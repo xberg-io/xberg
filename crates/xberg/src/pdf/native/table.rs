@@ -5479,7 +5479,8 @@ fn order_right_to_left_lines(spans: &mut [&xberg_native_pdf::layout::TextSpan]) 
 
 /// Join a cell's spans, in reading order, with one space, except where a hyphen ends a line of the
 /// cell: there the shared line-wrap policy ([`classify_wrap`]) welds the word or keeps a
-/// compound's hyphen.
+/// compound's hyphen. A kept soft hyphen is written as ASCII `-`, because inside a word it would
+/// read as an invisible break hint.
 fn join_cell_spans(spans: &[&xberg_native_pdf::layout::TextSpan]) -> String {
     let mut witnesses = HyphenWitnesses::default();
     for span in spans {
@@ -5505,7 +5506,12 @@ fn join_cell_spans(spans: &[&xberg_native_pdf::layout::TextSpan]) -> String {
                 WrapHyphen::Weld => {
                     joined.pop();
                 }
-                WrapHyphen::KeepHyphen => {}
+                WrapHyphen::KeepHyphen => {
+                    if joined.ends_with('\u{00ad}') {
+                        joined.pop();
+                        joined.push('-');
+                    }
+                }
             }
         }
         joined.push_str(&text);
@@ -6227,6 +6233,15 @@ mod tests {
         };
 
         assert_eq!(cell_text_in_reading_order(&cell), "sample size");
+    }
+
+    #[test]
+    fn a_compound_wrapped_at_a_soft_hyphen_in_a_cell_keeps_an_ascii_hyphen() {
+        let wrapped = [make_span("long\u{00ad}", 10.0, 200.0), make_span("term", 10.0, 180.0)];
+        assert_eq!(join_cell_spans(&wrapped.iter().collect::<Vec<_>>()), "long-term");
+
+        let split = [make_span("sam\u{00ad}", 10.0, 200.0), make_span("ple", 10.0, 180.0)];
+        assert_eq!(join_cell_spans(&split.iter().collect::<Vec<_>>()), "sample");
     }
 
     #[test]

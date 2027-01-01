@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from 141 file formats, with tree-sitter code intelligence and async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from 144 file formats, with tree-sitter code intelligence and async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -1464,7 +1464,7 @@ tracing-opentelemetry = { version = "0.34", optional = true }
 tract-onnx = { workspace = true, optional = true }
 # Typst's own parser, used to convert Typst math to LaTeX.
 typst-syntax = { version = "0.15.1", optional = true }
-unhwp = { version = "0.29.1", default-features = false, features = ["hwpx"], optional = true }
+unhwp = { version = "0.30.0", default-features = false, features = ["hwpx"], optional = true }
 unicode-normalization = { version = "0.1.26", optional = true }
 unicode-width = { version = "0.2", optional = true }
 url = { workspace = true }
