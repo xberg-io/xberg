@@ -1,59 +1,219 @@
-name: CI Rust
+name: Node public cancellation with the default stack
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      product_head:
+        description: Signed one-test projection directly on f7961df3
+        required: true
+        type: string
+      proof_tree:
+        description: Tree of the signed workflow-only child
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  MAIN: f7961df38696f074aa23de2ae4b94859675b57c6
+  MAIN_TREE: 701643e841785f4435e0e568289b99cd6aec6fda
+  PRODUCT_TREE: 04e77c4e91e82a7f7b221019b5c13c7a41fc0260
+  ORT_VERSION: "1.32.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  node-macos-arm64:
+    name: Native npm cancellation on macOS ARM64
+    runs-on: macos-26
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact product projection and proof provenance
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = xberg-io/xberg
+          test "$GITHUB_REF" = refs/heads/proof/5868-node-default-stack-f796
+          sha='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha && "$PROOF_TREE" =~ $sha ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git show -s --format=%P "$PRODUCT_HEAD")" = "$MAIN"
+          test "$(git rev-parse "$MAIN^{tree}")" = "$MAIN_TREE"
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test -z "$(git status --porcelain)"
+          test "$(git diff --name-only "$PRODUCT_HEAD" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git diff --name-only "$MAIN" "$PRODUCT_HEAD")" = crates/xberg-node/tests/abort-signal.test.mjs
+          printf '%s  %s\n' e23ff7253d81ca53845a7a7ba54c827e825c251ed9090fef29a4864016ad2e24 \
+            crates/xberg-node/tests/abort-signal.test.mjs | shasum -a 256 --check
+          printf 'proof5868 main=%s product=%s product_tree=%s proof_tree=%s\n' "$MAIN" "$PRODUCT_HEAD" "$PRODUCT_TREE" "$PROOF_TREE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5868-napi-arm64
+          target: aarch64-apple-darwin
+          use-sccache: "true"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install-args: node pnpm
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Resolve and verify the mise-pinned ARM64 Node and pnpm
+        run: |
+          set -euo pipefail
+          unset NODE_OPTIONS RUST_MIN_STACK
+          arch="$(uname -m)"
+          case "$arch" in
+            arm64|x86_64) printf 'proof5868 runner_arch=%s\n' "$arch" ;;
+            *) echo 'proof5868 runner_arch=unknown' ;;
+          esac
+          test "$arch" = arm64
+          node_bin="$(mise which node)" || { echo 'proof5868 node_resolution=failed'; exit 1; }
+          pnpm_bin="$(mise which pnpm)" || { echo 'proof5868 pnpm_resolution=failed'; exit 1; }
+          [[ "$node_bin" = /* && -x "$node_bin" && "$pnpm_bin" = /* && -x "$pnpm_bin" ]]
+          ambient_kind() {
+            local ambient=${1:-} selected=$2
+            case "$ambient" in
+              "$selected") printf '%s' selected ;;
+              */mise/shims/*) printf '%s' shim ;;
+              '') printf '%s' missing ;;
+              *) printf '%s' other ;;
+            esac
+          }
+          printf 'proof5868 ambient_node=%s ambient_pnpm=%s\n' \
+            "$(ambient_kind "$(command -v node || true)" "$node_bin")" \
+            "$(ambient_kind "$(command -v pnpm || true)" "$pnpm_bin")"
+          node_dir="$(dirname "$node_bin")"
+          pnpm_dir="$(dirname "$pnpm_bin")"
+          export PATH="$node_dir:$pnpm_dir:$PATH"
+          node_version="$("$node_bin" --version)" || { echo 'proof5868 pinned_node_version=command_failed'; exit 1; }
+          pnpm_version="$("$pnpm_bin" --version)" || { echo 'proof5868 pinned_pnpm_version=command_failed'; exit 1; }
+          [[ "$node_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$pnpm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo 'proof5868 tool_versions=unexpected_format'
+            exit 1
+          }
+          printf 'proof5868 pinned_node=%s pinned_pnpm=%s resolution=mise\n' "$node_version" "$pnpm_version"
+          test "$node_version" = v26.15.1
+          test "$pnpm_version" = 12.31.0
+          "$node_bin" -e 'if (process.platform !== "darwin" || process.arch !== "arm64") process.exit(1)'
+          printf 'PROOF_NODE_BIN=%s\nPROOF_PNPM_BIN=%s\n' "$node_bin" "$pnpm_bin" >> "$GITHUB_ENV"
+
+      - name: Build the npm package's stock release addon
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
+        run: |
+          set -euo pipefail
+          unset NODE_OPTIONS RUST_MIN_STACK
+          node_dir="$(dirname "$PROOF_NODE_BIN")"
+          pnpm_dir="$(dirname "$PROOF_PNPM_BIN")"
+          export PATH="$node_dir:$pnpm_dir:$PATH"
+          test -d "${ORT_LIB_LOCATION:?}"
+          export DYLD_LIBRARY_PATH="$ORT_LIB_LOCATION:$GITHUB_WORKSPACE/crates/xberg-node${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+          export DYLD_FALLBACK_LIBRARY_PATH="$ORT_LIB_LOCATION:$GITHUB_WORKSPACE/crates/xberg-node:/opt/homebrew/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+          "$PROOF_PNPM_BIN" install --frozen-lockfile
+          expected_node="$("$PROOF_NODE_BIN" -p 'require("node:fs").realpathSync(process.execPath)')"
+          managed_child="$("$PROOF_PNPM_BIN" exec node -p 'require("node:fs").realpathSync(process.execPath)')"
+          test "$managed_child" = "$expected_node" || { echo 'proof5868 pnpm_child_node=unexpected'; exit 1; }
+          echo 'proof5868 pnpm_child_node=pinned'
+          package=crates/xberg-node
+          library="$GITHUB_WORKSPACE/$package/xberg-node.darwin-arm64.node"
+          test ! -e "$library"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/5868-native-target"
+          export CARGO_BUILD_JOBS=1
+          (
+            cd "$package"
+            "$PROOF_PNPM_BIN" exec napi build --no-js --output-dir . --release --platform
+          )
+          test -s "$library"
+          test "$(lipo -archs "$library")" = arm64
+          # The stock NAPI command may write its declaration. Use the same committed
+          # loader/declaration restoration as the npm release workflow.
+          git diff --name-only HEAD | while IFS= read -r changed; do
+            case "$changed" in
+              crates/xberg-node/index.js|crates/xberg-node/index.d.ts) git restore --source=HEAD -- "$changed" ;;
+              *) printf 'Unexpected tracked build change: %s\n' "$changed" >&2; exit 1 ;;
+            esac
+          done
+          git diff --exit-code HEAD
+          hash="$(shasum -a 256 "$library" | cut -d' ' -f1)"
+          printf 'proof5868 built_sha256=%s architecture=arm64\n' "$hash"
+          printf 'PROOF_NATIVE_PATH=%s\nPROOF_NATIVE_SHA=%s\n' "$library" "$hash" >> "$GITHUB_ENV"
+
+      - name: Execute the single public test and witness the native load
+        run: |
+          set -euo pipefail
+          unset NODE_OPTIONS NODE_PATH RUST_MIN_STACK NAPI_RS_NATIVE_LIBRARY_PATH NAPI_RS_FORCE_WASI NAPI_RS_WASI_FLAVOR
+          test -d "${ORT_LIB_LOCATION:?}"
+          export DYLD_LIBRARY_PATH="$ORT_LIB_LOCATION:$GITHUB_WORKSPACE/crates/xberg-node${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+          export DYLD_FALLBACK_LIBRARY_PATH="$ORT_LIB_LOCATION:$GITHUB_WORKSPACE/crates/xberg-node:/opt/homebrew/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+          module="$RUNNER_TEMP/5868-native-load-witness.mjs"
+          cat > "$module" <<'JS'
+          import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
+          import { readFileSync, realpathSync } from 'node:fs';
+
+          assert.equal(process.arch, 'arm64');
+          assert.equal(process.platform, 'darwin');
+          assert.equal(process.env.NODE_OPTIONS, undefined);
+          assert.equal(process.env.RUST_MIN_STACK, undefined);
+          assert(!process.execArgv.some((flag) => /^--stack[-_]size(?:=|$)/.test(flag)));
+          const expected = realpathSync(process.env.PROOF_NATIVE_PATH);
+          const original = process.dlopen;
+          process.dlopen = function (module, filename, ...args) {
+            assert.equal(realpathSync(filename), expected, 'npm must load the same-source addon');
+            const digest = createHash('sha256').update(readFileSync(filename)).digest('hex');
+            assert.equal(digest, process.env.PROOF_NATIVE_SHA);
+            const result = Reflect.apply(original, this, [module, filename, ...args]);
+            process.stdout.write(`proof5868 loaded_sha256=${digest} stack=default\n`);
+            return result;
+          };
+          JS
+          log="$RUNNER_TEMP/5868-test.tap"
+          status=0
+          "$PROOF_NODE_BIN" --import "$module" --test --test-reporter=tap \
+            crates/xberg-node/tests/abort-signal.test.mjs > "$log" 2>&1 || status=$?
+          printf 'proof5868 node_test_exit=%d\n' "$status"
+          if [ "$status" -ne 0 ]; then
+            for flag in 'Maximum call stack size exceeded' 'extraction settled before reaching the callback' \
+              'did not finish' 'npm must load the same-source addon'; do
+              if grep -Fq "$flag" "$log"; then printf 'proof5868 failure=%s\n' "$flag"; fi
+            done
+            exit "$status"
+          fi
+          test "$(grep -Fxc "# proof5868 loaded_sha256=$PROOF_NATIVE_SHA stack=default" "$log")" -eq 1
+          test "$(grep -Fxc 'ok 1 - extract rejects with its AbortSignal reason before the in-flight callback returns' "$log")" -eq 1
+          for count in '# tests 1' '# pass 1' '# fail 0' '# skipped 0' '# cancelled 0'; do
+            test "$(grep -Fxc "$count" "$log")" -eq 1
+          done
+          grep -E '^# (proof5868|tests |pass |fail |skipped |cancelled )|^ok 1 - ' "$log" | tee "$RUNNER_TEMP/5868-qualified.tap"
+
+      - name: Retain the exact loaded addon and scalar TAP receipt
+        uses: actions/upload-artifact@v7
+        with:
+          name: proof-5868-darwin-arm64-qualified
+          path: |
+            ${{ env.PROOF_NATIVE_PATH }}
+            ${{ runner.temp }}/5868-qualified.tap
+          if-no-files-found: error
+          retention-days: 3
