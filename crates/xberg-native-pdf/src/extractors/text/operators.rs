@@ -738,13 +738,21 @@ impl<'doc> TextExtractor<'doc> {
                     buffer.note_fill(self.state_stack.current());
                 }
                 if self.tj_span_buffer.is_none() {
-                    let mut buffer = TjBuffer::new_with_provenance_cache(
+                    self.tj_span_buffer = Some(TjBuffer::new_with_provenance_cache(
                         self.state_stack.current(),
                         self.current_mcid,
                         self.cached_current_font.clone(),
                         &self.font_provenance_cache,
-                    );
-                    self.continue_tracking_seam(&mut buffer);
+                    ));
+                }
+                // An empty show draws nothing, so it neither continues a word nor shows where one ends. ~keep
+                if !text.is_empty()
+                    && self.tracking_seam.is_some()
+                    && let Some(mut buffer) = self.tj_span_buffer.take()
+                {
+                    if buffer.is_empty() && buffer.accumulated_width == 0.0 {
+                        self.continue_tracking_seam(&mut buffer);
+                    }
                     self.tj_span_buffer = Some(buffer);
                 }
 

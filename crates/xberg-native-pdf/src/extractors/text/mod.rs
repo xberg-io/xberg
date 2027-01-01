@@ -2548,6 +2548,10 @@ impl TjBuffer {
             *start *= ratio;
             *end *= ratio;
         }
+        if let Some((pen, end)) = &mut self.last_ink {
+            *pen *= ratio;
+            *end *= ratio;
+        }
         // The rooms noted so far are in the old unit. The run keeps none of them and notes no more. ~keep
         self.rooms.clear();
         self.rooms_closed = true;
