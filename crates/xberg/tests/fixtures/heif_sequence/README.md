@@ -23,3 +23,12 @@ image.save("page.png")
 ```sh
 heif-enc -S -q 70 -o grayscale.heifs page.png page.png
 ```
+
+`grayscale.avcs` and `color.avcs` are two-frame AVC (H.264) sequences of the same page, with an `avc1` primary image
+item and an AVC track. Their major brand is `avcs`. The first is monochrome (4:0:0). The second is 4:2:0, from the page
+drawn with `Image.new("RGB", (900, 300), "white")` and `fill="black"`, which `page.png` holds. Made as above, with a
+`heif-enc` that has x264:
+
+```sh
+heif-enc -S --avc -q 70 -o grayscale.avcs page.png page.png
+```
