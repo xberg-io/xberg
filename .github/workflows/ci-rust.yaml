@@ -57,3 +57,143 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  proof-5956-arxiv-p2:
+    name: Compare public arXiv p. 2 tokens with the pinned reference
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5956-arxiv-p2-word-receipts' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
+    env:
+      PROOF_PARENT: d3f95fbfb0ce02035e70417b4ecd24b9159adebb
+      PROOF_PARENT_TREE: 2cb7194e86fa6fec16931508833782c32520376f
+      REPORTED: e74c7b1e3592f34dbfd4c9cbe25a60abc9a9fd70
+      REPORTED_TREE: 384ebac54412296dd6bfbe9d0a1c6475f26490ad
+      PRODUCT: d3f95fbfb0ce02035e70417b4ecd24b9159adebb
+      PRODUCT_TREE: 2cb7194e86fa6fec16931508833782c32520376f
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      REFERENCE_CORPUS: e0c684de8beb8817b16d1ba451d56bdc38b7df72
+      REFERENCE: 1c0f457ec35307984aee079fe07e6aa892f68e1f
+      REFERENCE_ARTIFACT_RUN_ID: "52050433893"
+      REFERENCE_ARTIFACT_ID: "17958015121"
+      FIXTURE: pdf/regression_pages/arxiv-2305.08917v2-p2.pdf
+      FIXTURE_SHA256: ec749091afdcb2cd3dd2e6f8b0131154b74f1a9f0aab5799523e7b24ae3c2bc5
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      RUST_BACKTRACE: "0"
+      OMP_THREAD_LIMIT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact proof parent, product, and scorer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $PROOF_PARENT"
+          test "$(git rev-parse "$PROOF_PARENT^{tree}")" = "$PROOF_PARENT_TREE"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/probe-5956-arxiv-p2.py) \
+            <(git diff --name-only "$PROOF_PARENT" HEAD)
+          git fetch --no-tags --depth=1 origin "$REPORTED" "$REFERENCE"
+          test "$(git rev-parse "$REPORTED^{tree}")" = "$REPORTED_TREE"
+          test "$(git ls-tree "$PRODUCT" test_documents)" = $'160000 commit '"$CORPUS"$'\ttest_documents'
+          test "$(git ls-tree "$REFERENCE" test_documents)" = $'160000 commit '"$REFERENCE_CORPUS"$'\ttest_documents'
+          git show "$REPORTED:scripts/ci/corpus-baseline.py" > "$RUNNER_TEMP/5956-tokenizer.py"
+          git show "$REPORTED:crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv" > "$RUNNER_TEMP/5956-ledger.tsv"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: approved-corpus
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.REFERENCE_CORPUS }}
+          path: reference-corpus
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the exact public fixture across both corpus pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C approved-corpus rev-parse HEAD)" = "$CORPUS"
+          test "$(git -C reference-corpus rev-parse HEAD)" = "$REFERENCE_CORPUS"
+          for corpus in approved-corpus reference-corpus; do
+            jq -e --arg fixture "$FIXTURE" --arg digest "$FIXTURE_SHA256" \
+              '.objects[$fixture] == {"sha256": $digest, "size": 207537}' \
+              "$corpus/corpus.lock.json" > /dev/null
+          done
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: approved-corpus
+          include: pdf/regression_pages/arxiv-2305.08917v2-p2.pdf
+          cache: "false"
+
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ env.REFERENCE_ARTIFACT_ID }}
+          merge-multiple: true
+          run-id: ${{ env.REFERENCE_ARTIFACT_RUN_ID }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/reference
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-5956-arxiv-p2
+          use-sccache: "true"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+
+      - name: Build the exact current product and read the authorized fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export XBERG_TESSDATA_SYSTEM_PATHS=0
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5956-tessdata")"
+          export TESSDATA_PREFIX="$tessdata"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/5956-cargo"
+          export XBERG_CACHE_DIR="$RUNNER_TEMP/5956-cache"
+          export LD_LIBRARY_PATH="$PWD/ort-libs:${LD_LIBRARY_PATH:-}"
+          mkdir -p "$XBERG_CACHE_DIR"
+          config="$PWD/scripts/ci/corpus-baseline/config.json"
+          printf '%s  %s\n' 5067713e6e463d4d2717dc0fffc858f8d32965ff646cd3522a70efca884a4d45 \
+            "$config" | sha256sum --status --check
+          test "$(jq -r '.pages // empty' "$config")" = ""
+          cargo build --locked --release -p xberg-cli > "$RUNNER_TEMP/5956-p2-build.log" 2>&1 || {
+            status=$?
+            grep -Eo '^error\[E[0-9]{4}\]' "$RUNNER_TEMP/5956-p2-build.log" | sort -u || true
+            exit "$status"
+          }
+          (
+            ulimit -f 16384
+            timeout 600 "$CARGO_TARGET_DIR/release/xberg" extract \
+              "$PWD/approved-corpus/$FIXTURE" --config "$config" \
+              --format json --no-cache --ocr-no-cache
+          ) > "$RUNNER_TEMP/5956-p2-current.json" 2> "$RUNNER_TEMP/5956-p2-extract.log"
+          python3 scripts/ci/probe-5956-arxiv-p2.py \
+            --fixture "$PWD/approved-corpus/$FIXTURE" \
+            --reference "$RUNNER_TEMP/reference" \
+            --tokenizer "$RUNNER_TEMP/5956-tokenizer.py" \
+            --ledger "$RUNNER_TEMP/5956-ledger.tsv" \
+            --current "$RUNNER_TEMP/5956-p2-current.json"
