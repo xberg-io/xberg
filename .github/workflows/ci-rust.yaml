@@ -74,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           submodules: true
 
@@ -83,8 +83,11 @@ jobs:
         run: |
           set -euo pipefail
           product=1f0d9fe8f47721e19b43947c9350a81141dceb62
-          test "$(git show -s --format=%P HEAD)" = cad5747290fb7dce8613b6fd0b098934fc41d920
-          test "$(git rev-parse HEAD~3)" = "$product"
+          previous_proof=695ca6bf54b077c3e728cfc3eb765f064824c799
+          test "$(git show -s --format=%P HEAD)" = "$previous_proof"
+          test "$(git rev-parse HEAD~4)" = "$product"
+          expected_fix_paths=$'.github/workflows/ci-rust.yaml\ncrates/xberg/src/ocr/table_reads.rs'
+          test "$(git diff --name-only "$previous_proof" HEAD)" = "$expected_fix_paths"
           test "$(git rev-parse "$product^{tree}")" = 738cd3cc5baf8c8e2486bd1b6d690099f49fd033
           expected_paths=$(cat <<'PATHS'
           .github/workflows/ci-rust.yaml
@@ -196,25 +199,27 @@ jobs:
           qualified = True
           receipt_pattern = re.compile(
               r"proof6136 (?:receipt route=(?:page|image|unspecified) tables=\d+ "
-              r"lines_present=[01] line_count=\d+ dimensions_present=[01] "
-              r"dictionary_filtered=[01] text_not_of_region=[01]|"
+              r"lines_present=(?:true|false) line_count=\d+ dimensions_present=(?:true|false) "
+              r"dictionary_filtered=(?:true|false) text_not_of_region=(?:true|false)|"
               r"table_receipt route=(?:page|image|unspecified) index=\d+ "
-              r"bbox_present=[01] record_present=[01] words=\d+ complete=[01] "
+              r"bbox_present=(?:[01]|true|false) record_present=[01] words=\d+ complete=(?:[01]|true|false) "
               r"reason=(?:dictionary_filtered|no_lines|no_dimensions|unavailable|no_bbox|"
-              r"text_not_of_region|printed_words_complete|printed_multiplicity_mismatch))"
+              r"text_not_of_region|printed_words_complete|printed_multiplicity_mismatch))$",
+              re.M,
           )
           stage_pattern = re.compile(
-              r"proof6136 (?:primary tables=\d+ records=\d+ words=\d+ complete=\d+ page_boxes=[01]|"
-              r"frame page_rotation_override=\d+ pdf_rotation_known=[01] pdf_rotation=(?:None|Some\(\d+\)) "
+              r"proof6136 (?:primary tables=\d+ records=\d+ words=\d+ complete=\d+ page_boxes=(?:true|false)|"
+              r"frame page_rotation_override=-?\d+ pdf_rotation_known=(?:true|false) pdf_rotation=(?:None|Some\(-?\d+\)) "
               r"backend_rotation=(?:None|Some\(\w+\)) render_width=\d+ render_height=\d+ "
               r"read_width=\d+ read_height=\d+|"
-              r"recognition primary_tables=\d+ recognized_tables=\d+ twin_candidate=[01] "
+              r"recognition primary_tables=\d+ recognized_tables=\d+ twin_candidate=(?:true|false) "
               r"backend_rotation=(?:None|Some\(\w+\))|"
               r"placement placed=\d+ retained=\d+|"
               r"transform=forget_ocr_cell_words caller_line=\d+ tables=\d+ "
               r"records_before=\d+ words_before=\d+ complete_before=\d+|"
               r"transform=forget_ocr_cell_words caller_line=\d+ records_after=\d+|"
-              r"published control=(?:ordinary|rotated) expected_tables=\d+ actual_tables=\d+)"
+              r"published control=(?:ordinary|rotated) expected_tables=\d+ actual_tables=\d+)$",
+              re.M,
           )
           for case in ("ordinary", "rotated"):
               status = int((directory / f"{case}.status").read_text())
@@ -245,8 +250,10 @@ jobs:
                   expected_count = "control=rotated expected_tables=1 actual_tables=2"
                   result_line = "test result: FAILED. 0 passed; 1 failed; 0 ignored;"
                   outcome = "rotated_extra_backend_table_red"
+              rotated_count_assertion = re.search(r"^[ \t]*left: 2\n[ \t]*right: 1$", log, re.M)
               ok = bool(
                   status == expected_status
+                  and (case == "ordinary" or rotated_count_assertion)
                   and result_line in log
                   and collected == ["1"]
                   and any(expected_count in row for row in published)

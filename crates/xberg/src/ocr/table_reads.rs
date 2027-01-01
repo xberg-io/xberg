@@ -11,6 +11,7 @@ use crate::types::{OcrCellWord, OcrExtractionResult, OcrTableBoundingBox, OcrTab
 ///
 /// The boxes of the tables are pixels of the image that was read. They have to be asked before a page
 /// owner moves them to its own frame. ~keep
+#[cfg(test)]
 pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
     of_with_route(result, "unspecified")
 }
