@@ -1699,9 +1699,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** Markdown writes the raised and the lowered mark of one base without a space between them.
 - **pdf:** text whose letter spacing is as wide as its word gaps keeps its words apart, and a word drawn as several runs at kerned letter pairs (`T` + `o`) stays whole in text and in table cells (#4623).
 - **pdf:** a word gap that a producer draws with wider character spacing between letter-spaced glyphs now splits the two words instead of running them together (#4004).
-- **pdf:** a word gap inside a string that holds the last letter of one word and the first letter of the next now splits the two words when each string has its own text matrix, and no second, false space cuts the next word (#6194).
-- **pdf:** a heading whose letter spacing is an offset after each letter of a `TJ` array keeps its words (`TABLE OF WATER LEVELS`) instead of coming out as single letters without word gaps (#6197).
 - **pdf:** two columns below a full-width table are read by their own gutter instead of the gaps of the table, so the lines of the columns no longer mix, and a heading centred above them stays whole (#5009).
+- **pdf:** a heading whose letter spacing is an offset after each letter of a `TJ` array keeps its words (`TABLE OF WATER LEVELS`) instead of coming out as single letters without word gaps (#6197).
 - **pdf:** a single-column page whose justified lines are split into fragments is no longer reordered as two columns, so the text stays in reading order and line-end compounds stay whole (#5110).
 - **pdf,ocr:** a page whose lost glyphs are mostly isolated single replacements still sends to OCR when they are a small share of the readable text, while long runs of markers over a readable page keep the native text (#5329).
 - **pdf,ocr:** a page with an unreadable table row or other lost whole words sends to OCR even when they are a small share of a short page, while picture labels or lost words over long readable prose keep the native text (#5336).
