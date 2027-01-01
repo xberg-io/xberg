@@ -29,6 +29,11 @@
 			"type": "equals",
 			"field": "content",
 			"value": "[REDACTED] signed the form."
+		},
+		{
+			"type": "equals",
+			"field": "mime_type",
+			"value": "text/plain"
 		}
 	]
 }
