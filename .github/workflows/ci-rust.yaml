@@ -1,59 +1,126 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
 
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  execute:
+  tatr-word-reference:
+    name: Pinned public table-recognition paper word provenance
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5956-tatr-current-reference' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      PRODUCT: a610872fd75d4d2200be11acb1543d7697dad5be
+      PRODUCT_TREE: a3c2be72063934624147f800e2b469cc51601022
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      REFERENCE: 1c0f457ec35307984aee079fe07e6aa892f68e1f
+      FIXTURE: pdf/tatr.pdf
+      FIXTURE_SHA256: 9ed56fdf6cdac02a1b559b59e787b18eb26bf67fbcc216f7d4ba33e72a83d593
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      RUST_BACKTRACE: "0"
+      OMP_THREAD_LIMIT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact proof parent and tokenizer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/probe-5956-tatr-reference.py) \
+            <(git diff --name-only "$PRODUCT" HEAD)
+          test "$(git ls-tree "$PRODUCT" test_documents)" = $'160000 commit '"$CORPUS"$'\ttest_documents'
+          git fetch --no-tags --depth=1 origin "$REFERENCE"
+          git show "$REFERENCE:scripts/ci/corpus-baseline.py" > "$RUNNER_TEMP/5956-tokenizer.py"
+          printf '%s  %s\n' b2765789d860df3f227a071bd6b9e339a186737ab485d89d9656fbe5942d63db \
+            "$RUNNER_TEMP/5956-tokenizer.py" | sha256sum --check
+          printf '%s  %s\n' 5067713e6e463d4d2717dc0fffc858f8d32965ff646cd3522a70efca884a4d45 \
+            scripts/ci/corpus-baseline/config.json | sha256sum --check
+          printf 'source=%s corpus=%s reference=%s\n' "$PRODUCT" "$CORPUS" "$REFERENCE"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: approved-corpus
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the two names identify one authorized fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C approved-corpus rev-parse HEAD)" = "$CORPUS"
+          jq -e --arg fixture "$FIXTURE" --arg digest "$FIXTURE_SHA256" \
+            '.objects[$fixture] == {"sha256": $digest, "size": 2636957} and .objects[$fixture] == .objects["pdf/large.pdf"]' \
+            approved-corpus/corpus.lock.json > /dev/null
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: approved-corpus
+          include: pdf/tatr.pdf
+          cache: "false"
+
+      - name: Verify the public fixture checksum
+        shell: bash
+        run: printf '%s  %s\n' "$FIXTURE_SHA256" "approved-corpus/$FIXTURE" | sha256sum --check
+
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: "17958015121"
+          merge-multiple: true
+          run-id: "52050433893"
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/reference
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-corpus-baseline-cli
+          use-sccache: "true"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+
+      - name: Build the stock release CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/5956-source"
+          git worktree add --detach "$RUNNER_TEMP/5956-source" "$PRODUCT"
+          test "$(git -C "$RUNNER_TEMP/5956-source" rev-parse HEAD)" = "$PRODUCT"
+          (
+            cd "$RUNNER_TEMP/5956-source"
+            cargo build --locked --release -p xberg-cli
+            cp target/release/xberg "$RUNNER_TEMP/xberg-5956"
+          )
+
+      - name: Stage the normal corpus Tesseract pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5956-tessdata")"
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Compare stock and native-only Plain to the pinned reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export LD_LIBRARY_PATH="$PWD/ort-libs:${LD_LIBRARY_PATH:-}"
+          python3 scripts/ci/probe-5956-tatr-reference.py
