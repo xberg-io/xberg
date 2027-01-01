@@ -508,6 +508,20 @@ mod tests {
     }
 
     #[test]
+    fn a_row_of_a_table_takes_no_box_of_the_text_and_its_top_stands_above_a_line() {
+        let read = "| Year | North |\n| --- | --- |\n| 1 | 137 |\n\nYear North";
+        let boxes = PageLineBoxes {
+            layer: vec![at("Figure 2", 500.0)],
+            ocr: vec![at("Year North", 200.0)],
+        };
+        // The text below the table has the words of its first row. The typed line stands between the two. ~keep
+        let tables = [(0..3, Some(at("", 695.0).bbox))];
+        let missing = lines_not_read_in_place("Figure 2", Some(&boxes));
+        let (_, placed) = place_lines(read, &missing, Some(&boxes), &tables);
+        assert_eq!(placed, vec![(4, "Figure 2")]);
+    }
+
+    #[test]
     fn a_line_above_a_read_of_one_cell_a_line_precedes_all_of_it() {
         // The read prints a table one cell a line, so only its last line has a box of its own. ~keep
         let boxes = PageLineBoxes {
