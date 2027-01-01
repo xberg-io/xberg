@@ -9,13 +9,17 @@ use xberg::{ExtractionConfig, OcrMode, OutputFormat};
 const FORMULA_LINES: &[u8] = include_bytes!("fixtures/pdf/issue_5818/formula_lines.pdf");
 const UNEVEN_COLUMNS: &[u8] = include_bytes!("fixtures/pdf/issue_5818/uneven_columns.pdf");
 
-fn page_text(pdf: &[u8]) -> String {
-    let config = ExtractionConfig {
+fn markdown_config() -> ExtractionConfig {
+    ExtractionConfig {
         ocr_mode: OcrMode::Disabled,
         use_cache: false,
         output_format: OutputFormat::Markdown,
         ..Default::default()
-    };
+    }
+}
+
+fn page_text(pdf: &[u8]) -> String {
+    let config = markdown_config();
     let document =
         helpers::extract_bytes_document_blocking(pdf, "application/pdf", &config).expect("synthetic page extracts");
     let unmarked = ["<sub>", "</sub>", "<sup>", "</sup>", "*"]
@@ -63,5 +67,54 @@ fn should_read_columns_of_unequal_width_one_after_the_other() {
             panic!("{passage:?} is parted or out of place in:\n{text}");
         };
         rest = after;
+    }
+}
+
+/// Pages with some full-width lines among many shorter ones or beside labeled cells. Reading them
+/// in rows parted these formulas, and put an allowed wording of NIST SP 811 under "but not".
+#[test]
+fn should_keep_the_order_of_pages_with_few_full_width_lines() {
+    if std::env::var("XBERG_REGRESSION_PAGES_SKIP").is_ok_and(|value| value == "1") {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "XBERG_REGRESSION_PAGES_SKIP=1 must not be set in CI"
+        );
+        return;
+    }
+    let controls: [(&str, &[&str]); 3] = [
+        (
+            "gutenberg-38769-p458",
+            &[
+                "Hence show that $$\\int_{\\infty}",
+                "1 + √ dy y^{2} + ab √ = f\\{ y^{2} + ab\\} dy. a",
+            ],
+        ),
+        (
+            "gutenberg-38769-p490",
+            &[
+                "+ x<sup>2</sup> − 3 /x . 2 (n + 2)n\\!\n",
+                "\n[Multiply numerator and denominator by n + 1, and proceed as in Ex. 7.]\n",
+            ],
+        ),
+        (
+            "nist-sp811-2008-p34",
+            &[
+                "\n*Example*: pressure is force divided by area or pressure is force per area\n",
+                "\n*but not*: pressure is force per unit area\n",
+            ],
+        ),
+    ];
+    for (name, passages) in controls {
+        let path = helpers::get_test_file_path(&format!("pdf/regression_pages/{name}.pdf"));
+        assert!(
+            path.exists(),
+            "{name}.pdf is missing. The corpus is fetched with: python3 test_documents/scripts/fetch_corpus.py"
+        );
+        let markdown = helpers::extract_uri_document_blocking(&path, Some("application/pdf"), &markdown_config())
+            .expect("regression page extracts")
+            .content;
+        for passage in passages {
+            assert!(markdown.contains(passage), "{name} is missing {passage:?}:\n{markdown}");
+        }
     }
 }
