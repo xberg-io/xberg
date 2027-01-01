@@ -21,6 +21,8 @@ pub(crate) struct Package<R> {
     member_cap: u64,
     total_cap: u64,
     read: u64,
+    /// Bytes decompressed by every read, also one that failed or repeated an earlier one.
+    decompressed: u64,
     charged: AHashSet<String>,
 }
 
@@ -44,6 +46,7 @@ impl<R: Read + Seek> Package<R> {
             member_cap: limits.max_content_size as u64,
             total_cap: limits.max_archive_size as u64,
             read: 0,
+            decompressed: 0,
             charged: AHashSet::new(),
         }
     }
@@ -57,6 +60,7 @@ impl<R: Read + Seek> Package<R> {
             member_cap,
             total_cap: u64::MAX,
             read: 0,
+            decompressed: 0,
             charged: AHashSet::new(),
         }
     }
@@ -74,6 +78,12 @@ impl<R: Read + Seek> Package<R> {
     /// The largest member that can be read.
     pub(crate) fn member_cap(&self) -> u64 {
         self.member_cap
+    }
+
+    /// How many bytes all reads have decompressed so far, also reads that failed.
+    #[cfg_attr(not(feature = "iwork"), allow(dead_code))]
+    pub(crate) fn decompressed(&self) -> u64 {
+        self.decompressed
     }
 
     pub(crate) fn contains(&self, name: &str) -> bool {
@@ -103,11 +113,13 @@ impl<R: Read + Seek> Package<R> {
         let failed = |error: &dyn std::fmt::Display| XbergError::parsing(format!("Failed to read {name}: {error}"));
         let file = self.archive.by_name(name).map_err(|error| failed(&error))?;
         let mut bytes = Vec::new();
-        file.take(member_cap.min(remaining).saturating_add(1))
-            .read_to_end(&mut bytes)
-            .map_err(|error| failed(&error))?;
-
+        let read = file
+            .take(member_cap.min(remaining).saturating_add(1))
+            .read_to_end(&mut bytes);
         let len = bytes.len() as u64;
+        self.decompressed = self.decompressed.saturating_add(len);
+        read.map_err(|error| failed(&error))?;
+
         if len > member_cap {
             return Err(SecurityError::ContentTooLarge {
                 size: bytes.len(),
@@ -255,7 +267,9 @@ mod tests {
             security_message(package.read_member_within("a", 8)),
             "Content too large: 9 bytes (max: 8 bytes)"
         );
+        assert_eq!(package.decompressed(), 9);
         assert_eq!(package.read_member_within("a", 9).unwrap(), Some(vec![b'x'; 9]));
+        assert_eq!(package.decompressed(), 18);
     }
 
     #[cfg(feature = "office")]

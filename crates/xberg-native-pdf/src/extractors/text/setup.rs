@@ -108,6 +108,7 @@ impl<'doc> TextExtractor<'doc> {
             current_x_position: 0.0,
             positioned_pen: None,
             drawn_end: None,
+            tracking_seam: None,
             lead_threshold: None,
             tj_pull_carry: None,
             glyph_pen: None,

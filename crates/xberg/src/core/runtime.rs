@@ -221,6 +221,33 @@ pub(crate) fn current_global_runtime() -> Option<tokio::runtime::Handle> {
     (owner == std::process::id() && runtime.handle().id() == handle.id()).then_some(handle)
 }
 
+#[cfg(async_native)]
+std::thread_local! {
+    static IN_BLOCKING_WORK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the current thread is already executing work dispatched by `run_blocking`.
+#[cfg(all(async_native, any(feature = "iwork", test)))]
+pub(crate) fn is_in_blocking_work() -> bool {
+    IN_BLOCKING_WORK.with(std::cell::Cell::get)
+}
+
+#[cfg(async_native)]
+fn with_blocking_work<T>(work: impl FnOnce() -> T) -> T {
+    struct Restore<'a>(&'a std::cell::Cell<bool>, bool);
+
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+
+    IN_BLOCKING_WORK.with(|active| {
+        let _restore = Restore(active, active.replace(true));
+        work()
+    })
+}
+
 /// Run synchronous work on the selected pool, preserving tracing and typed cancellation.
 ///
 /// Dropping the future aborts queued work. Work that has already started must cooperate
@@ -243,7 +270,7 @@ where
         let _dispatcher = tracing::dispatcher::set_default(&dispatcher);
         let _span = span.entered();
         crate::cancellation::check_cancelled(cancel.as_ref())?;
-        let result = work(cancel.as_ref())?;
+        let result = with_blocking_work(|| work(cancel.as_ref()))?;
         crate::cancellation::check_cancelled(cancel.as_ref())?;
         Ok(result)
     });
@@ -842,6 +869,26 @@ mod large_stack_tests {
 mod offload_tests {
     use super::{OFFLOAD_MIN_TEXT_BYTES, block_on_shared_runtime, offload_cpu};
     use std::thread::{self, ThreadId};
+
+    #[test]
+    fn blocking_work_scope_restores_its_parent_and_unwinds() {
+        use super::{is_in_blocking_work, with_blocking_work};
+
+        assert!(!is_in_blocking_work());
+        let result = std::panic::catch_unwind(|| {
+            with_blocking_work(|| {
+                assert!(is_in_blocking_work());
+                with_blocking_work(|| assert!(is_in_blocking_work()));
+                assert!(is_in_blocking_work());
+                panic!("exercise blocking scope restoration");
+            });
+        });
+        assert_eq!(
+            result.expect_err("the scope must unwind").downcast_ref::<&str>(),
+            Some(&"exercise blocking scope restoration")
+        );
+        assert!(!is_in_blocking_work());
+    }
 
     async fn worker_thread(text_len: usize) -> (ThreadId, ThreadId) {
         let caller = thread::current().id();

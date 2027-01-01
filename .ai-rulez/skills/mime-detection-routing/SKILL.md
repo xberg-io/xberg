@@ -35,7 +35,7 @@ Policy -> content and/or extension evidence -> validate_mime_type -> registry.ge
 `EXT_TO_MIME` and `SUPPORTED_MIME_TYPES` are `LazyLock`s **derived** from it by iteration —
 there is no `m.insert` call site to add to, and hand-editing either is impossible.
 
-Xberg's full registry publishes 141 formats, 172 unique file extensions, and 71 aliases, verified by
+Xberg's full registry publishes 144 formats, 175 unique file extensions, and 71 aliases, verified by
 `scripts/sync_supported_counts.py verify`. The published count constants describe that static
 registry; runtime availability is its intersection with registered extractors. Extension lookup is
 case-insensitive (the extension is lowercased before the map hit).
