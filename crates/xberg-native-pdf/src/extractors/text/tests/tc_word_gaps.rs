@@ -410,3 +410,24 @@ fn should_take_a_spacing_back_when_an_array_shows_the_next_string() {
         );
     }
 }
+
+/// The equation `∆α = δ` of NASA report 20040081236, page 28: one string holds `α` and `δ`, its spacing
+/// is the room for the `=`, and the `=` is drawn there next. That room is no word gap. The same strings in
+/// a text font hold the end of a word and the start of the next.
+#[test]
+fn should_keep_the_room_for_a_sign_inside_a_formula_of_a_symbol_font() {
+    for (base_font, expected) in [("APAIPN+Symbol", "\u{394}αδΒ"), ("APAIPN+Times-Roman", "Da dB")] {
+        let mut font = create_test_font();
+        font.base_font = base_font.to_string();
+        font.widths = Some(vec![609.0; 95]);
+        font.first_char = Some(32);
+        font.last_char = Some(126);
+        let mut extractor = TextExtractor::new();
+        extractor.add_font("F4".to_string(), font);
+        let stream = "BT /F4 1 Tf 10 0 0 10 404.9687 239 Tm (D) Tj 10 0 2.2 10 411.0625 239 Tm 1.1065 Tc (ad) Tj \
+                      10 0 0 10 420.8437 239 Tm 0 Tc (B) Tj ET";
+        let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
+        assert_eq!(text, expected, "{base_font}");
+    }
+}

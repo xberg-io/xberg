@@ -811,7 +811,8 @@ impl<'doc> TextExtractor<'doc> {
     /// Give a run that is about to start the character spacing of the run before it, when it continues the
     /// word that run ends with: same font, text rise, baseline and direction, and a start within `TRACKING_SEAM_EM` of the end
     /// of its last glyph. A two-letter show that opens the run can then tell a word gap inside it from
-    /// uniform letter spacing (#6194). ~keep
+    /// uniform letter spacing (#6194). A symbol font sets notation, not words: in `∆α = δ` one string holds
+    /// `α` and `δ`, and its spacing is the room for the `=` that the next string draws there. ~keep
     pub(super) fn continue_tracking_seam(&mut self, buffer: &mut TjBuffer) {
         let Some(seam) = self.tracking_seam.take() else {
             return;
@@ -819,6 +820,10 @@ impl<'doc> TextExtractor<'doc> {
         if buffer.wmode != 0
             || buffer.font_name != seam.font_name
             || buffer.text_rise != seam.text_rise
+            || self
+                .cached_current_font
+                .as_ref()
+                .is_some_and(|font| font.is_symbol_font())
             || !self.runs_the_same_way(seam.start_matrix, buffer.start_matrix)
         {
             return;
