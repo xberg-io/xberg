@@ -70,7 +70,8 @@ fn printed_words_of_a_photo_survive_noise_in_the_second_read() {
 }
 
 /// Public-domain pages of the National Diet Library, the language the caller names, and phrases that only
-/// the clearer read holds. The issue reports those of the first page as lost.
+/// the clearer read holds with Debian's `jpn_vert` model. They are read with the `tessdata_best` model this
+/// repository pins, too. The issue reports those of the first page as lost.
 const JAPANESE_PAGES: [(&str, &str, Option<&str>, &[&str]); 2] = [
     (
         "images/ndl_meiji_vertical_04.jpg",
@@ -83,10 +84,13 @@ const JAPANESE_PAGES: [(&str, &str, Option<&str>, &[&str]); 2] = [
         ],
     ),
     (
-        "images/ndl_meiji_vertical_07.jpg",
-        "66ed855ceef8dacfc317cb6226c5e727c7b708a929413373376f832f6f6e93f4",
+        "images/ndl_meiji_vertical_01.jpg",
+        "94e6cf1b5beb9219c17d0a161dbd064e454c6deb823b1db14207ab063be3a155",
         Some("jpn_vert"),
-        &["\u{30B3}\u{30C8}\u{30CE}\u{5BB9}\u{6613}\u{30CA}\u{30E9}\u{30B6}\u{30EB}"],
+        &[
+            "\u{7D66}\u{6599}\u{6708}\u{984D}\u{4E09}\u{5206}\u{4E00}",
+            "\u{660E}\u{6CBB}\u{4E8C}\u{5341}\u{4E5D}\u{5E74}",
+        ],
     ),
 ];
 

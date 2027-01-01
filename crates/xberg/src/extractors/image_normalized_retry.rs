@@ -4,21 +4,21 @@
 //! paper is bright on one side and shaded on the other, and it breaks the fine strokes of Japanese and
 //! Chinese characters on a faded scan. Normalizing the background first keeps both.
 //!
-//! Neither read holds every word of the other. A photo takes the words only the second read finds, as a
-//! scanned PDF page does: words the first read is sure of stay, and one it is unsure of or
-//! cut short may give way to a clear reading at its place. Japanese and Chinese lines have no word boxes to
-//! match, so there the read with more clear characters is taken whole.
+//! Neither read holds every word of the other. A photo gains the words only the second read finds, and every
+//! word of its first read keeps its spelling and its place in the reading order. Japanese and Chinese lines
+//! have no word boxes to match, so there the read with more clear characters is taken whole.
 
 use super::image_split_line_retry::same_orientation;
+use super::image_unbinarized_retry::{self, MergeMode};
 use super::ocr_page::OcrPage;
-use super::{image_unbinarized_retry, usable_word_confidences};
+use super::usable_word_confidences;
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
 use crate::ocr::tesseract_backend::TesseractBackend;
 use crate::plugins::{OcrPageRead, OcrRaster};
 use crate::security::SecurityLimits;
 use crate::types::{ExtractedDocument, OcrElement, OcrElementLevel};
-use image::imageops::{self, FilterType};
+use image::imageops;
 use std::sync::Arc;
 
 /// Longer side, in pixels, the photo is read at. Receipt photos of 600 to 3300 pixels all read best
@@ -182,7 +182,7 @@ fn add_clear_words(mut primary: ExtractedDocument, read: OcrPageRead) -> Extract
         .retain(|element| element.level != OcrElementLevel::Word || is_clear_word(element));
     if same_orientation(&primary, &candidate)
         && !candidate.content.chars().any(super::is_strong_rtl_letter)
-        && image_unbinarized_retry::merge(&mut primary, &candidate, read.processed_size, false)
+        && image_unbinarized_retry::merge(&mut primary, &candidate, read.processed_size, false, MergeMode::AddOnly)
     {
         tracing::debug!("Added words read only with the photo's background normalized");
         for warning in candidate.processing_warnings {
@@ -196,15 +196,15 @@ fn add_clear_words(mut primary: ExtractedDocument, read: OcrPageRead) -> Extract
 /// limits.
 async fn prepare(page: OcrPage, limits: SecurityLimits) -> Option<Arc<OcrRaster>> {
     let work = move || {
-        let rgb = match &page {
+        let budget = limits.max_content_size;
+        match &page {
             OcrPage::Encoded(bytes) => {
-                crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(bytes, &limits).ok()?
+                let rgb = crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(bytes, &limits);
+                let rgb = rgb.ok()?;
+                resized_if_unevenly_lit(rgb.as_raw(), rgb.dimensions(), budget)
             }
-            OcrPage::Raster(raster) => {
-                image::RgbImage::from_raw(raster.width(), raster.height(), raster.rgb().to_vec())?
-            }
-        };
-        resized_if_unevenly_lit(rgb, limits.max_content_size)
+            OcrPage::Raster(raster) => resized_if_unevenly_lit(raster.rgb(), (raster.width(), raster.height()), budget),
+        }
     };
     #[cfg(feature = "tokio-runtime")]
     if tokio::runtime::Handle::try_current().is_ok() {
@@ -213,24 +213,30 @@ async fn prepare(page: OcrPage, limits: SecurityLimits) -> Option<Arc<OcrRaster>
     work()
 }
 
-/// Largest number of bytes live at once while a photo of `source` size is made into one of `target` size:
-/// its colour and gray pixels together, then the gray ones with the resized gray and RGB output.
+/// Most bytes of pixels live at once while a photo of `source` size is made into one of `target` size, its
+/// own RGB pixels included. The copy its lighting is measured on is smaller than what follows it.
 fn peak_bytes(source: (u32, u32), target: (u32, u32)) -> u64 {
-    let pixels = |(width, height): (u32, u32)| u64::from(width) * u64::from(height);
-    (pixels(source) * 4).max(pixels(source) + pixels(target) * 4)
+    let pixels = |width: u32, height: u32| u64::from(width) * u64::from(height);
+    let rgb_and_gray = pixels(source.0, source.1).saturating_mul(4);
+    let resize = pixels(source.0, target.1).saturating_add(pixels(target.0, target.1));
+    let expansion = pixels(target.0, target.1).saturating_mul(4);
+    rgb_and_gray.saturating_add(resize.max(expansion))
 }
 
-fn resized_if_unevenly_lit(rgb: image::RgbImage, max_bytes: usize) -> Option<Arc<OcrRaster>> {
-    let (width, height) = read_size(rgb.dimensions());
-    if peak_bytes(rgb.dimensions(), (width, height)) > max_bytes as u64 || !is_unevenly_lit(&rgb) {
+fn resized_if_unevenly_lit(rgb: &[u8], (width, height): (u32, u32), max_bytes: usize) -> Option<Arc<OcrRaster>> {
+    let (new_width, new_height) = read_size((width, height));
+    if peak_bytes((width, height), (new_width, new_height)) > max_bytes as u64 {
+        return None;
+    }
+    let rgb = image::ImageBuffer::<image::Rgb<u8>, _>::from_raw(width, height, rgb)?;
+    if !is_unevenly_lit(&rgb) {
         return None;
     }
     // The engine reads luminance, and equal channels take a third of the memory to normalize. ~keep
-    let gray = imageops::grayscale(&rgb);
-    drop(rgb);
-    let gray = imageops::resize(&gray, width, height, FilterType::Lanczos3);
-    let pixels = gray.into_raw().into_iter().flat_map(|level| [level; 3]).collect();
-    OcrRaster::from_rgb8(pixels, width, height).ok().map(Arc::new)
+    let gray = crate::image::resize::resize_gray(&imageops::grayscale(&rgb), new_width, new_height)?;
+    let mut pixels = Vec::with_capacity(gray.as_raw().len() * 3);
+    pixels.extend(gray.as_raw().iter().flat_map(|level| [*level; 3]));
+    OcrRaster::from_rgb8(pixels, new_width, new_height).ok().map(Arc::new)
 }
 
 fn read_size((width, height): (u32, u32)) -> (u32, u32) {
@@ -243,7 +249,7 @@ fn read_size((width, height): (u32, u32)) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
-fn is_unevenly_lit(rgb: &image::RgbImage) -> bool {
+fn is_unevenly_lit(rgb: &impl image::GenericImageView<Pixel = image::Rgb<u8>>) -> bool {
     let (width, height) = rgb.dimensions();
     let side = width.max(height);
     let small = if side > PROBE_SIDE {
@@ -347,27 +353,60 @@ mod tests {
         assert!(!words.contains(&"grain"), "{words:?}");
     }
 
-    /// `TOTAL` stands twice in the first read, which vouches for the spelling of a third one.
+    /// `TOTAL` stands twice in the first read, which vouches for the spelling of a third one. A scanned page
+    /// would take it for the unsure `rOTAL`.
     #[test]
-    fn a_clear_repeated_word_replaces_an_unsure_word_but_no_sure_one() {
-        for (confidence, kept) in [(0.40, false), (0.90, true)] {
-            let first = read(&[("TOTAL", 100, 0.9), ("TOTAL", 200, 0.9), ("PAID", 300, confidence)]);
-            let second = page_read(&[("TOTAL", 100, 0.9), ("TOTAL", 200, 0.9), ("TOTAL", 300, 0.95)]);
-            let merged = add_clear_words(first, second);
-            assert_eq!(word_texts(&merged).contains(&"PAID"), kept, "{confidence}");
+    fn a_word_vouched_for_elsewhere_stands_beside_an_unsure_word_of_a_photo() {
+        let first = read(&[("TOTAL", 100, 0.9), ("TOTAL", 200, 0.9), ("rOTAL", 300, 0.40)]);
+        let second = || page_read(&[("TOTAL", 100, 0.9), ("TOTAL", 200, 0.9), ("TOTAL", 300, 0.95)]);
+        let merged = add_clear_words(first, second());
+        assert_eq!(merged.content, "TOTAL\nTOTAL\nTOTAL\nrOTAL");
+        let sure = read(&[("TOTAL", 100, 0.9), ("TOTAL", 200, 0.9), ("PAID", 300, 0.9)]);
+        assert_eq!(add_clear_words(sure, second()).content, "TOTAL\nTOTAL\nPAID");
+    }
+
+    /// The words the two reads share stand in one column, so they tell nothing about the horizontal scale.
+    #[test]
+    fn a_word_added_to_one_column_lies_where_the_photo_prints_it() {
+        let first = read(&[("TOTAL", 100, 0.9), ("CASH", 200, 0.4)]);
+        let mut second = read(&[("TOTAL", 200, 0.9), ("CASH", 400, 0.9), ("CHANGE", 800, 0.9)]);
+        for element in &mut second.ocr_elements {
+            let OcrBoundingGeometry::Rectangle {
+                left, width, height, ..
+            } = &mut element.geometry
+            else {
+                unreachable!("the test reads hold rectangles");
+            };
+            (*left, *width, *height) = (200, 400, 60);
+            if element.text == "CHANGE" {
+                *left = 1000;
+            }
         }
+        crate::ocr_receipt::set_processed_size(&mut second.metadata.additional, 2000, 2000);
+        let merged = add_clear_words(first, OcrPageRead::from(second));
+        let added = merged
+            .ocr_elements
+            .iter()
+            .find(|element| element.text == "CHANGE")
+            .unwrap();
+        let OcrBoundingGeometry::Rectangle { left, top, width, .. } = added.geometry else {
+            panic!("{added:?}");
+        };
+        assert_eq!((left, top, width), (500, 400, 200));
     }
 
     #[test]
     fn right_to_left_and_vertical_text_take_no_added_words() {
         let latin = read(&[("TOTAL", 100, 0.4)]);
         let hebrew = read(&[("\u{5E9}\u{5DC}\u{5D5}\u{5DD}", 100, 0.4)]);
+        let mixed = read(&[("TOTAL \u{5E9}\u{5DC}\u{5D5}\u{5DD} 12", 100, 0.4)]);
         let vertical = OcrConfig {
             language: vec!["jpn_vert".to_owned()],
             ..Default::default()
         };
         assert!(takes_added_words(&OcrConfig::default(), &latin));
         assert!(!takes_added_words(&OcrConfig::default(), &hebrew));
+        assert!(!takes_added_words(&OcrConfig::default(), &mixed));
         assert!(!takes_added_words(&vertical, &latin));
         let merged = add_clear_words(
             latin,
@@ -376,12 +415,38 @@ mod tests {
         assert_eq!(word_texts(&merged), ["TOTAL"]);
     }
 
-    #[test]
-    fn a_photo_over_the_memory_limit_is_not_read_again() {
-        let photo = || paper(120, 480, 640);
-        let needed = usize::try_from(peak_bytes((480, 640), read_size((480, 640)))).unwrap();
-        assert!(resized_if_unevenly_lit(photo(), needed).is_some());
-        assert!(resized_if_unevenly_lit(photo(), needed - 1).is_none());
+    /// The page's own RGB pixels, its gray ones, and the gray and RGB pixels of the enlarged photo.
+    #[tokio::test]
+    async fn a_photo_over_the_memory_limit_keeps_its_first_read() {
+        let photo = Arc::new(OcrRaster::from_rgb8(paper(120, 480, 640).into_raw(), 480, 640).unwrap());
+        let needed = 480 * 640 * 4 + 1725 * 2300 * 4;
+        let limits = |max_content_size| SecurityLimits {
+            max_content_size,
+            ..Default::default()
+        };
+        let prepared = |budget| prepare(OcrPage::Raster(Arc::clone(&photo)), limits(budget));
+        assert!(prepared(needed).await.is_some());
+        assert!(prepared(needed - 1).await.is_none());
+
+        let backend = TesseractBackend::new();
+        let effective = OcrConfig {
+            security_limits: Some(limits(needed - 1)),
+            ..Default::default()
+        };
+        let first = read(&[("TOTAL", 100, 0.4)]);
+        let kept = retry(
+            Some(&backend),
+            OcrPage::Raster(photo),
+            (&OcrConfig::default(), &effective),
+            None,
+            first.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&kept).unwrap(),
+            serde_json::to_value(&first).unwrap()
+        );
     }
 
     #[test]
@@ -467,6 +532,16 @@ mod tests {
         assert!(!eligible(&with_psm(Some(3)), "image/jpeg"));
         assert!(!eligible(&with_preprocessing, "image/jpeg"));
         assert!(!eligible(&OcrConfig::default(), "image/tiff"));
+        let custom_backend = OcrConfig {
+            backend: "my-engine".to_owned(),
+            ..Default::default()
+        };
+        assert!(!eligible(&custom_backend, "image/jpeg"));
+        let vertical = OcrConfig {
+            language: vec!["jpn_vert".to_owned()],
+            ..Default::default()
+        };
+        assert!(eligible(&vertical, "image/jpeg"));
     }
 
     /// Paper whose brightness falls from 200 on the left to `right` on the right, printed with dark bars.

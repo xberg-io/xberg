@@ -13,7 +13,7 @@ type LineSpec<'a> = (&'a str, [u32; 4], &'a [(&'a str, [u32; 4])]);
 type OwnedLineSpec = (String, [u32; 4], Vec<(String, [u32; 4])>);
 
 fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_first: bool) -> bool {
-    super::merge(primary, candidate, None, keep_first)
+    super::merge(primary, candidate, None, keep_first, MergeMode::Replace)
 }
 
 fn element(text: &str, bounds: [u32; 4], level: OcrElementLevel) -> OcrElement {
@@ -3557,4 +3557,53 @@ fn words_of_one_column_keep_the_known_scale_of_the_frame() {
         let fit = fit_axis(&anchors, known);
         assert_eq!((fit.map(1000.0), fit.map(1200.0)), (500.0, 600.0));
     }
+}
+
+/// The first read orders this line from right to left, so `2` stands left of `1`.
+#[test]
+fn an_added_word_leaves_the_reading_order_of_the_first_read_as_it_is() {
+    let word = |text: &str, left: f64, element_index| Word {
+        key: word_key(text),
+        text: text.to_owned(),
+        bounds: BoxBounds {
+            left,
+            top: 0.0,
+            right: left + 50.0,
+            bottom: 20.0,
+        },
+        confidence: 0.9,
+        corroborated: false,
+        element_index,
+        original: None,
+    };
+    let words = vec![word("2", 0.0, Some(3)), word("1", 300.0, Some(2))];
+    let line = TextLine {
+        bounds: union_word_bounds(&words),
+        words,
+        line_element_index: Some(1),
+        page_number: None,
+        original_text: "1 2".to_owned(),
+    };
+    let added = word("new", 100.0, None);
+    let added = AddedWord {
+        key: added.key,
+        text: added.text,
+        bounds: added.bounds,
+        confidence: added.confidence,
+        original: OcrElement::default(),
+    };
+    let text = |mode| {
+        join_words(&assemble_line_words(
+            &line,
+            std::slice::from_ref(&added),
+            &BTreeMap::new(),
+            mode,
+        ))
+    };
+    assert_eq!(text(MergeMode::AddOnly), "1 2 new");
+    assert_eq!(
+        text(MergeMode::Replace),
+        "2 new 1",
+        "scanned pages are ordered as before"
+    );
 }
