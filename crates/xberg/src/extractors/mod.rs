@@ -226,6 +226,9 @@ pub mod ppt;
 pub mod pptx;
 
 #[cfg(feature = "office")]
+pub(crate) mod xps;
+
+#[cfg(feature = "office")]
 pub mod rtf;
 
 #[cfg(feature = "xml")]
@@ -554,6 +557,7 @@ fn register_office_extractors(registry: &mut crate::plugins::registry::DocumentE
     registry.register_internal_if_absent(Arc::new(DocxExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(PptExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(PptxExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(xps::XpsExtractor))?;
     registry.register_internal_if_absent(Arc::new(OdtExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(OdpExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(DbfExtractor::new()))?;
