@@ -15,8 +15,9 @@ pub(super) fn apply_changes(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    mode: MergeMode,
 ) {
-    apply_element_changes(primary, primary_lines, changes, new_lines);
+    apply_element_changes(primary, primary_lines, changes, new_lines, mode);
     apply_internal_changes(primary, primary_lines, changes, new_lines);
     apply_table_changes(primary, changes);
     let raster = super::raster_size(primary, None);
@@ -265,6 +266,7 @@ fn apply_element_changes(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    mode: MergeMode,
 ) {
     let mut line_updates: HashMap<usize, (String, BoxBounds)> = HashMap::new();
     let mut word_updates: HashMap<usize, &ReplacedWord> = HashMap::new();
@@ -281,7 +283,7 @@ fn apply_element_changes(
     let mut before: HashMap<usize, Vec<OcrElement>> = HashMap::new();
     let mut after: HashMap<usize, Vec<OcrElement>> = HashMap::new();
     for change in changes {
-        if change.mode == MergeMode::AddOnly {
+        if mode == MergeMode::AddOnly {
             queue_added_in_reading_order(change, primary_lines, &mut before, &mut after);
             continue;
         }
@@ -308,7 +310,11 @@ fn apply_element_changes(
             }
         }
     }
-    queue_new_line_elements(primary_lines, new_lines, &mut before, &mut after);
+    let end = primary.ocr_elements.len();
+    match mode {
+        MergeMode::Replace => queue_new_line_elements(primary_lines, new_lines, &mut before, &mut after),
+        MergeMode::AddOnly => queue_new_lines_in_reading_order(primary_lines, new_lines, end, &mut before, &mut after),
+    }
     let elements = std::mem::take(&mut primary.ocr_elements);
     let mut rebuilt = Vec::with_capacity(elements.len() + changes.len());
     for (index, mut element) in elements.into_iter().enumerate() {
@@ -333,6 +339,45 @@ fn apply_element_changes(
         rebuilt.append(&mut remaining);
     }
     primary.ocr_elements = rebuilt;
+}
+
+/// Queue the elements of each new line where its text goes: behind the line it follows, else before the line
+/// it precedes, else at the end of the page.
+fn queue_new_lines_in_reading_order(
+    primary_lines: &[TextLine],
+    new_lines: &[NewLine],
+    end: usize,
+    before: &mut HashMap<usize, Vec<OcrElement>>,
+    after: &mut HashMap<usize, Vec<OcrElement>>,
+) {
+    // A new line precedes the words added at the start of the line it is put before. ~keep
+    let mut leading: HashMap<usize, Vec<OcrElement>> = HashMap::new();
+    let mut queue = |previous: Option<usize>, next: Option<usize>, elements: Vec<OcrElement>| {
+        let queue = match (previous, next) {
+            (Some(index), _) => after.entry(index),
+            (None, Some(index)) => leading.entry(index),
+            (None, None) => after.entry(end.saturating_sub(1)),
+        };
+        queue.or_default().extend(elements);
+    };
+    for new_line in new_lines {
+        let previous = new_line.after_line.map(|index| &primary_lines[index]);
+        let next = new_line.before_line.map(|index| &primary_lines[index]);
+        queue(
+            previous.and_then(|line| line.line_element_index),
+            next.and_then(|line| line.line_element_index),
+            vec![line_ocr_element(new_line)],
+        );
+        queue(
+            previous.and_then(|line| line.words.iter().filter_map(|word| word.element_index).max()),
+            next.and_then(|line| line.words.iter().filter_map(|word| word.element_index).min()),
+            new_line.words.iter().map(AddedWord::to_ocr_element).collect(),
+        );
+    }
+    for (index, mut elements) in leading {
+        elements.extend(before.remove(&index).unwrap_or_default());
+        before.insert(index, elements);
+    }
 }
 
 fn queue_new_line_elements(
