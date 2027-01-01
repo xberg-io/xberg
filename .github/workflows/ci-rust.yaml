@@ -1,59 +1,174 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed caption checkpoint overlay
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  checkpoint:
+    name: Caption checkpoints (${{ matrix.mode }})
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5856-caption-checkpoints' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: stock
+            parent: 82378bd21cd6b940cf06b6bae4602df2747fe748
+            checkpoint: '01a9e6048ae5cce98cda0de2156acc473b8df6be'
+          - mode: historical
+            parent: 5ab9cd39344f4b1bfc55bca9607ba7cfd9451782
+            checkpoint: '5d24f7352e5ffebb0e205964aea57716b69c086b'
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_REQUIRE_TESSDATA: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      XBERG_PROOF_5856_CAPTION: "1"
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      FIXTURE: pdf_scanned/docling_scanned.pdf
+      FIXTURE_SHA256: 874bada67b7bf700d42df25265823799955ae37ba3ec0e283747d1f2cd5d94f7
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Require only the two source checkpoints and strict test reporting
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+          CHECKPOINT: ${{ matrix.checkpoint }}
+          BASE: ${{ matrix.parent }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = '01a9e6048ae5cce98cda0de2156acc473b8df6be 5d24f7352e5ffebb0e205964aea57716b69c086b'
+          test "$(git show -s --format=%P "$CHECKPOINT")" = "$BASE"
+          git diff --name-only "$BASE" "$CHECKPOINT" > "$RUNNER_TEMP/actual-checkpoint-paths"
+          printf '%s\n' crates/xberg/src/extractors/pdf/ocr/caption_conversion.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline.rs \
+            crates/xberg/tests/pdf_ocr_caption_2530.rs > "$RUNNER_TEMP/expected-checkpoint-paths"
+          cmp "$RUNNER_TEMP/actual-checkpoint-paths" "$RUNNER_TEMP/expected-checkpoint-paths"
+          test "$(git diff --name-only '01a9e6048ae5cce98cda0de2156acc473b8df6be' HEAD)" = .github/workflows/ci-rust.yaml
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Provision English and orientation models
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5856-tessdata")"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check --status
+          test -s "$tessdata/osd.traineddata"
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: test_documents
+          cache: "false"
+          include: ${{ env.FIXTURE }}
+
+      - name: Compare exact caption boundaries without emitting document text
+        shell: bash
+        env:
+          CHECKPOINT: ${{ matrix.checkpoint }}
+          LABEL: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/caption-checkpoints.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          printf '%s  %s\n' "$FIXTURE_SHA256" "test_documents/$FIXTURE" | sha256sum --check --status
+          git switch --detach "$CHECKPOINT"
+          printf '%s  %s\n' "$FIXTURE_SHA256" "test_documents/$FIXTURE" | sha256sum --check --status
+          touch crates/xberg/src/lib.rs
+          selector=preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure
+          exit_code=0
+          cargo test --locked -p xberg --features full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng \
+            --test pdf_ocr_caption_2530 -- --exact --show-output --test-threads=1 "$selector" \
+            > "$dir/log" 2>&1 || exit_code=$?
+          python3 - "$dir/log" "$exit_code" "$selector" "$LABEL" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          path, result, selector, label = sys.argv[1:]
+          text = Path(path).read_text(errors="replace")
+          collected = len(re.findall(r"^running 1 test$", text, re.M))
+          rows = re.findall(r"^proof5856 stage=(\w+) present=([01]) bytes=(\d+) lines=(\d+) sha256=([0-9a-f]{64}|absent)$", text, re.M)
+          expected = {"selected_rows", "pre_prepend_prefix", "post_margin_prefix", "splice_prefix", "splice_text", "splice_paragraph"}
+          compiler_codes = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", text, re.M)))
+          print(f"caption_checkpoint lane={label} exit={result} collected={collected} checkpoints={len(rows)} compiler_codes={compiler_codes}")
+          for stage, present, size, lines, digest in rows:
+              print(f"lane={label} stage={stage} present={present} bytes={size} lines={lines} sha256={digest}")
+          if collected != 1 or len(rows) != len(expected) or {r[0] for r in rows} != expected or compiler_codes:
+              raise SystemExit("checkpoint target did not execute all expected boundaries")
+          for stage, present, size, lines, digest in rows:
+              if (present == "0") != (digest == "absent") or (present == "0" and (size, lines) != ("0", "0")):
+                  raise SystemExit("inconsistent receipt")
+              if stage in {"selected_rows", "splice_text", "splice_paragraph"} and present != "1":
+                  raise SystemExit("required caption stage is absent")
+          final = re.findall(r"^caption5856 (.*)$", text, re.M)
+          if len(final) != 1 or len(final[0]) > 4096:
+              raise SystemExit("missing final scalar receipt")
+          receipt = json.loads(final[0])
+          if receipt.get("pages") != 9 or not receipt.get("ocr_is_tesseract") or receipt.get("ocr_words") != 522:
+              raise SystemExit("fixture route or page coverage differs")
+          for key in ("page_caption", "last_node_paragraph"):
+              observed = receipt[key]
+              digest = observed["sha256"]
+              if not re.fullmatch(r"[a-f0-9]{64}", digest) or type(observed["bytes"]) is not int:
+                  raise SystemExit("invalid final receipt")
+              print(f"lane={label} final={key} bytes={observed['bytes']} sha256={digest}")
+          known_fail = "render the six caption lines as one prose block on page nine" in text
+          passed = re.search(rf"^test {re.escape(selector)} \.\.\. ok$", text, re.M) is not None
+          if label == "historical":
+              if result != "0" or not passed or receipt.get("prefix_matches_original") is not True:
+                  raise SystemExit("historical strict positive did not pass")
+          elif result != "101" or passed or not known_fail or receipt.get("prefix_matches_original") is not False:
+              raise SystemExit("stock strict comparison differs from the known result")
+          print(f"lane={label} expected_strict_outcome=1")
+          PY
