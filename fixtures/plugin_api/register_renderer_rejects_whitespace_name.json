@@ -5,8 +5,8 @@
   "tags": ["renderer", "plugin_management", "trait-bridge", "error"],
   "call": "register_renderer",
   "skip": {
-    "languages": ["go", "zig", "kotlin_android", "elixir", "php"],
-    "reason": "Alef 1.2.0 substitutes valid callback names in Go and Zig. Its Kotlin emitter drops the required error-message assertion. The Elixir NIF returns only :error for registration failures, and the PHP E2E emitter has no renderer callback bridge."
+    "languages": ["csharp", "go", "zig", "kotlin_android", "elixir", "php"],
+    "reason": "Alef 1.2.0 qualifies the C# bridge through the wrong class and expects XbergException instead of InvalidOperationException. Alef substitutes valid callback names in Go and Zig, and its Kotlin emitter drops the required error-message assertion. The Elixir NIF returns only :error for registration failures, and the PHP E2E emitter has no renderer callback bridge."
   },
   "input": {
     "backend": {
