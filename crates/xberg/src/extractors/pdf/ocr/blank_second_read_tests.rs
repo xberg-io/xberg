@@ -2,6 +2,7 @@
 
 use super::{DetachedOcrPage, PageOcrHints, accepted_single_page_first_pass, run_ocr_pipeline_for_page};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig};
+use crate::extractors::pdf::ocr::scoring::{compute_quality_score, pipeline_stage_score};
 use crate::plugins::set::PluginSet;
 use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin};
 use crate::security::SecurityLimits;
@@ -95,6 +96,16 @@ impl OcrBackend for StandIn {
 
 /// The two engines of the automatic pipeline: a first read at `confidence`, and a second engine.
 fn engines(first: &'static str, confidence: f64, blank: bool, second: Option<&'static str>) -> Arc<PluginSet> {
+    engines_with_second_confidence(first, confidence, blank, second, 99.0)
+}
+
+fn engines_with_second_confidence(
+    first: &'static str,
+    confidence: f64,
+    blank: bool,
+    second: Option<&'static str>,
+    second_confidence: f64,
+) -> Arc<PluginSet> {
     let plugins = PluginSet::without_ocr_backends();
     for backend in [
         StandIn {
@@ -106,7 +117,7 @@ fn engines(first: &'static str, confidence: f64, blank: bool, second: Option<&'s
         StandIn {
             name: "paddle-ocr",
             text: second,
-            confidence: 99.0,
+            confidence: second_confidence,
             blank_second_read: false,
         },
     ] {
@@ -261,8 +272,17 @@ async fn an_equal_score_keeps_the_first_read() {
     // The words of `FIRST_READ` with two of them in each other's place. ~keep
     const SAME_SCORE: &str = "The lake runs past the old mill and into the river below the town where the \
 farmers wait for the fields to dry each spring before the planting begins again";
-    let (text, _) = read_page(engines(FIRST_READ, 40.0, true, Some(SAME_SCORE)), false).await;
-    assert_eq!(text.trim(), FIRST_READ);
+    // Neither stage has a confidence on this route, so a stage score is the score of the text. ~keep
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let score = |text| pipeline_stage_score(compute_quality_score(text, &thresholds), None);
+    assert_eq!(score(FIRST_READ), score(SAME_SCORE), "the reads tie");
+
+    // Both orders, so a pipeline that scores the two apart fails one of them. ~keep
+    for (first, second) in [(FIRST_READ, SAME_SCORE), (SAME_SCORE, FIRST_READ)] {
+        let plugins = engines_with_second_confidence(first, 40.0, true, Some(second), 40.0);
+        let (text, _) = read_page(plugins, false).await;
+        assert_eq!(text.trim(), first);
+    }
 }
 
 /// A standalone picture defers a poor local read to a listed VLM stage, whatever the two scores.
