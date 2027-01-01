@@ -73,6 +73,7 @@
 	"tags": ["trait-bridge"],
 	"call": "register_validator",
 	"input": {
+		"name": "test-validator",
 		"validator": {
 			"type": "test",
 			"name": "test-validator"

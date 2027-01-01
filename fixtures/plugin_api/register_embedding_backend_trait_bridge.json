@@ -73,6 +73,7 @@
 	"tags": ["trait-bridge"],
 	"call": "register_embedding_backend",
 	"input": {
+		"name": "test-embedding-backend",
 		"backend": {
 			"type": "test",
 			"name": "test-embedding-backend",
