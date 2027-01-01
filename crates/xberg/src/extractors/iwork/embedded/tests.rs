@@ -825,34 +825,63 @@ async fn turns_given(content: &[u8], config: &ExtractionConfig) -> usize {
     turns
 }
 
+#[cfg(async_native)]
 #[test]
-fn the_scan_runs_in_the_blocking_pool_in_batch_mode() {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .max_blocking_threads(1)
-        .enable_time()
-        .build()
+fn the_scan_leaves_the_calling_thread_and_returns_the_charged_package() {
+    let content = two_files();
+    crate::core::runtime::block_on_shared_runtime(async {
+        let scan = scan(&content, IworkApp::Pages, &SecurityLimits::default(), None)
+            .await
+            .unwrap();
+        assert_ne!(scan.thread, std::thread::current().id());
+        let (mut archive, paths) = scan.found.unwrap();
+        assert_eq!(paths, ["Data/one.txt", "Data/two.txt"]);
+        let scanned = archive.decompressed();
+        assert!(scanned > 0);
+        let file = archive.read_member(&paths[0]).unwrap().unwrap();
+        assert_eq!(file, b"First placed file");
+        assert_eq!(archive.decompressed(), scanned + file.len() as u64);
+    })
+    .unwrap();
+}
+
+#[cfg(async_native)]
+#[test]
+fn the_scan_stays_on_a_worker_the_registry_already_uses() {
+    use crate::core::runtime::{block_on_shared_runtime, current_global_runtime, run_blocking};
+
+    let content = two_files();
+    block_on_shared_runtime(async {
+        let runtime = current_global_runtime().unwrap();
+        let handle = runtime.clone();
+        run_blocking(&runtime, None, move |cancel| {
+            let scan = handle.block_on(scan(&content, IworkApp::Pages, &SecurityLimits::default(), cancel))?;
+            assert_eq!(scan.thread, std::thread::current().id());
+            assert_eq!(scan.found?.1, ["Data/one.txt", "Data/two.txt"]);
+            Ok(())
+        })
+        .await
         .unwrap();
-    runtime.block_on(async {
-        // Nothing can run in the pool until its only thread is released. ~keep
-        let (release, held) = std::sync::mpsc::channel::<()>();
-        let holder = tokio::task::spawn_blocking(move || held.recv());
-        let content = two_files();
-        let config = ExtractionConfig::default();
-        let mut attached = Box::pin(crate::core::batch_mode::with_batch_mode(attach(
-            &content,
-            IworkApp::Pages,
-            &config,
-        )));
-        for _ in 0..8 {
-            assert!(
-                futures::poll!(attached.as_mut()).is_pending(),
-                "the scan did not wait for the pool"
-            );
+    })
+    .unwrap();
+}
+
+#[cfg(async_native)]
+#[test]
+fn a_package_over_the_content_limit_is_not_copied_for_the_scan() {
+    let content = two_files();
+    crate::core::runtime::block_on_shared_runtime(async {
+        for (max_content_size, stays) in [(content.len(), false), (content.len() - 1, true)] {
+            let limits = SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            };
+            let scan = scan(&content, IworkApp::Pages, &limits, None).await.unwrap();
+            assert_eq!(scan.thread == std::thread::current().id(), stays);
+            assert!(scan.found.is_ok());
         }
-        release.send(()).unwrap();
-        holder.await.unwrap().unwrap();
-        assert_eq!(paths(&attached.await.unwrap()), ["Data/one.txt", "Data/two.txt"]);
-    });
+    })
+    .unwrap();
 }
 
 #[tokio::test]

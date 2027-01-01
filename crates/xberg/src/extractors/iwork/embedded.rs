@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::Result;
-use crate::cancellation::CancellationToken;
+use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::ExtractionConfig;
 use crate::core::diagnostics::{push_warning, push_warning_deduped};
 use crate::error::XbergError;
@@ -108,11 +108,11 @@ pub(super) async fn attach_children(
     }
     let limits = config.security_limits.clone().unwrap_or_default();
     let warnings = &mut doc.processing_warnings;
-    let (found, scan_warnings) = scan(content, app, &limits, config).await?;
-    for warning in scan_warnings {
+    let scan = scan(content, app, &limits, config.runtime.cancel_token.as_ref()).await?;
+    for warning in scan.warnings {
         push_warning_deduped(warnings, warning);
     }
-    let (mut archive, mut paths) = match found {
+    let (mut archive, mut paths) = match scan.found {
         Ok(found) => found,
         Err(XbergError::Cancelled) => return Err(XbergError::Cancelled),
         Err(error) => {
@@ -180,33 +180,38 @@ pub(super) async fn attach_children(
     Ok(())
 }
 
-/// What a scan found, and the warnings it left.
-type Scan<'a> = (Result<(IworkArchive<'a>, Vec<String>)>, Vec<ProcessingWarning>);
+/// What a scan for placed files left.
+struct Scan<'a> {
+    /// The package and the files placed in it. The reads of the files go on from what the scan
+    /// has read, so they share one limit.
+    found: Result<(IworkArchive<'a>, Vec<String>)>,
+    warnings: Vec<ProcessingWarning>,
+    #[cfg(all(test, async_native))]
+    thread: std::thread::ThreadId,
+}
 
-/// Open the package and find the files placed in it, in the blocking pool in batch mode, as the
-/// parse of the text is.
+/// Open the package and find the files placed in it, off the async worker.
+///
+/// The scan stays on the calling thread when that is a blocking worker already, outside the
+/// shared runtime, and for a package larger than `max_content_size`, which is not copied.
 async fn scan<'a>(
     content: &'a [u8],
     app: IworkApp,
     limits: &SecurityLimits,
-    config: &ExtractionConfig,
+    cancel: Option<&CancellationToken>,
 ) -> Result<Scan<'a>> {
-    let cancel = config.runtime.cancel_token.as_ref();
-    #[cfg(feature = "tokio-runtime")]
-    if crate::core::batch_mode::is_batch_mode() {
-        if is_cancelled(config) {
-            return Err(XbergError::Cancelled);
-        }
+    check_cancelled(cancel)?;
+    #[cfg(async_native)]
+    if content.len() <= limits.max_content_size
+        && !crate::core::runtime::is_in_blocking_work()
+        && let Some(runtime) = crate::core::runtime::current_global_runtime()
+    {
         let content = content.to_vec();
         let limits = limits.clone();
-        let cancel = cancel.cloned();
-        let span = tracing::Span::current();
-        return tokio::task::spawn_blocking(move || {
-            let _guard = span.entered();
-            scan_sync(Cow::Owned(content), app, &limits, cancel.as_ref())
+        return crate::core::runtime::run_blocking(&runtime, cancel, move |cancel| {
+            Ok(scan_sync(Cow::Owned(content), app, &limits, cancel))
         })
-        .await
-        .map_err(crate::core::runtime::join_error);
+        .await;
     }
     Ok(scan_sync(Cow::Borrowed(content), app, limits, cancel))
 }
@@ -222,7 +227,12 @@ fn scan_sync<'a>(
         let paths = referenced_files(&mut archive, app, limits, cancel, &mut warnings)?;
         Ok((archive, paths))
     });
-    (found, warnings)
+    Scan {
+        found,
+        warnings,
+        #[cfg(all(test, async_native))]
+        thread: std::thread::current().id(),
+    }
 }
 
 /// The package members that media objects placed in the document name, each once, in member order.
