@@ -1,49 +1,181 @@
 name: CI E2E
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-6167-csharp-sdk-receipts-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+  csharp-callbacks:
+    name: C# .NET 10 callback fixture receipts
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6167-csharp-sdk-receipts' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_LTO: fat
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      ORT_VERSION: "1.32.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Require exact candidate and workflow-only overlay
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          product=9a49bb3685021ca10aeb0c8c4a5aa790ce357803
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = cc9e6ee59ac52602f40cdd54ea5c326d4c76f7b6
+          test "$(git show -s --format=%P "$product")" = "66dd17639568d4bf90e368a337aab32cbeb6f74e b71783b72855c557ddb42194af368a8a4edfc42f"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-e2e.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
+          test "$(git rev-parse HEAD:e2e/csharp/tests/PluginApiTests.cs)" = 81e1622b059c9b08d012745b0cf0614c2f14f597
+          test "$(git rev-parse HEAD:e2e/csharp/Xberg.E2eTests.csproj)" = 96999250c012133ae35a9e45ab62cf08a830e8b5
+          printf 'proof_tree=%s candidate=%s\n' "$PROOF_TREE" "$product"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6167-sdk36-csharp-fat
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build and verify the same-source native binding
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PKG_CONFIG_PATH="$PWD/crates/xberg-ffi:${PKG_CONFIG_PATH:-}"
+          export LD_LIBRARY_PATH="$PWD/target/release:/usr/local/lib:${ORT_LIB_LOCATION:-}:${LD_LIBRARY_PATH:-}"
+          bash scripts/e2e/build-mock-server.sh
+          cargo build --locked --release -p xberg-ffi
+          bash scripts/stage_csharp_native_local.sh
+          mkdir -p e2e/csharp/bin/Debug/net10.0
+          native=target/release/libxberg_ffi.so
+          test -s "$native"
+          cp "$native" e2e/csharp/bin/Debug/net10.0/
+          cmp "$native" packages/csharp/Xberg/runtimes/linux-x64/native/libxberg_ffi.so
+          cmp "$native" e2e/csharp/bin/Debug/net10.0/libxberg_ffi.so
+          sha256sum "$native"
+
+      - name: Select .NET 10 and require the four exact C# outcomes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export LD_LIBRARY_PATH="$PWD/target/release:/usr/local/lib:${ORT_LIB_LOCATION:-}:${LD_LIBRARY_PATH:-}"
+          sdk=$(dotnet --list-sdks | awk '$1 ~ /^10[.][0-9]+[.][0-9]+$/ { print $1 }' | sort -V | tail -1)
+          [[ "$sdk" =~ ^10[.][0-9]+[.][0-9]+$ ]]
+          test ! -e global.json
+          dir="$(mktemp -d "$RUNNER_TEMP/6167-csharp-callbacks.XXXXXX")"
+          trap 'rm -rf -- "$dir"; rm -f -- global.json' EXIT
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$sdk" > global.json
+          selected=$(dotnet --version)
+          printf 'dotnet_sdk_selected=%s\n' "$selected"
+          test "$selected" = "$sdk"
+          filter='FullyQualifiedName=Xberg.PluginApiTests.Test_RegisterEmbeddingBackendTraitBridge|FullyQualifiedName=Xberg.PluginApiTests.Test_RegisterValidatorTraitBridge|FullyQualifiedName=Xberg.PluginApiTests.Test_UnregisterEmbeddingBackendAfterRegister|FullyQualifiedName=Xberg.PluginApiTests.Test_UnregisterValidatorAfterRegister'
+          rc=0
+          dotnet test e2e/csharp/Xberg.E2eTests.csproj --filter "$filter" \
+            --results-directory "$dir" --logger 'trx;LogFileName=callbacks.trx' \
+            > "$dir/run.log" 2>&1 || rc=$?
+
+          python3 - "$dir" "$rc" <<'PYCODE'
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          status = int(sys.argv[2])
+          log = (directory / "run.log").read_text(errors="replace")
+          log = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", log)
+          codes = sorted(set(re.findall(r"\b(?:MSB|NETSDK|NU|CS)[0-9]{4}\b", log)))
+          markers = {
+              "no_matching_tests": r"No tests found|No test matches the given testcase filter",
+              "native_binding_missing": r"DllNotFoundException|UnsatisfiedLinkError|Unable to load shared library",
+              "native_entry_point_missing": r"EntryPointNotFoundException",
+              "testhost_aborted": r"Test Run Aborted|testhost process.*exited",
+          }
+          categories = [name for name, pattern in markers.items() if re.search(pattern, log, re.I)]
+          trx = directory / "callbacks.trx"
+          state = "missing"
+          root = None
+          if trx.is_file():
+              try:
+                  root = ET.parse(trx).getroot()
+                  state = "present"
+              except ET.ParseError:
+                  state = "invalid"
+          code_list = ",".join(codes) or "none"
+          category_list = ",".join(categories) or "none"
+          print(f"language=csharp runtime_exit={status} trx={state} diagnostic_codes={code_list} categories={category_list}")
+
+          expected = {
+              "Test_RegisterEmbeddingBackendTraitBridge",
+              "Test_RegisterValidatorTraitBridge",
+              "Test_UnregisterEmbeddingBackendAfterRegister",
+              "Test_UnregisterValidatorAfterRegister",
+          }
+          outcomes = {name: [] for name in expected}
+          unknown = 0
+          rows = []
+          if root is not None:
+              methods = {}
+              for definition in root.findall(".//{*}UnitTest"):
+                  method = definition.find("{*}TestMethod")
+                  if method is not None:
+                      suite = method.get("className", "").split(",", 1)[0].strip()
+                      methods[definition.get("id")] = (suite, method.get("name"))
+              rows = root.findall(".//{*}UnitTestResult")
+              for row in rows:
+                  suite, name = methods.get(row.get("testId"), (None, None))
+                  if suite != "Xberg.PluginApiTests" or name not in outcomes:
+                      unknown += 1
+                      continue
+                  outcome = row.get("outcome")
+                  outcomes[name].append(outcome if outcome in {"Passed", "Failed", "NotExecuted", "Aborted"} else "other")
+          for name, values in sorted(outcomes.items()):
+              counter = Counter(values)
+              receipt = ",".join(f"{key}:{value}" for key, value in sorted(counter.items())) or "missing"
+              print(f"selector={name} outcomes={receipt}")
+          print(f"language=csharp trx_rows={len(rows)} unknown_rows={unknown}")
+          if status != 0 or state != "present" or len(rows) != len(expected) or unknown or any(
+              values != ["Passed"] for values in outcomes.values()
+          ):
+              raise SystemExit("Required four named C# callback registration and teardown cases did not qualify")
+          print("language=csharp registration_cases=2 teardown_cases=2 passed=4 skipped=0")
+          PYCODE
