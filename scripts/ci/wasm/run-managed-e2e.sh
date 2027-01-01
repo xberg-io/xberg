@@ -59,4 +59,10 @@ if (counts.normal[0] !== 0 || counts.normal[1] !== 1 || counts.normal[2] <= 1 ||
   process.exitCode = 1;
 }
 JS
+if [[ ${XBERG_REQUIRE_WASM_CORPUS_CASE:-} == 1 ]]; then
+  python3 scripts/e2e/require_receipts.py wasm "$reports/normal.json" || {
+    receipt_status=$?
+    ((status != 0)) || status=$receipt_status
+  }
+fi
 exit "$status"

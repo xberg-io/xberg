@@ -13,11 +13,29 @@ fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root/e2e/go"
 
+run_suite() {
+  local report=${XBERG_E2E_TEST_REPORT:-}
+  local -a args=(./... -count=1 -skip '^Test_RenderersClear$' "$@")
+  if [[ -z $report ]]; then
+    go test "${args[@]}"
+  else
+    local outcome=0
+    go test -json "${args[@]}" >"$report" || outcome=$?
+    if ((outcome != 0)); then
+      cat "$report"
+    fi
+    return "$outcome"
+  fi
+}
+
 # Clearing renderers changes the process-global registry for all subsequent tests.
 if [[ -z $profile ]]; then
   status=0
-  go test ./... -count=1 -skip '^Test_RenderersClear$' || status=$?
-  go test ./... -count=1 -run '^Test_RenderersClear$' || { rc=$?; (( status != 0 )) || status=$rc; }
+  run_suite || status=$?
+  go test ./... -count=1 -run '^Test_RenderersClear$' || {
+    rc=$?
+    ((status != 0)) || status=$rc
+  }
   exit "$status"
 fi
 
@@ -25,10 +43,12 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 coverpkg=github.com/xberg-io/xberg/packages/go/v2
 status=0
-go test ./... -count=1 -skip '^Test_RenderersClear$' \
-  -coverpkg="$coverpkg" -coverprofile="$scratch/suite" || status=$?
+run_suite -coverpkg="$coverpkg" -coverprofile="$scratch/suite" || status=$?
 go test ./... -count=1 -run '^Test_RenderersClear$' \
-  -coverpkg="$coverpkg" -coverprofile="$scratch/clear" || { rc=$?; (( status != 0 )) || status=$rc; }
+  -coverpkg="$coverpkg" -coverprofile="$scratch/clear" || {
+    rc=$?
+    ((status != 0)) || status=$rc
+  }
 
 if [[ ! -s $scratch/suite || ! -s $scratch/clear ]]; then
   echo "Missing Go coverage profile from an E2E process" >&2

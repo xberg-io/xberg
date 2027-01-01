@@ -6,7 +6,8 @@ cd "$root/e2e/rust"
 
 # Clearing the process-global registry would leave the renderer list test empty. ~keep
 suite_status=0
-cargo test -- --exact --skip test_renderers_clear || suite_status=$?
+# Alef relays the streams separately; keep Cargo headers and libtest receipts ordered. ~keep
+cargo test -- --exact --skip test_renderers_clear 2>&1 || suite_status=$?
 
 clear_status=0
 clear_output=$(cargo test --test renderer_management_test test_renderers_clear -- --exact --color never 2>&1) ||
