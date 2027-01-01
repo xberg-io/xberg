@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 142 file formats across 173 unique file extensions and accepts 71 compatibility MIME aliases.
+Xberg supports 144 file formats across 175 unique file extensions and accepts 71 compatibility MIME aliases.
 
 ## Overview
 
@@ -31,6 +31,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | PDF                      | `.pdf`                                                                      | `application/pdf`                                                           | Native Rust (xberg-native-pdf) | Yes                       | Metadata extraction, image extraction, text layer detection |
 | Excel                    | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.xlam`, `.xla`, `.xltm`, `.xltx`, `.xlt`, `.ods` | Various Excel MIME types                                                    | Native Rust (calamine)  | No                        | Multi-sheet support, formula preservation                   |
 | PowerPoint               | `.pptx`, `.pptm`, `.ppsx`                                                   | `application/vnd.openxmlformats-officedocument.presentationml.presentation` | Native Rust (roxmltree) | Yes (for embedded images) | Slide extraction, image OCR, table detection                |
+| XPS / OpenXPS | `.xps`, `.oxps` | `application/vnd.ms-xpsdocument`, `application/oxps` | Native Rust | No | Stored Unicode text in document and page order |
 | PowerPoint Template      | `.potx`, `.potm`, `.pot`                                                    | Various PowerPoint template MIME types                                      | Native Rust (roxmltree) | Yes (for embedded images) | Template slide extraction                                   |
 | Word (Modern)            | `.docx`                                                                     | `application/vnd.openxmlformats-officedocument.wordprocessingml.document`   | Native Rust             | No                        | Preserves formatting, extracts metadata                     |
 | Word (Macro/Template)    | `.docm`, `.dotx`, `.dotm`, `.dot`                                           | Various Word MIME types                                                     | Native Rust             | No                        | Macro-enabled and template variants                         |
@@ -59,6 +60,10 @@ HWP can return recognized compound-file `Package` streams from `BinData` as chil
 
 ODT and ODP extraction return referenced OLE objects as child documents when Xberg recognizes the embedded format.
 Archive depth, file count, and embedded size limits apply.
+
+XPS and OpenXPS extraction reads stored `Glyphs` Unicode text in package and XML order.
+Visual positioning, layout, fonts, glyph-index decoding, images, and vector rendering are
+outside this extraction path.
 
 ### Text & Markup
 

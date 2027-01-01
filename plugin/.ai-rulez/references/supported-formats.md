@@ -1,6 +1,6 @@
 # Supported Formats Reference
 
-The Xberg engine registry lists 142 formats across 173 unique file extensions and accepts 71 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+The Xberg engine registry lists 144 formats across 175 unique file extensions and accepts 71 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 

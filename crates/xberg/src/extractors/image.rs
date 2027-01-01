@@ -1864,9 +1864,11 @@ fn should_select_sparse_fallback(
     primary: &crate::types::ExtractedDocument,
     fallback: &crate::types::ExtractedDocument,
 ) -> bool {
-    has_robust_word_confidence_distribution(fallback)
-        && (!has_robust_word_confidence_distribution(primary)
-            || usable_word_confidences(fallback).len() > usable_word_confidences(primary).len())
+    let primary_is_robust = has_robust_word_confidence_distribution(primary);
+    if has_robust_word_confidence_distribution(fallback) {
+        return !primary_is_robust || usable_word_confidences(fallback).len() > usable_word_confidences(primary).len();
+    }
+    !primary_is_robust && image_sparse_selection::reads_clearly_more(primary, fallback)
 }
 
 #[cfg(any(
@@ -3181,6 +3183,12 @@ mod image_color_threshold;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 #[path = "image_paddle_fallback.rs"]
 mod image_paddle_fallback;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+#[path = "image_sparse_selection.rs"]
+mod image_sparse_selection;
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
