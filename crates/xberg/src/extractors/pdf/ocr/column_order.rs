@@ -31,7 +31,8 @@ pub(super) fn plan(
     cancel: Option<&CancellationToken>,
 ) -> Option<LineOrder> {
     if !supported(retry)
-        || correction(retry) != 0
+        || correction(primary) != Some(0)
+        || correction(retry) != Some(0)
         || serde_json::to_value(&primary.metadata.image_preprocessing).ok()?
             != serde_json::to_value(&retry.metadata.image_preprocessing).ok()?
     {
