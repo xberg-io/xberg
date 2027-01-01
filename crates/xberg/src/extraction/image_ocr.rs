@@ -194,6 +194,22 @@ fn image_bytes_key(data: &[u8]) -> (usize, u64) {
     (data.len(), hasher.finish())
 }
 
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) struct EmbeddedImageBatch {
+    pub(crate) images: Vec<ExtractedImage>,
+    pub(crate) notebook_images: bool,
+}
+
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
+impl From<Vec<ExtractedImage>> for EmbeddedImageBatch {
+    fn from(images: Vec<ExtractedImage>) -> Self {
+        Self {
+            images,
+            notebook_images: false,
+        }
+    }
+}
+
 /// Process extracted images with OCR if configured.
 ///
 /// For each image, spawns an async OCR task using the backend from the registry
@@ -217,13 +233,14 @@ fn image_bytes_key(data: &[u8]) -> (usize, u64) {
 /// futures. Concurrent document extractions each enforce their own limit.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 pub(crate) async fn process_images_with_ocr(
-    mut images: Vec<ExtractedImage>,
+    batch: EmbeddedImageBatch,
     config: &crate::core::config::ExtractionConfig,
     placed_dpis: &std::collections::HashMap<u32, f64>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
     mut repaired_rows: Option<&mut Vec<usize>>,
     word_boxes: &mut WordBoxes,
 ) -> crate::Result<Vec<ExtractedImage>> {
+    let mut images = batch.images;
     // `runs_ocr_on_embedded_images` rather than `config.ocr.is_some()`: this early return
     // was a third separately-written copy of the pipeline's gate, so `ocr_embedded_images:
     // Some(true)` without an `ocr` block would have been accepted by the caller and then
@@ -243,7 +260,7 @@ pub(crate) async fn process_images_with_ocr(
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
     let max_tasks = config.thread_budget();
-    let mut pending = pending_ocr_tasks(&images, placed_dpis, ocr_config, config);
+    let mut pending = pending_ocr_tasks(&images, placed_dpis, ocr_config, config, batch.notebook_images);
     for task in &mut pending {
         word_boxes.request(task, &images);
     }
@@ -324,9 +341,20 @@ fn pending_ocr_tasks(
     placed_dpis: &std::collections::HashMap<u32, f64>,
     ocr_config: &crate::core::config::OcrConfig,
     config: &crate::core::config::ExtractionConfig,
+    notebook_images: bool,
 ) -> std::collections::VecDeque<PendingOcrTask> {
     let backend = resolve_ocr_backend(config.plugins(), ocr_config);
-    build_pending_ocr_tasks(images, placed_dpis, ocr_config, config, &backend)
+    let mut read_config = std::borrow::Cow::Borrowed(ocr_config);
+    if notebook_images
+        && backend.is_builtin_tesseract()
+        && ocr_config.tesseract_config.as_ref().and_then(|cfg| cfg.psm).is_none()
+    {
+        // Treat saved notebook pictures as whole images so automatic page blocks do not
+        // discard isolated plot labels. ~keep
+        let psm = crate::extractors::image::whole_image_tesseract_psm(ocr_config);
+        read_config.to_mut().tesseract_config.get_or_insert_default().psm = Some(psm);
+    }
+    build_pending_ocr_tasks(images, placed_dpis, &read_config, config, &backend)
 }
 
 /// Resolve the config's backend in the global registry, under one read guard.
@@ -1009,11 +1037,11 @@ mod tests {
                     page_number,
                     ..Default::default()
                 })
-                .collect();
+                .collect::<Vec<_>>();
             let mut warnings = Vec::new();
 
             let images = process_images_with_ocr(
-                images,
+                images.into(),
                 &config,
                 &Default::default(),
                 &mut warnings,
@@ -1122,7 +1150,7 @@ mod tests {
         let mut warnings = Vec::new();
 
         process_images_with_ocr(
-            images,
+            images.into(),
             &config,
             &Default::default(),
             &mut warnings,
@@ -1267,7 +1295,7 @@ mod tests {
                 data: Bytes::from(vec![index]),
                 ..Default::default()
             })
-            .collect();
+            .collect::<Vec<_>>();
         let mut warnings = Vec::new();
 
         // None of the 6 spawned tasks can ever complete (the gate is never notified), so
@@ -1277,7 +1305,7 @@ mod tests {
         let _ = tokio::time::timeout(
             Duration::from_millis(200),
             process_images_with_ocr(
-                images,
+                images.into(),
                 &config,
                 &Default::default(),
                 &mut warnings,
@@ -1360,7 +1388,7 @@ mod tests {
         }];
 
         let images = process_images_with_ocr(
-            images,
+            images.into(),
             &config,
             &Default::default(),
             &mut Vec::new(),
@@ -1403,7 +1431,7 @@ mod tests {
         }];
 
         let images = process_images_with_ocr(
-            images,
+            images.into(),
             &config,
             &Default::default(),
             &mut Vec::new(),
@@ -1448,11 +1476,11 @@ mod tests {
             data: Bytes::copy_from_slice(data),
             ..Default::default()
         })
-        .collect();
+        .collect::<Vec<_>>();
         let mut warnings = Vec::new();
 
         let images = process_images_with_ocr(
-            images,
+            images.into(),
             &config,
             &Default::default(),
             &mut warnings,
@@ -1500,7 +1528,7 @@ mod tests {
         let mut warnings = Vec::new();
 
         let images = process_images_with_ocr(
-            images,
+            images.into(),
             &config,
             &Default::default(),
             &mut warnings,
@@ -1591,7 +1619,7 @@ mod tests {
                     }];
                     let mut warnings = Vec::new();
                     let images = process_images_with_ocr(
-                        images,
+                        images.into(),
                         &config,
                         &Default::default(),
                         &mut warnings,
@@ -1932,6 +1960,50 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn notebook_pictures_use_whole_image_psm_only_for_the_builtin_default() {
+        let ocr = OcrConfig::default();
+        let plugins =
+            crate::plugins::set::PluginSet::with_only_ocr_backend(Arc::new(PlacedDpiBackend(PLACED_DPI_BACKEND_NAME)));
+        plugins.ocr().write().register_defaults();
+        let config = crate::core::config::ExtractionConfig::default().with_plugin_set(plugins.clone());
+        let images = [ExtractedImage {
+            data: Bytes::from(test_support::shaped_png()),
+            format: Cow::Borrowed("png"),
+            ..Default::default()
+        }];
+        let psm = |ocr: &OcrConfig, notebook_images| {
+            let tasks = pending_ocr_tasks(&images, &Default::default(), ocr, &config, notebook_images);
+            assert_eq!(tasks.len(), 1);
+            tasks[0].config.tesseract_config.as_ref().and_then(|cfg| cfg.psm)
+        };
+        assert_eq!(psm(&ocr, false), None);
+        assert_eq!(psm(&ocr, true), Some(11));
+        assert!(ocr.tesseract_config.is_none());
+
+        let explicit = OcrConfig {
+            tesseract_config: Some(crate::types::TesseractConfig {
+                psm: Some(3),
+                ..Default::default()
+            }),
+            ..ocr.clone()
+        };
+        assert_eq!(psm(&explicit, true), Some(3));
+        let vertical = OcrConfig {
+            language: vec!["jpn_vert".into()],
+            ..ocr.clone()
+        };
+        assert_eq!(psm(&vertical, true), Some(5));
+
+        plugins
+            .ocr()
+            .write()
+            .replace(Arc::new(PlacedDpiBackend("tesseract")))
+            .expect("replace Tesseract with a custom backend");
+        assert_eq!(psm(&ocr, true), None);
+    }
+
     /// A backend that a caller registers does not run the built-in Tesseract preprocessing or density
     /// logic, so the new stamp suppression never removes its placed resolution: both rasters below
     /// lose the stamp on the built-in backend, and keep the glyph-bounded stamp on the custom one.
@@ -2022,7 +2094,7 @@ mod tests {
         plugins.ocr().write().register_defaults();
         let config = crate::core::config::ExtractionConfig::default().with_plugin_set(plugins);
         let entry_dpis = |ocr: &OcrConfig| {
-            pending_ocr_tasks(&shrunk, &placed, ocr, &config)
+            pending_ocr_tasks(&shrunk, &placed, ocr, &config, false)
                 .iter()
                 .map(task_dpi)
                 .collect::<Vec<_>>()
@@ -2100,7 +2172,7 @@ mod tests {
         // read dispatches.
         let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend));
         process_images_with_ocr(
-            vec![image],
+            vec![image].into(),
             &config,
             &placed,
             &mut warnings,
@@ -2491,7 +2563,7 @@ mod tests {
         let config = crate::core::config::ExtractionConfig::default()
             .with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend));
         let (document, cacheable) = crate::core::extractor::cacheability::scope(async {
-            let tasks = pending_ocr_tasks(&images, &placed, &ocr, &config);
+            let tasks = pending_ocr_tasks(&images, &placed, &ocr, &config, false);
             let mut join_set: tokio::task::JoinSet<OcrTaskResult> = tokio::task::JoinSet::new();
             for task in tasks {
                 spawn_ocr_task(&mut join_set, task, false);
@@ -2767,7 +2839,7 @@ mod tests {
         let images = placed_raster(5000, 2000);
         let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(prepared);
         let config = crate::core::config::ExtractionConfig::default().with_plugin_set(plugins.clone());
-        let tasks = pending_ocr_tasks(&images, &placed, &ocr, &config);
+        let tasks = pending_ocr_tasks(&images, &placed, &ocr, &config, false);
         plugins
             .ocr()
             .write()
@@ -2794,7 +2866,7 @@ mod tests {
         let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(placeholder);
         plugins.ocr().write().register_defaults();
         let config = crate::core::config::ExtractionConfig::default().with_plugin_set(plugins.clone());
-        let tasks = pending_ocr_tasks(&images, &placed, &OcrConfig::default(), &config);
+        let tasks = pending_ocr_tasks(&images, &placed, &OcrConfig::default(), &config, false);
         // control: the tasks were prepared for the built-in backend, which drops this stamp
         assert_eq!(tasks.iter().map(task_dpi).collect::<Vec<_>>(), [(vec![0], None)]);
         plugins
@@ -2877,11 +2949,11 @@ mod tests {
                 image_index: image_index as u32,
                 ..Default::default()
             })
-            .collect();
+            .collect::<Vec<_>>();
         let mut warnings = Vec::new();
         let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(placeholder));
         let images = process_images_with_ocr(
-            images,
+            images.into(),
             &config,
             &Default::default(),
             &mut warnings,
