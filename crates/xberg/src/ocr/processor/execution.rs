@@ -48,6 +48,8 @@ use iterator_elements::{
     extract_elements_via_iterator, insert_word_iterator_skipped_count_metadata, invalid_ratio_of_texts,
 };
 
+mod pale_strokes;
+
 mod preprocessing_decision;
 use preprocessing_decision::{
     PreparedOcrImage, RAW_IMAGE_SOURCE_DPI, known_full_page_scan_preprocessing, prepare_decided_ocr_image,
@@ -1066,6 +1068,7 @@ pub(super) fn perform_ocr_source(
         config,
         dimensions: (ocr_image_width, ocr_image_height),
         image_preprocessing: image.image_preprocessing,
+        pale_strokes_lost: image.pale_strokes_lost,
         auto_rotate_unavailable,
         auto_rotate_failed,
         dictionary_line_counts: (dictionary_filtered_line_count, dictionary_kept_numeral_line_count),

@@ -3546,3 +3546,56 @@ fn another_reading_of_a_number_in_the_row_above_prints_beside_that_number() {
     merge(&mut merged, &second, false);
     assert_eq!(printed_lines(&merged), ["2.02074 53. 55. 393", "2.03165 55. 564"]);
 }
+
+/// A page that is not a known scan, whose first read reports that its threshold took pale text away.
+fn read_without_pale_strokes() -> ExtractedDocument {
+    let mut read = document(&[("black", [10, 10, 70, 40], &[("black", [10, 10, 70, 40])])]);
+    read.ocr_read_receipt = Some(OcrReadReceipt {
+        pale_strokes_lost: true,
+        ..Default::default()
+    });
+    read
+}
+
+#[test]
+fn a_picture_that_lost_pale_text_takes_the_second_read_without_being_a_scan() {
+    let plugins = crate::plugins::set::default_plugin_set();
+    let config = OcrConfig::default();
+    let pale = read_without_pale_strokes();
+    assert!(applies(plugins, &config, &pale));
+
+    let mut plain = pale.clone();
+    plain.ocr_read_receipt = Some(OcrReadReceipt::default());
+    assert!(!applies(plugins, &config, &plain), "no pale text was lost");
+
+    let chosen = OcrConfig {
+        preprocessing: Some(ImagePreprocessingConfig::default()),
+        ..OcrConfig::default()
+    };
+    assert!(!applies(plugins, &chosen, &pale), "the caller chose the preprocessing");
+}
+
+#[test]
+fn the_second_read_of_pale_text_sets_a_threshold_for_each_tile() {
+    let read = |config: &OcrConfig, pale_strokes| {
+        let config = unbinarized_config(config, pale_strokes);
+        let preprocessing = config.preprocessing.expect("preprocessing");
+        assert_eq!(preprocessing.binarization_method, "none");
+        (
+            config.tesseract_config.expect("Tesseract config").thresholding_method,
+            preprocessing.contrast_enhance,
+        )
+    };
+    let default = OcrConfig::default();
+    assert_eq!(read(&default, true), (TILED_OTSU, false));
+    assert_eq!(read(&default, false), (GLOBAL_OTSU, true), "a scan keeps its read");
+
+    let sauvola = OcrConfig {
+        tesseract_config: Some(crate::types::TesseractConfig {
+            thresholding_method: 2,
+            ..Default::default()
+        }),
+        ..OcrConfig::default()
+    };
+    assert_eq!(read(&sauvola, true), (2, false), "the caller's method stays");
+}

@@ -1,7 +1,7 @@
 use super::budgeted_downscale::{self, SourceDpi};
 use super::{
     PreparedOcrImage, SecurityLimits, TesseractConfig, dpi_workspace, log_ci_debug, native_image_budget,
-    ocr_dpi_config, ocr_preprocessing_decision, prepare_decided_ocr_image, resolve_known_source_dpi,
+    ocr_dpi_config, ocr_preprocessing_decision, pale_strokes, prepare_decided_ocr_image, resolve_known_source_dpi,
 };
 use crate::core::config::ImageExtractionConfig;
 use crate::extraction::image::{DecodedOcrImage, ReducedScale, load_image_for_ocr_with_processing};
@@ -37,6 +37,8 @@ struct Preparation<'a> {
     /// Whether the candidate being prepared is a genuinely gray raster on the gray contrast path, so the
     /// workspace model charges that path's own peak. Reset when a candidate is decoded. ~keep
     gray_input: std::cell::Cell<bool>,
+    /// Whether the candidate being prepared loses pale text to the binarization that the engine chose.
+    pale_strokes_lost: std::cell::Cell<bool>,
 }
 
 struct Assessment {
@@ -100,6 +102,7 @@ pub(super) fn prepare_source(
         // the engine chose may fall back to the largest upscale that fits. ~keep
         allow_bounded_inferred_upscale: allow_bounded_inferred_upscale || config.preprocessing.is_none(),
         gray_input: std::cell::Cell::new(false),
+        pale_strokes_lost: std::cell::Cell::new(false),
     };
     let mut assessment = Assessment {
         policy: match &config.preprocessing {
@@ -115,7 +118,12 @@ pub(super) fn prepare_source(
     for _ in 0..JPEG_PREPARATION_CANDIDATES {
         let decoded = preparation.decode(&assessment)?;
         match preparation.prepare_candidate(decoded)? {
-            Candidate::Ready(image) => return Ok(image),
+            Candidate::Ready(image) => {
+                return Ok(PreparedOcrImage {
+                    pale_strokes_lost: preparation.pale_strokes_lost.get(),
+                    ..image
+                });
+            }
             Candidate::Retry(next) => assessment = next,
         }
     }
@@ -296,6 +304,13 @@ impl Preparation<'_> {
             self.config.tessdata_model,
         );
         let policy = preprocessing.as_deref();
+        // A known full-page scan always takes the unbinarized second read, and a caller's own policy never does. ~keep
+        self.pale_strokes_lost.set(
+            self.config.preprocessing.is_none()
+                && !self.config.known_full_page_scan
+                && policy.is_some_and(|policy| policy.binarization_method != "none")
+                && pale_strokes::lost_to_binarization(decoded.image.as_raw(), width),
+        );
         self.gray_input.set(
             policy.is_some_and(native_image_budget::releases_source_rgb)
                 && super::super::super::preprocessing::rgb_is_gray(decoded.image.as_raw()),
