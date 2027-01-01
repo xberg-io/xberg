@@ -17,7 +17,7 @@ use crate::core::config::OcrConfig;
 use crate::ocr::tesseract_backend::TesseractBackend;
 use crate::plugins::{OcrPageRead, OcrRaster};
 use crate::security::SecurityLimits;
-use crate::types::{ExtractedDocument, OcrElement, OcrElementLevel};
+use crate::types::{ExtractedDocument, ImagePreprocessingConfig, OcrElement, OcrElementLevel};
 use image::imageops;
 use std::sync::Arc;
 
@@ -60,7 +60,7 @@ pub(super) async fn retry(
         return Ok(primary);
     };
     check_cancelled(cancel)?;
-    let mut config = image_unbinarized_retry::unbinarized_config(effective);
+    let mut config = second_read_config(effective);
     if is_mostly_unspaced(&primary.content) {
         if !effective.admit_optional_read() {
             return Ok(primary);
@@ -89,6 +89,24 @@ pub(super) async fn retry(
         .map(|preprocessing| f64::from(preprocessing.target_dpi));
     let read = backend.process_raster_read(raster, &config).await;
     conclude(cancel, primary, read, add_clear_words)
+}
+
+/// The second read's configuration: the caller's read settings with a contrast stretch and no binarization, and
+/// with the words that the two reads are compared by.
+fn second_read_config(effective: &OcrConfig) -> OcrConfig {
+    let mut config = effective.clone();
+    config.tesseract_config.get_or_insert_default();
+    config.preprocessing = Some(ImagePreprocessingConfig {
+        binarization_method: "none".to_owned(),
+        deskew: false,
+        contrast_enhance: true,
+        ..Default::default()
+    });
+    let elements = config.element_config.get_or_insert_default();
+    elements.include_elements = true;
+    elements.min_level = OcrElementLevel::Word;
+    config.call_context.automatic_segmentation_retry = false;
+    config
 }
 
 /// A caller that chose its own preprocessing or page segmentation gets exactly that, and a TIFF's frames

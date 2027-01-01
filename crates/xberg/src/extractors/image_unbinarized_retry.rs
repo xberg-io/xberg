@@ -100,7 +100,7 @@ fn has_word_elements(elements: &[OcrElement]) -> bool {
 
 /// The second read's configuration: the caller's read settings with only the preprocessing
 /// replaced by no binarization and a contrast stretch. The caller's configuration is not mutated.
-pub(super) fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
+fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
     let mut config = effective.clone();
     config.tesseract_config.get_or_insert_default();
     config.preprocessing = Some(ImagePreprocessingConfig {

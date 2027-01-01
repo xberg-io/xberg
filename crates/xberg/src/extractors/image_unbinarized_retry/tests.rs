@@ -3513,45 +3513,6 @@ fn a_less_sure_second_number_without_the_first_digits_is_not_added() {
     );
 }
 
-/// The cells of Mach 3.31 and 3.32 of a tilted table. The second read holds `55.` of the upper row in the line
-/// of the lower one, where the first read has `53.` in the upper row.
-#[test]
-fn another_reading_of_a_number_in_the_row_above_prints_beside_that_number() {
-    let first = document(&[
-        (
-            "2.02074 53. 393",
-            [1264, 1258, 1475, 1276],
-            &[
-                ("2.02074", [1264, 1258, 1322, 1276]),
-                ("53.", [1405, 1258, 1428, 1276]),
-                ("393", [1441, 1258, 1475, 1276]),
-            ],
-        ),
-        (
-            "2.03165 55. 564",
-            [1263, 1281, 1475, 1301],
-            &[
-                ("2.03165", [1263, 1281, 1324, 1301]),
-                ("55.", [1405, 1282, 1428, 1300]),
-                ("564", [1441, 1282, 1475, 1301]),
-            ],
-        ),
-    ]);
-    let second = document(&[(
-        "2.03165 55. 55. 564",
-        [1263, 1258, 1475, 1301],
-        &[
-            ("2.03165", [1263, 1281, 1324, 1301]),
-            ("55.", [1405, 1258, 1428, 1276]),
-            ("55.", [1405, 1282, 1428, 1300]),
-            ("564", [1441, 1282, 1475, 1301]),
-        ],
-    )]);
-    let mut merged = first;
-    merge(&mut merged, &second, false);
-    assert_eq!(printed_lines(&merged), ["2.02074 53. 55. 393", "2.03165 55. 564"]);
-}
-
 #[test]
 fn words_of_one_column_keep_the_known_scale_of_the_frame() {
     let known = AxisFit {
@@ -3674,7 +3635,7 @@ fn an_added_line_stands_at_the_same_place_in_the_text_and_in_the_elements() {
         assert_eq!(text.len(), 4, "{case}: {text:?}");
         assert_eq!(texts(&primary, OcrElementLevel::Line), text, "{case}");
         assert_eq!(texts(&primary, OcrElementLevel::Word), text, "{case}");
-        if shared == 0b111 || (top, shared) == (350, 0b101) {
+        if shared == 0b111 || [(350, 0b101), (200, 0b110)].contains(&(top, shared)) {
             let above = rows.iter().filter(|(_, bounds)| bounds[1] < top).count();
             assert_eq!(text[above], "NEW", "{case}: {text:?}");
         }
@@ -3756,4 +3717,43 @@ fn a_line_added_to_a_photo_does_not_repeat_a_word_of_the_first_read() {
     let mut text: Vec<_> = primary.content.split_whitespace().collect();
     text.sort_unstable();
     assert_eq!(text, expected);
+}
+
+/// The cells of Mach 3.31 and 3.32 of a tilted table. The second read holds `55.` of the upper row in the line
+/// of the lower one, where the first read has `53.` in the upper row.
+#[test]
+fn another_reading_of_a_number_in_the_row_above_prints_beside_that_number() {
+    let first = document(&[
+        (
+            "2.02074 53. 393",
+            [1264, 1258, 1475, 1276],
+            &[
+                ("2.02074", [1264, 1258, 1322, 1276]),
+                ("53.", [1405, 1258, 1428, 1276]),
+                ("393", [1441, 1258, 1475, 1276]),
+            ],
+        ),
+        (
+            "2.03165 55. 564",
+            [1263, 1281, 1475, 1301],
+            &[
+                ("2.03165", [1263, 1281, 1324, 1301]),
+                ("55.", [1405, 1282, 1428, 1300]),
+                ("564", [1441, 1282, 1475, 1301]),
+            ],
+        ),
+    ]);
+    let second = document(&[(
+        "2.03165 55. 55. 564",
+        [1263, 1258, 1475, 1301],
+        &[
+            ("2.03165", [1263, 1281, 1324, 1301]),
+            ("55.", [1405, 1258, 1428, 1276]),
+            ("55.", [1405, 1282, 1428, 1300]),
+            ("564", [1441, 1282, 1475, 1301]),
+        ],
+    )]);
+    let mut merged = first;
+    merge(&mut merged, &second, false);
+    assert_eq!(printed_lines(&merged), ["2.02074 53. 55. 393", "2.03165 55. 564"]);
 }
