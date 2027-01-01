@@ -9061,8 +9061,11 @@ pub(crate) fn is_word_hyphen(character: char) -> bool {
     matches!(character, '-' | '\u{2010}' | '\u{2011}')
 }
 
-/// A hyphen that can end a wrapped line: a word hyphen, or U+00AD SOFT HYPHEN, which only
-/// ever marks a discretionary break. Dashes and the math minus are excluded.
+/// A hyphen that can end a wrapped line: a word hyphen, or U+00AD SOFT HYPHEN. Dashes and the
+/// math minus are excluded.
+///
+/// U+00AD does not prove a discretionary break: byte 0xAD of WinAnsiEncoding draws a visible
+/// hyphen and decodes to U+00AD, so a compound's own hyphen can arrive as one. ~keep
 pub(crate) fn is_wrap_hyphen(character: char) -> bool {
     is_word_hyphen(character) || character == '\u{00ad}'
 }
@@ -9103,7 +9106,7 @@ pub(crate) enum WrapHyphen {
 /// (`COVID-` / `related`), a known compound, a pair the document writes hyphenated mid-line,
 /// a word hyphen after a digit, a closing bracket or a lone letter (`24-` / `hour`,
 /// `(m − n)-` / `dimensional`, `k-` / `th`), and an all-caps word on both sides
-/// (`INTER-` / `ACTIONS`).
+/// (`INTER-` / `ACTIONS`). A soft hyphen passes the same known-compound and mid-line checks.
 pub(crate) fn classify_wrap(left: &str, right: &str, witnesses: &HyphenWitnesses) -> WrapHyphen {
     let mut left_chars = left.chars();
     let Some(hyphen) = left_chars.next_back().filter(|&c| is_wrap_hyphen(c)) else {
@@ -9113,8 +9116,9 @@ pub(crate) fn classify_wrap(left: &str, right: &str, witnesses: &HyphenWitnesses
     let stem_word = stem.rsplit(char::is_whitespace).next().unwrap_or(stem);
     let right = right.trim_start();
     let right_letters = leading_letters(right);
-    // A word hyphen joining a compound keeps its hyphen; a soft hyphen never does, and a
-    // token the hyphen also opens (a form's `-0-`) is a dash pair, not a compound. ~keep
+    // Without lexical evidence, only a word hyphen is taken for a compound's own; a soft hyphen
+    // after a digit or a lone letter is not. A token the hyphen also opens (a form's `-0-`) is a
+    // dash pair, not a compound. ~keep
     let compound = if is_word_hyphen(hyphen) && !stem_word.starts_with(is_wrap_hyphen) {
         WrapHyphen::KeepHyphen
     } else {
@@ -9142,9 +9146,7 @@ pub(crate) fn classify_wrap(left: &str, right: &str, witnesses: &HyphenWitnesses
         return compound;
     }
     let right_word = right.split_whitespace().next().unwrap_or("");
-    if !last_letter.is_lowercase()
-        || (is_word_hyphen(hyphen) && should_preserve_lexical_hyphen(stem_word, right_word, witnesses))
-    {
+    if !last_letter.is_lowercase() || should_preserve_lexical_hyphen(stem_word, right_word, witnesses) {
         WrapHyphen::KeepHyphen
     } else {
         WrapHyphen::Weld
