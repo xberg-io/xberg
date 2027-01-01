@@ -5779,6 +5779,7 @@ static TEX_MATH_GLYPH_NAMES: phf::Map<&'static str, char> = phf::phf_map! {
     "producttext" => '\u{220F}',
     "productdisplay" => '\u{220F}',
     "integraldisplay" => '\u{222B}',
+    "lscript" => '\u{2113}',
     "partial" => '\u{2202}',
     "forall" => '\u{2200}',
     "exists" => '\u{2203}',
