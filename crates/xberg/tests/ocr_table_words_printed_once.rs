@@ -153,3 +153,47 @@ fn a_page_with_a_text_layer_prints_each_word_of_its_table_once_in_automatic_mode
     }
     assert_eq!(document.tables.len(), 1, "{}", document.content);
 }
+
+#[test]
+#[ignore = "requires pinned public Federal Register page and native layout model qualification"]
+fn forced_ocr_keeps_the_borderless_table_words_out_of_prose() {
+    use sha2::{Digest, Sha256};
+    use xberg::types::ExtractionMethod;
+
+    let page = helpers::get_test_file_path("pdf/regression_pages/fr-2025-04604-nofa-p5.pdf");
+    let pdf = std::fs::read(page).expect("the pinned public page is required");
+    assert_eq!(
+        hex::encode(Sha256::digest(&pdf)),
+        "420a91c487f745d2b874d405d6140ad4f9f0597d380477f2725bf36d15ec915f"
+    );
+    let mut config = config();
+    config.ocr.as_mut().expect("the config has OCR").tesseract_config = None;
+
+    for (mode, method) in [
+        (xberg::OcrMode::Auto, ExtractionMethod::Native),
+        (xberg::OcrMode::Force, ExtractionMethod::Ocr),
+    ] {
+        config.ocr_mode = mode;
+        let document = extract_bytes_document_blocking(&pdf, "application/pdf", &config)
+            .unwrap_or_else(|_| panic!("{method:?} extraction failed"));
+        assert_eq!(document.extraction_method, Some(method));
+        let [table] = document.tables.as_slice() else {
+            panic!("{method:?} must publish one table");
+        };
+        let cell_counts = word_counts(&table.cells.iter().flatten().cloned().collect::<Vec<_>>().join(" "));
+        let (table_rows, prose): (Vec<_>, Vec<_>) = document
+            .content
+            .lines()
+            .partition(|line| line.trim_start().starts_with('|'));
+        let row_counts = word_counts(&table_rows.join("\n"));
+        let prose_counts = word_counts(&prose.join("\n"));
+        let anchors = ["Canola", "31.83", "Sesame", "16.83"];
+        let counts = |inventory: &BTreeMap<String, usize>| {
+            anchors.map(|anchor| inventory.get(anchor).copied().unwrap_or_default())
+        };
+
+        assert_eq!(counts(&cell_counts), [1; 4], "{method:?} table cell anchors");
+        assert_eq!(counts(&row_counts), [1; 4], "{method:?} rendered table anchors");
+        assert_eq!(counts(&prose_counts), [0; 4], "{method:?} duplicate prose anchors");
+    }
+}

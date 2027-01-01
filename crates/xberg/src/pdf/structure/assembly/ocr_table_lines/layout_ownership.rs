@@ -25,13 +25,45 @@ pub(super) fn printed_lines(
     let lines = paragraphs
         .iter()
         .fold(0usize, |total, paragraph| total.saturating_add(paragraph.lines.len()));
-    if source_entries == 0 || !within_work_limit(lines, tables.len(), source_entries) {
+    let within_budget = within_work_limit(lines, tables.len(), source_entries);
+    let proof = std::env::var_os("XBERG_PROOF_5993_OWNERSHIP").is_some();
+    #[allow(clippy::print_stderr)]
+    if proof {
+        eprintln!(
+            "proof5993 stage=layout_budget lines={lines} source_entries={source_entries} within_budget={within_budget}"
+        );
+    }
+    if source_entries == 0 || !within_budget {
         return HashMap::new();
+    }
+    #[allow(clippy::print_stderr)]
+    if proof {
+        for (index, (table, _)) in tables.iter().enumerate() {
+            let Some(rows) = table.ocr_read.layout_words() else {
+                continue;
+            };
+            eprintln!(
+                "proof5993 stage=layout_source table={index} rows={} occurrences={}",
+                rows.len(),
+                rows.iter().map(Vec::len).sum::<usize>(),
+            );
+        }
     }
     let mut candidates = Vec::new();
     let mut body_occurrences = HashMap::<SourceWord, usize>::new();
     for (paragraph_index, (paragraph, texts)) in paragraphs.iter().zip(texts).enumerate() {
         for (line_index, (line, text)) in paragraph.lines.iter().zip(texts).enumerate() {
+            let anchors = if proof {
+                super::super::proof_5993_anchor_bits(text)
+            } else {
+                0
+            };
+            #[allow(clippy::print_stderr)]
+            let trace = |reason: &str| {
+                if anchors != 0 {
+                    eprintln!("proof5993 stage=layout_line anchors={anchors} line={line_index} reason={reason}");
+                }
+            };
             if line.baseline_y.is_none()
                 || !line_is_horizontal(line)
                 || line.segments.iter().any(|segment| {
@@ -43,9 +75,11 @@ pub(super) fn printed_lines(
                         || segment.height <= 0.0
                 })
             {
+                trace("line_geometry");
                 continue;
             }
             let Some(rect) = positioned_line_rect(line) else {
+                trace("line_rectangle");
                 continue;
             };
             let mut owners = tables
@@ -53,12 +87,15 @@ pub(super) fn printed_lines(
                 .enumerate()
                 .filter(|(_, (table, _))| table.bounding_box.is_some_and(|bounds| contains(bounds, rect)));
             let (Some((table_index, (table, _))), None) = (owners.next(), owners.next()) else {
+                trace("unique_containing_table");
                 continue;
             };
             let Some(rows) = table.ocr_read.layout_words() else {
+                trace("no_layout_word_receipt");
                 continue;
             };
             let Some(words) = matching_source_words(rows, rect, text) else {
+                trace("no_single_exact_source_row");
                 continue;
             };
             let matched: Vec<_> = words.iter().map(|&(row, word)| (table_index, row, word)).collect();
@@ -70,7 +107,10 @@ pub(super) fn printed_lines(
                 && words_follow_segments(rows, &words, line)
                 && !overlaps_other_table(rows, &words, tables, table_index)
             {
+                trace("line_candidate");
                 candidates.push((line_index, table_index, matched));
+            } else {
+                trace("fixed_segment_or_overlap");
             }
         }
     }

@@ -1592,6 +1592,18 @@ fn turned_insertion_slot(paragraphs: &[(usize, &PdfParagraph)], top: f32, degree
         .unwrap_or(paragraphs.len())
 }
 
+pub(crate) fn proof_5993_anchor_bits(text: &str) -> u8 {
+    text.split_whitespace().fold(0, |bits, word| {
+        bits | match word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.') {
+            "Canola" => 1,
+            "31.83" => 2,
+            "Sesame" => 4,
+            "16.83" => 8,
+            _ => 0,
+        }
+    })
+}
+
 /// Push paragraph elements in their established reading order, with tables interleaved.
 ///
 /// Returns the element and structural-transition positions for every non-caption
@@ -1646,6 +1658,34 @@ fn assemble_page_elements_with_tables(
             )
         })
         .flatten();
+    #[allow(clippy::print_stderr)]
+    if std::env::var_os("XBERG_PROOF_5993_OWNERSHIP").is_some() {
+        let layout_owners = table_token_counts
+            .iter()
+            .filter(|(table, _)| table.ocr_read.layout_words().is_some())
+            .count();
+        eprintln!(
+            "proof5993 stage=assembly page={} paragraphs={} tables={} layout_owners={layout_owners} turned={}",
+            page.unwrap_or_default(),
+            paragraphs.len(),
+            table_token_counts.len(),
+            turned.is_some(),
+        );
+        for (index, paragraph) in paragraphs.iter().enumerate() {
+            let anchors = proof_5993_anchor_bits(&paragraph_effective_text(paragraph, hyphen_witnesses));
+            if anchors != 0 {
+                eprintln!(
+                    "proof5993 stage=paragraph anchors={anchors} lines={} whole_claim={} deferred_claim={} layout_claim={}",
+                    paragraph.lines.len(),
+                    printed_by_tables.contains(&index),
+                    without_lines.contains(&index),
+                    without_table_lines
+                        .as_ref()
+                        .is_some_and(|result| result.layout_owners.contains_key(&index)),
+                );
+            }
+        }
+    }
     let asked_tables: Vec<Vec<Vec<String>>> = table_token_counts
         .iter()
         .filter(|(table, _)| table.ocr_read.backend_read().is_some())

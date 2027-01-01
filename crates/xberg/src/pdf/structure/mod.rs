@@ -5,6 +5,8 @@
 
 pub(crate) mod adapters;
 mod assembly;
+#[cfg(feature = "pdf")]
+pub(crate) use assembly::proof_5993_anchor_bits;
 mod classify;
 pub(crate) mod constants;
 mod display_math;
