@@ -801,6 +801,66 @@ fn a_picture_of_a_part_of_the_page_counts_only_when_an_ocr_block_turns_the_pictu
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
+fn archive_member_override_does_not_change_partial_picture_page_admission() {
+    let content = format!(
+        "{}q 489.6 0 0 633.6 0 0 cm /Im0 Do Q\n",
+        text_at(550, "Native body text remains available from the text layer.")
+    );
+    let page = page_with_xobjects("0 0 612 792", &content, &[("Im0", hex_scan(8))]);
+
+    let configured_on = ocr_config();
+    assert!(only_page_wide_pictures_count(&configured_on));
+    assert!(!added_page(
+        &page,
+        0,
+        usize::MAX,
+        0,
+        only_page_wide_pictures_count(&configured_on)
+    ));
+
+    let mut member_off = configured_on.clone();
+    member_off.runtime.archive_member_image_ocr_override = Some(false);
+    assert!(!member_off.runs_ocr_on_embedded_images());
+    assert!(only_page_wide_pictures_count(&member_off));
+    assert!(!added_page(
+        &page,
+        0,
+        usize::MAX,
+        0,
+        only_page_wide_pictures_count(&member_off)
+    ));
+
+    let configured_off = ExtractionConfig {
+        images: Some(crate::core::config::ImageExtractionConfig {
+            run_ocr_on_images: false,
+            ..Default::default()
+        }),
+        ..ocr_config()
+    };
+    assert!(!only_page_wide_pictures_count(&configured_off));
+    assert!(added_page(
+        &page,
+        0,
+        usize::MAX,
+        0,
+        only_page_wide_pictures_count(&configured_off)
+    ));
+
+    let mut member_on = configured_off;
+    member_on.runtime.archive_member_image_ocr_override = Some(true);
+    assert!(member_on.runs_ocr_on_embedded_images());
+    assert!(!only_page_wide_pictures_count(&member_on));
+    assert!(added_page(
+        &page,
+        0,
+        usize::MAX,
+        0,
+        only_page_wide_pictures_count(&member_on)
+    ));
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[test]
 fn drawn_letters_beside_a_picture_that_is_read_still_count() {
     let page = picture_over(0.5, &hollow_boxes(6, 10, 8, 8));
     assert!(added_page(&page, 0, usize::MAX, 0, true));

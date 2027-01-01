@@ -948,3 +948,29 @@ fn html_output_with_a_css_file_has_no_fingerprint() {
     assert!(styled(OutputFormat::Plain, css_file()));
     assert!(styled(OutputFormat::Html, inline_css));
 }
+
+#[test]
+fn archive_image_ocr_rules_and_nested_fallback_affect_fingerprints() {
+    use crate::core::config::ImageExtractionConfig;
+    use std::collections::HashMap;
+
+    let mut config = ExtractionConfig {
+        images: Some(ImageExtractionConfig {
+            archive_member_image_ocr: HashMap::from([("application/pdf".to_string(), false)]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let original = fingerprint(&config, "application/zip");
+    config
+        .images
+        .as_mut()
+        .unwrap()
+        .archive_member_image_ocr
+        .insert("application/pdf".to_string(), true);
+    assert_ne!(original, fingerprint(&config, "application/zip"));
+    config.runtime.archive_member_image_ocr_override = Some(false);
+    let fallback_off = fingerprint(&config, "application/zip");
+    config.runtime.archive_member_image_ocr_override = Some(true);
+    assert_ne!(fallback_off, fingerprint(&config, "application/zip"));
+}

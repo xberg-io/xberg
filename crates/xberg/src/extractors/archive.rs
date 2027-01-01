@@ -432,7 +432,25 @@ pub(crate) async fn extract_members(
         crate::core::diagnostics::push_warning(&mut processing_warnings, ARCHIVE_WARNING_SOURCE, message);
     }
 
-    if config.max_archive_depth > current_depth {
+    let image_ocr_rules = config
+        .images
+        .as_ref()
+        .map(|images| {
+            crate::core::config::extraction::normalize_archive_image_ocr_rules(&images.archive_member_image_ocr)
+        })
+        .transpose();
+    if let Err(error) = &image_ocr_rules {
+        crate::core::diagnostics::push_warning(
+            &mut processing_warnings,
+            ARCHIVE_WARNING_SOURCE,
+            format!("Cannot apply archive image OCR rules: {error}"),
+        );
+    }
+
+    if config.max_archive_depth > current_depth
+        && let Ok(image_ocr_rules) = image_ocr_rules
+    {
+        let image_ocr_rules = image_ocr_rules.unwrap_or_default();
         // Path order, not hash order: once the shared budget runs out, which entries were
         // extracted must not change from run to run.
         // Owned bytes are freed once their child is extracted; a text-only member is borrowed from `text_contents`.
@@ -478,13 +496,28 @@ pub(crate) async fn extract_members(
                 continue;
             };
 
+            let image_ocr = if image_ocr_rules.is_empty() {
+                None
+            } else {
+                crate::core::config::extraction::canonical_archive_image_ocr_mime(&file_mime)
+                    .ok()
+                    .and_then(|mime| image_ocr_rules.get(&mime).copied())
+            };
+            let mut overridden_config = None;
+            if let Some(enabled) = image_ocr {
+                let mut member_config = child_config.clone();
+                member_config.runtime.archive_member_image_ocr_override = Some(enabled);
+                overridden_config = Some(member_config);
+            }
+            let member_config = overridden_config.as_ref().unwrap_or(&child_config);
+
             // Boxed: this is the recursive arm (build_archive_doc -> extract_bytes ->
             // build_archive_doc), so an unboxed child future is stored inline in this
             // one and every nesting level adds its whole size to the stack frame. A
             // single nested ZIP was already enough to overflow the stack in a debug
             // build. Heap-allocating the child keeps the per-level stack cost constant,
             // matching how every other recursive await in core::extractor is written.
-            match Box::pin(crate::core::extractor::extract_bytes(&bytes, &file_mime, &child_config)).await {
+            match Box::pin(crate::core::extractor::extract_bytes(&bytes, &file_mime, member_config)).await {
                 Ok(result) => {
                     if let Err(error) = budget.charge_child_output(result.content.len()) {
                         let message = format!(
