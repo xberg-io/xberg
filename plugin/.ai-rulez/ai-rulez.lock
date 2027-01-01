@@ -5,7 +5,7 @@ version = 1
 ai_rulez_version = '5.21.0'
 scope = 'all'
 outputs_pinned = true
-tree = 'sha256:a73c8925579d978de96abfede9610b02df62abb32f0a32f7ae5830ca96b4ea30'
+tree = 'sha256:a34ffe9e32dfb03dce54c2f190d9de6f5927bc13e16f8c879e93ff5e93498654'
 
 [[item]]
 kind = 'command'
@@ -23,7 +23,7 @@ digest = 'sha256:e77bd4cb46a4ce1ad85196c7756dc39f76c1bf463c2e54af651db5fbfb3ab40
 kind = 'skill'
 id = 'xberg'
 path = 'skills/xberg'
-digest = 'sha256:00524619219e171af0adba6c895b1c0fc7fc956e5bf6e684e32ca7b5160a9103'
+digest = 'sha256:d900b656681fe77db99c07bfba638f4bbb653481aa2d98f5c4ee1172833710f3'
 
 [[item]]
 kind = 'skill'

@@ -31,6 +31,8 @@ mod paragraph_filtering;
 mod primary_tables;
 #[path = "pages/selected_read_frame.rs"]
 mod selected_read_frame;
+#[path = "pages/structured_page_snapshot.rs"]
+mod structured_page_snapshot;
 #[cfg(not(feature = "layout-detection"))]
 #[path = "pages/unclassified_paragraphs.rs"]
 mod unclassified_paragraphs;
@@ -484,46 +486,21 @@ impl PageOcrContext<'_> {
                 reads.band_redrawn_rows.insert(document_page_number, rows);
             }
         }
-        let has_ocr_structure = crate::extraction::derive::has_ocr_structure(&ocr_result);
         let page_read_frame = page_read_dimensions(&ocr_result);
-        if let Some(document) = ocr_result.ocr_internal_document.as_mut().filter(|_| has_ocr_structure) {
-            let (width, height) = page_read_frame.unwrap_or((encoded_batch[offset].2, encoded_batch[offset].3));
-            let outcome =
-                super::document::filter_structured_ocr_page_by_page_margins(document, height as f32, page_margins);
-            if outcome.removed {
-                ocr_result.content = crate::rendering::render_plain(document);
-            }
-            if outcome.missing_geometry {
-                crate::core::diagnostics::push_warning_deduped(
-                    &mut margin_filter_warnings,
-                    ocr_margin_filter_capability_warning(),
-                );
-            }
-            let mut document = document.clone();
-            use super::document::PublicOcrOutputFrame;
-            let frame = if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
-                PublicOcrOutputFrame::PdfPage {
-                    raster: (width, height),
-                    page_box: PageBoxPt::from_pdf(pdf, page_idx),
-                }
-            } else if xobject_document.is_some() {
-                // ~keep A detached stage has no PDF bytes/lazy render state, but its
-                // explicit PDF owner still requires the canonical bottom-left
-                // raster frame. build_pipeline_ocr_page_document scales it once.
-                PublicOcrOutputFrame::PdfRaster {
-                    processed: (width, height),
-                    raster: (encoded_batch[offset].2, encoded_batch[offset].3),
-                }
-            } else if let Some(points) = layout_page_points {
-                PublicOcrOutputFrame::PdfPage {
-                    raster: (width, height),
-                    page_box: PageBoxPt::from_size(points),
-                }
-            } else {
-                PublicOcrOutputFrame::ImagePixels
-            };
-            super::document::place_public_ocr_bboxes(&mut document, frame);
-            super::document::normalize_mixed_ocr_document_page(&mut document, document_page_number);
+        if let Some(document) = structured_page_snapshot::from_selected_read(
+            &mut ocr_result,
+            structured_page_snapshot::SnapshotFrame {
+                processed_raster: page_read_frame,
+                render_raster: (encoded_batch[offset].2, encoded_batch[offset].3),
+                native_render: lazy_pdf_render_state.as_ref(),
+                page_idx,
+                has_xobject_document: xobject_document.is_some(),
+                layout_page_points,
+            },
+            page_margins,
+            document_page_number,
+            &mut margin_filter_warnings,
+        ) {
             public_ocr_pages.insert(document_page_number, document);
         }
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
