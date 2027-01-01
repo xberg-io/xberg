@@ -1,59 +1,155 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  paddle-detector-memory-pattern:
+    name: 'Compare the USGS report and the scale-positive #4259 photo'
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6090-retry-size-attribution' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      HF_HUB_OFFLINE: "1"
+      XBERG_PROOF_FEATURES: ocr,paddle-ocr,ort-dynamic
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact product revision and proof-only change
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=7a8732e12b971f207b285aab334f07e61f6ceab7
+          test "$(git rev-parse "$product^{tree}")" = 269ae78ea3454fb0a2380c6f02063de67541d94c
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $product"
+          expected=$(printf '%s\n' \
+            .github/workflows/ci-rust.yaml \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/stages.rs \
+            scripts/ci/probe-6090-retry-size.py)
+          test "$(git diff --name-only "$product" HEAD)" = "$expected"
+          test "$(git rev-parse "$product:test_documents")" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          git diff --quiet HEAD
+          test "$(uname -m)" = x86_64
+          test -x /usr/bin/time
+          printf 'CARGO_TARGET_DIR=%s/xberg-6090-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: paddle-memory-6090
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Stage the public report and pinned English model
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/xberg-6090-inputs/tessdata"
+          cd "$RUNNER_TEMP/xberg-6090-inputs"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://pubs.usgs.gov/circ/1953/0241/report.pdf --output report.pdf
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output tessdata/eng.traineddata
+          sha256sum --check <<'PINNED'
+          d374cdf6d8624d0a668c5fae809d7cb73f26c7111792ce0b49bca4dc5e5588a8  report.pdf
+          7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  tessdata/eng.traineddata
+          PINNED
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          verify-linux-archive: "true"
+          dest-dir: ort-libs
+          use-cache: "false"
+
+      - uses: ./.github/actions/setup-paddle-ocr-models
+        env:
+          HF_HUB_OFFLINE: "0"
+        with:
+          models: cls,doc-ori
+
+      - name: Stage and verify the stock PP-OCRv6 small model
+        env:
+          HF_HUB_OFFLINE: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision=bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8
+          snapshot="$HF_HUB_CACHE/models--xberg-io--paddleocr-onnx-models/snapshots/$revision"
+          while read -r checksum artifact; do
+            path=$(hf download xberg-io/paddleocr-onnx-models "$artifact" \
+              --revision "$revision" --cache-dir "$HF_HUB_CACHE" --quiet)
+            test "$(realpath "$path")" = "$(realpath "$snapshot/$artifact")"
+            printf '%s  %s\n' "$checksum" "$path" | sha256sum --check --status
+            echo "Verified $artifact in snapshot $revision"
+          done <<'PINNED'
+          b1a4f07289eda88d29239890b94ea2f9e29f5635a33ff6e165bb1b27dcea25fc  v6/det/small/model.onnx
+          0cc734c53747ea66968d286f6e6597fc1c91df121964ab4be5085c156fcac892  v6/rec/small/model.onnx
+          b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  v6/rec/small/dict.txt
+          PINNED
+
+      - name: Build the release CLI and verify the feature graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--locked -p xberg-cli --no-default-features --features "$XBERG_PROOF_FEATURES")
+          cargo tree "${args[@]}" -e features -i xberg-paddle-ocr > "$RUNNER_TEMP/paddle-features.txt"
+          cargo tree "${args[@]}" -e features -i ort > "$RUNNER_TEMP/ort-features.txt"
+          cargo tree "${args[@]}" -e features -i xberg-tesseract > "$RUNNER_TEMP/tesseract-features.txt"
+          grep -qF 'xberg-paddle-ocr feature "ort"' "$RUNNER_TEMP/paddle-features.txt"
+          grep -qF 'ort feature "load-dynamic"' "$RUNNER_TEMP/ort-features.txt"
+          test -s "$RUNNER_TEMP/tesseract-features.txt"
+          test -s "$ORT_DYLIB_PATH"
+          cargo build --release "${args[@]}" --bin xberg
+          printf 'product=%s profile=release features=%s ort=1.32.0 provider=cpu logical_cpus=%s\n' \
+            "$(git rev-parse HEAD^)" "$XBERG_PROOF_FEATURES" "$(nproc)"
+          awk '/^MemTotal:/ {print "host_mem_kib=" $2}' /proc/meminfo
+          sha256sum "$CARGO_TARGET_DIR/release/xberg" "$ORT_DYLIB_PATH"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: |
+            corpus.lock.json
+            ground_truth/structured/evalmatch/checks.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: images/evalmatch_danfe_brazil_nfe_photo.jpg
+
+      - name: Verify the exact photo and compare both caps on both inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          export XBERG_OCR_MODEL_CACHE_DIR="$HF_HUB_CACHE"
+          ort_dir="$(dirname "$ORT_DYLIB_PATH")"
+          export LD_LIBRARY_PATH="$ort_dir:${LD_LIBRARY_PATH:-}"
+          python3 scripts/ci/probe-6090-retry-size.py \
+            --cli "$CARGO_TARGET_DIR/release/xberg" \
+            --report "$RUNNER_TEMP/xberg-6090-inputs/report.pdf" \
+            --photo test_documents/images/evalmatch_danfe_brazil_nfe_photo.jpg \
+            --checks test_documents/ground_truth/structured/evalmatch/checks.json \
+            --tessdata "$RUNNER_TEMP/xberg-6090-inputs/tessdata"

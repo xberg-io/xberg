@@ -343,9 +343,16 @@ fn select_pipeline_stage<'a>(
             "Pipeline: deferring a suspected-noise or empty standalone image read to the later VLM stage"
         );
     }
-    if (score >= pipeline.quality_thresholds.pipeline_min_quality && !defer_standalone_read)
-        || (skip_automatic_paddle && !sparse_trial)
-    {
+    let above_quality_floor = score >= pipeline.quality_thresholds.pipeline_min_quality;
+    let accepts_stage = (above_quality_floor && !defer_standalone_read) || (skip_automatic_paddle && !sparse_trial);
+    if automatic_paddle && std::env::var_os("XBERG_PROOF_6090_RETRY_ATTRIBUTION").is_some() {
+        let tesseract = crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::TESSERACT);
+        eprintln!(
+            "proof6090 retry page={} tesseract={tesseract} above_quality_floor={above_quality_floor} blank_skip={skip_automatic_paddle} deferred={defer_standalone_read} accepted={accepts_stage}",
+            inputs.page_index_offset + 1
+        );
+    }
+    if accepts_stage {
         let (text, stage_page_texts, stage_doc) = with_run_layers_first(
             run_layers.take(),
             RunLayerSources {
