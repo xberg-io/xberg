@@ -256,6 +256,15 @@ async fn the_second_engine_read_is_printed_only_when_it_scores_higher() {
     assert_eq!(higher.trim(), PADDLE_READ);
 }
 
+#[tokio::test]
+async fn an_equal_score_keeps_the_first_read() {
+    // The words of `FIRST_READ` with two of them in each other's place. ~keep
+    const SAME_SCORE: &str = "The lake runs past the old mill and into the river below the town where the \
+farmers wait for the fields to dry each spring before the planting begins again";
+    let (text, _) = read_page(engines(FIRST_READ, 40.0, true, Some(SAME_SCORE)), false).await;
+    assert_eq!(text.trim(), FIRST_READ);
+}
+
 /// A standalone picture defers a poor local read to a listed VLM stage, whatever the two scores.
 #[tokio::test]
 async fn a_listed_later_stage_is_printed_though_it_scores_lower() {
@@ -277,10 +286,9 @@ async fn a_listed_later_stage_is_printed_though_it_scores_lower() {
     assert_eq!(text.trim(), "Total");
 }
 
-/// A trial has no later stage, so a deferred trial read would be declined. A trial sets its own
-/// preprocessing, and such a read never asks for the second segmentation, also on a whole-page scan.
-/// A sparse-glyph trial reads with its own preprocessing, so it never asks for the second
-/// segmentation, and the accept step needs no exception for it.
+/// A trial has no later stage, so a deferred trial read would be declined. A sparse-glyph trial sets
+/// its own preprocessing, and such a read never asks for the second segmentation, also on a
+/// whole-page scan. The accept step thus needs no exception for a trial.
 #[cfg(paddle_ocr)]
 #[test]
 fn a_sparse_glyph_trial_asks_for_no_second_read() {

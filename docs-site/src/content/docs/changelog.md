@@ -1301,6 +1301,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **ocr:** a build without PaddleOCR repairs misread and missing words of a PDF page from the page's text layer when Tesseract reads pages one by one, as a build with PaddleOCR already did: identifiers such as `B0X92Q` keep their spelling and the page number prints (#5145).
 - **ocr:** with `source_region_recovery`, Markdown, HTML, Djot and DocTags output also takes the recovered words of a line, not only those of a heading (#5107).
 - **candle-ocr:** PaddleOCR-VL allows up to 4096 answer tokens whatever the size of the page's prompt, and the GLM-OCR default answer limit is 4096 tokens instead of 2048, so long pages are cut off less often (#5072).
+- **ocr:** a noisy scanned PDF page on which Tesseract's automatic second read finds no line of text is now also read by PaddleOCR, where it is available, under the default OCR config, and the read with the higher quality score is printed. Such a page takes longer. Before, the noise of the first read was returned (#6149).
 
 #### Document formats
 
@@ -1731,7 +1732,6 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** a hyphen at the end of a line no longer joins that line to the other column of the page.
 - **chunking:** the mark or number of a list item stays in the chunk of its text, so a chunk no longer ends in a bare `-` and takes the page of the next item (#5122).
 - **pdf:** a decimal point that a page draws after the digits around it now stands between them: `0 .0044 + 0 018.Re` reads `0.0044 + 0.018 Re`. A string that spaces its points or its digits apart with character spacing is cut around the number or the point drawn in that room, and a space read from a positioning step after a number is dropped where a point drawn later fills it (#5105).
-- **ocr:** a noisy scanned page on which Tesseract's automatic second read finds no line of text is now also read by PaddleOCR, where it is available, under the default OCR config, and the read with the higher quality score is printed. Such a page takes longer. Before, the noise of the first read was returned (#6149).
 
 ### Security
 
