@@ -32,6 +32,13 @@ fn configure_static_pdfium() {
 }
 
 fn main() {
+    if std::env::var_os("CARGO_FEATURE_TRANSLATION").is_some()
+        && std::env::var_os("CARGO_CFG_TARGET_ARCH").is_some_and(|arch| arch == "wasm32")
+    {
+        println!("cargo::error=The `translation` feature supports native targets only. Disable it for wasm32.");
+        return;
+    }
+
     link_ios_compiler_runtime();
     configure_static_pdfium();
     println!("cargo::rustc-check-cfg=cfg(coverage)");
