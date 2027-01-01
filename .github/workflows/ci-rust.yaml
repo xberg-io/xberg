@@ -1,59 +1,72 @@
-name: CI Rust
-
+name: Verify bounded OCR source-image retry
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Signed workflow overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Bounded source-image retry
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6202-bounded-renderer-retry-v3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Require exact staged source and its signed base
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          product=$(git rev-parse HEAD^)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$product" = cdd61d4123f5cb944e61d67ffbb628d62f78a089
+          test "$(git show -s --format=%P "$product")" = "77f2e089e2a4cb9b400c8362f98b574024783372 cc23ef21f925da37516b7713f6a6d1f1f9cb8ea6"
+          test "$(git rev-parse "$product^{tree}")" = 655a363a3b6538f9e36f818a07298010a35b4652
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          git switch --detach "$product"
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 6202-bounded-raster-retry
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+
+      - name: Verify the exact measured and bounded renderer controls
+        run: |
+          set -euo pipefail
+          run_one() {
+            local crate=$1 selector=$2
+            shift 2
+            local log="$RUNNER_TEMP/6202-$selector.log"
+            cargo test --locked -p "$crate" "$@" --lib "$selector" -- --test-threads=1 --color never | tee "$log"
+            grep -Fx 'running 1 test' "$log"
+            test "$(grep -Ec "^test ([a-z0-9_]+::)*${selector} \.\.\. ok$" "$log")" = 1
+            grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          }
+          for check in retry_receipt_is_available_only_for_a_measured_exceeded_budget source_budget_retry_requires_a_measured_refusal_and_resizable_dpi ocr_rgb8_bridge_retries_a_measured_source_refusal_but_keeps_an_admitted_dpi render_bridge_marks_only_a_qualified_source_image_budget_excess; do
+            run_one xberg-native-pdf "$check"
+          done
+          for check in promoted_density_is_capped_before_render_allocation zero_render_budget_is_an_error_not_an_unbounded_fallback actual_scan_render_preserves_detected_source_density_before_preprocessing; do
+            run_one xberg "$check" --no-default-features --features pdf,ocr,tokio-runtime,layout-detection,ort-dynamic
+          done
+          echo 'bounded_native_controls=4 existing_ocr_bridge_controls=3'
