@@ -164,6 +164,18 @@ fn decodes_the_default_aac_track_in_a_dual_track_quicktime_file() {
 }
 
 #[test]
+fn selects_enabled_quicktime_aac_after_the_first_pcm_track() {
+    // Same synthetic signals as the forward-order file; the 997 Hz PCM track
+    // is first but disabled, and only the second (440 Hz AAC) track is enabled
+    // for movie playback. Frequency distinguishes track selection from ordering.
+    let name = "dual-track-pcm-aac.mov";
+    let bytes = fixture(name);
+    assert_eq!(detect_mime_type_from_bytes(&bytes).unwrap(), "video/quicktime");
+    let pcm = decode_tone(name);
+    assert!(tone_share(&pcm.samples, 997.0) < 0.02);
+}
+
+#[test]
 fn rejects_partial_quicktime_and_enforces_its_input_byte_limit() {
     let bytes = fixture("silence-100ms.mov");
     let limit = bytes.len() as u64;
