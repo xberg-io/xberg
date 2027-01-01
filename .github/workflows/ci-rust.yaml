@@ -1,59 +1,288 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  second-sentence:
+    name: Historical and current algebra page order
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5818-second-sentence-order'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ALGEBRA_FIXTURE: test_documents/pdf/algebra_topology_differential_calculus_and_optimization_theory_for_computer_science_and_machine_learning_2019_math_deep.pdf
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact current product, proof, and corpus commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=5e48ee260c7869d9b263f9bcc9f851722a440ea2
+          corpus=282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = dd337cc343e37dae18d719f60a9c5031d2bc5ca5
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD:test_documents)" = "$corpus"
+          test "$(git -C test_documents rev-parse HEAD)" = "$corpus"
+          test -z "$(git status --porcelain)"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5818-second-sentence-order
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/algebra_topology_differential_calculus_and_optimization_theory_for_computer_science_and_machine_learning_2019_math_deep.pdf
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: python uv
+
+      - name: Fetch the documented historical comparison point
+        uses: actions/checkout@v7
+        with:
+          ref: 6ec19656068c2dd0e289ee70fb0204927874bfc8
+          path: .proof-5818-historical
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Bind both builds to the same pinned public page
+        shell: bash
+        run: |
+          set -euo pipefail
+          historical=.proof-5818-historical
+          test "$(git -C "$historical" rev-parse HEAD)" = 6ec19656068c2dd0e289ee70fb0204927874bfc8
+          test "$(git -C "$historical" rev-parse 'HEAD^{tree}')" = d83ae05a7c680275a552d398647dc86bec1d1ab6
+          test -z "$(git -C "$historical" status --porcelain)"
+          cmp rust-toolchain.toml "$historical/rust-toolchain.toml"
+          printf '%s  %s\n' fd3dd2ab72ab39969442736f778ffc89e279016a29ced1f9692d449aeb834877 \
+            "$ALGEBRA_FIXTURE" | sha256sum --check
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5818-order.XXXXXX")"
+          printf 'ALGEBRA_PROOF_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+          status=0
+          if command -v pdfseparate >/dev/null; then
+            echo 'proof5818 isolation=pdfseparate'
+            pdfseparate -f 1522 -l 1522 "$ALGEBRA_FIXTURE" "$dir/page-%d.pdf" \
+              > "$dir/split.log" 2>&1 || status=$?
+          else
+            echo 'proof5818 isolation=pikepdf'
+            uv run --project tools/generate_test_fixtures --frozen --no-dev python - \
+              "$ALGEBRA_FIXTURE" "$dir/page-1522.pdf" > "$dir/split.log" 2>&1 <<'PY' || status=$?
+          import sys
+          import pikepdf
+
+          with pikepdf.Pdf.open(sys.argv[1]) as source, pikepdf.Pdf.new() as target:
+              if len(source.pages) != 1962:
+                  raise SystemExit(1)
+              target.pages.append(source.pages[1521])
+              if len(target.pages) != 1:
+                  raise SystemExit(1)
+              target.save(sys.argv[2])
+          PY
+          fi
+          printf 'proof5818 isolation_exit=%s\n' "$status"
+          test "$status" -eq 0
+          test -s "$dir/page-1522.pdf"
+          sha256sum "$dir/page-1522.pdf" | awk '{print "proof5818 isolated_input_sha256=" $1}'
+
+      - name: Build exact native CLIs and capture three independent reads
+        id: reads
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$ALGEBRA_PROOF_DIR"
+          config='{"ocr_mode":{"mode":"disabled"},"enable_quality_processing":false,"pages":{"extract_pages":true,"insert_page_markers":true}}'
+          run_cli() {
+            local label="$1" file="$2" bin="$3" status=0
+            "$bin" extract "$file" --no-config-discovery --no-cache --content-format markdown \
+              --format json --config-json "$config" > "$dir/$label.json" 2> "$dir/$label.stderr" || status=$?
+            printf '%s\n' "$status" > "$dir/$label.exit"
+          }
+          for build in current historical; do
+            checkout="$GITHUB_WORKSPACE"
+            if [[ "$build" == historical ]]; then
+              checkout="$checkout/.proof-5818-historical"
+            fi
+            status=0
+            (
+              cd "$checkout"
+              CARGO_TARGET_DIR="$RUNNER_TEMP/5818-target-$build" \
+                cargo build --locked -p xberg-cli --no-default-features --features cli-base --bin xberg
+            ) > "$dir/$build.compile" 2>&1 || status=$?
+            printf 'proof5818 build=%s exit=%s\n' "$build" "$status"
+            grep -oE '^error\[E[0-9]{4}\]' "$dir/$build.compile" | sort -u || true
+            bin="$RUNNER_TEMP/5818-target-$build/debug/xberg"
+            if [[ "$status" != 0 || ! -x "$bin" ]]; then
+              continue
+            fi
+            printf '%s ' "$build"
+            sha256sum "$bin" | awk '{print "proof5818 binary_sha256=" $1}'
+            run_cli "$build-isolated" "$dir/page-1522.pdf" "$bin"
+            if [[ "$build" == current ]]; then
+              run_cli current-whole "$ALGEBRA_FIXTURE" "$bin"
+            fi
+          done
+
+      - name: Score the passage without printing corpus text
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$ALGEBRA_PROOF_DIR" <<'PY'
+          import hashlib
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          first = (
+              (1, "6b5a3ded016ab78269898c6e38d09f71e71e9311d53569f668e76378de0a798a"),
+              (2, "313a437cdc083c7cb18b18fd6d03539e1dc8537a3ed91942fd1958a23e4524ed"),
+              (3, "579bcef6f75dab5e1e0480aa8278bdeb6826c99e14d0f0e1bc09d8855db22d5c"),
+              (2, "5a377b3ebc78413a1008d87d9bfd8840d18992889eec9335953bdcc995f32a1d"),
+          )
+          # Clause order: opening, availability, compute, terms, matrix continuation,
+          # systems, find, vectors, solution. These are normalized prose phrase hashes.
+          second = (
+              (2, "f032265434446692df67bfdf269af9bf021901946387ac5b765aeed065aba59e"),
+              (3, "a65dc4dbde02e1432a7b0fcdbb7a99cd39e72581f49d446cecd9f652eb08778d"),
+              (4, "91afbd4a9033c3efb5801d8b8687eac9eeedea9d5af2f48e0dc4685cd309d6f3"),
+              (3, "7970fb3b7a816d5a35ef5263174856d017e41df143074e9fb4ccc8c6efeb39e6"),
+              (5, "a4e34fa2e8427ca3919bfb116bab29c5398c33e97b2ba94ecdd5fa5625052b47"),
+              (3, "61a8755c965aa0897af513a9cc968756bd636fae6a8b2c11df44f58a2c409bf9"),
+              (3, "c6078266eba342f2ef5654f15a09390310210108338d5a0d73e5b06b6d766cea"),
+              (1, "29a6a5e3c39862766d200557894f42fe0afed05234816b0ca9cbb59bbc1d6023"),
+              (4, "2a9fc90c38fc19eb384d2650e3528ffeb616a609ce73fbe389433c8273230965"),
+          )
+          chapter = "4c6e80223038fed6e5ff07e6380abe8c4a968047840d6c64c6f4704c4337d2d2"
+
+          def phrase_hash(tokens):
+              return hashlib.sha256(" ".join(tokens).encode()).hexdigest()
+
+          def words(text):
+              return re.findall(r"[a-z0-9]+", text.casefold())
+
+          def locations(blocks, pattern):
+              size, expected = pattern
+              return [
+                  (block, offset)
+                  for block, tokens in enumerate(blocks)
+                  for offset in range(len(tokens) - size + 1)
+                  if phrase_hash(tokens[offset : offset + size]) == expected
+              ]
+
+          def ordered(path):
+              return all(one < two for one, two in zip(path, path[1:]))
+
+          def score(label, text):
+              raw_blocks = [part for part in re.split(r"\n[ \t]*\n", text.strip()) if part.strip()]
+              blocks = [words(part) for part in raw_blocks]
+              marks = [locations(blocks, item) for item in second]
+              starts, ends = marks[0], marks[-1]
+              bounds = (starts[0], ends[0]) if len(starts) == len(ends) == 1 else None
+              windows = [
+                  [position for position in group if bounds[0] <= position <= bounds[1]]
+                  for group in marks
+              ] if bounds else [[] for _ in marks]
+              path = [group[0] for group in windows if len(group) == 1]
+              joined = False
+              if len(path) == len(marks) and ordered(path):
+                  before, after = path[0][0], path[-1][0]
+                  joined = before == after or (
+                      after == before + 1
+                      and all(item[0] == before for item in path[:5])
+                      and all(item[0] == after for item in path[5:])
+                  )
+
+              first_locations = [locations(blocks, item) for item in first]
+              first_block = first_locations[1][0][0] if len(first_locations[1]) == 1 else -1
+              first_scoped = [[position for position in group if position[0] == first_block] for group in first_locations]
+              first_path = [group[0] for group in first_scoped if len(group) == 1]
+              header = [index for index, block in enumerate(blocks) if phrase_hash(block) == chapter]
+              number = [
+                  index
+                  for index, part in enumerate(raw_blocks)
+                  if re.fullmatch(r"(?:#{1,6}[ \t]+)?1522(?:[ \t]+#*)?", part.strip())
+              ]
+              separation = len(header) == len(number) == 1 and 0 <= number[0] < header[0] < first_block
+              opener = len(first_path) == len(first) and ordered(first_path) and separation
+              tail_early = bool(bounds and any(
+                  len(marks[index]) == 1 and bounds[1] < marks[index][0] for index in (2, 5, 6)
+              ))
+              positions = ",".join(
+                  f"{group[0][0]}:{group[0][1]}" if len(group) == 1 else "unknown" for group in marks
+              )
+              print(f"proof5818 route={label} blocks={len(blocks)} first={int(opener)} "
+                    f"number_separated={int(separation)} second={int(joined)} tail_early={int(tail_early)} "
+                    f"hits={','.join(str(len(group)) for group in marks)} positions={positions}")
+              critical = (0, 1, 2, 3, 5, 6, 7, 8)
+              return all(marks[index] for index in critical), opener, joined
+
+          receipts = {}
+          for label in ("historical-isolated", "current-isolated", "current-whole"):
+              exit_path = directory / f"{label}.exit"
+              if not exit_path.is_file():
+                  print(f"proof5818 route={label} executed=0")
+                  continue
+              status = int(exit_path.read_text())
+              if status:
+                  print(f"proof5818 route={label} executed=1 cli_exit={status}")
+                  continue
+              try:
+                  doc = json.loads((directory / f"{label}.json").read_bytes())["result"]
+                  pages, text = doc["pages"], doc["content"]
+                  if doc["extraction_method"] != "native":
+                      raise ValueError
+                  if label == "current-whole":
+                      if len(pages) != 1962 or pages[1521]["page_number"] != 1522:
+                          raise ValueError
+                      start, end = "<!-- PAGE 1522 -->", "<!-- PAGE 1523 -->"
+                      if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
+                          raise ValueError
+                      text = text.partition(start)[2].partition(end)[0]
+                  else:
+                      if len(pages) != 1 or pages[0]["page_number"] != 1:
+                          raise ValueError
+                      marker = "<!-- PAGE 1 -->"
+                      if text.count(marker) > 1:
+                          raise ValueError
+                      if marker in text:
+                          text = text.partition(marker)[2]
+              except (OSError, KeyError, TypeError, ValueError, IndexError):
+                  print(f"proof5818 route={label} native_page_receipt=0")
+                  continue
+              receipts[label] = score(label, text)
+          print(f"proof5818 routes={len(receipts)} anchored={sum(row[0] for row in receipts.values())}")
+          if len(receipts) != 3 or not all(row[0] for row in receipts.values()):
+              raise SystemExit("three real native page reads and their critical witnesses are required")
+          current = [receipts[label] for label in ("current-isolated", "current-whole")]
+          if not all(opener and passage for _, opener, passage in current):
+              raise SystemExit("current native page ordering did not satisfy both passage and header controls")
+          PY
+
+      - name: Remove runner-local document output
+        if: always() && env.ALGEBRA_PROOF_DIR != ''
+        shell: bash
+        run: |
+          case "$ALGEBRA_PROOF_DIR" in
+            "$RUNNER_TEMP"/5818-order.*) rm -rf -- "$ALGEBRA_PROOF_DIR" ;;
+            *) exit 1 ;;
+          esac
