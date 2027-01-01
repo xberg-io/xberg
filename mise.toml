@@ -167,6 +167,7 @@ run = [
   "python3 -m unittest scripts/ci/rust/test_feature_matrix.py",
   "python3 -m unittest scripts/ci/rust/test_feature_test_legs.py",
   "python3 -m unittest scripts/ci/rust/test_acceleration_feature_receipts.py",
+  "uv run --frozen --only-dev python -m pytest -q scripts/ci/rust/test_verify_test_target_receipts.py",
   "python3 -m unittest scripts/ci/rust/test_khmer_number_recovery_task.py",
   "uv run --no-project --with PyYAML==6.0.3 python -m unittest scripts/ci/rust/test_candle_model_pins.py",
   "uv run --frozen --only-dev python -m pytest -q scripts/test_sync_integration_versions.py",

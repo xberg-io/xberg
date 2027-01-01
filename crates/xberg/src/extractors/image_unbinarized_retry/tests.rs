@@ -223,17 +223,13 @@ fn a_new_line_keeps_unique_words_that_overlap_an_existing_word_box() {
     assert_eq!(words, ["merged", "unique", "wide"]);
 }
 
-#[tokio::test]
-async fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
-    let primary = with_raster_frame(
-        document(&[(
-            "alpha alpha",
-            [100, 100, 400, 140],
-            &[("alpha", [100, 100, 200, 140]), ("alpha", [220, 100, 360, 140])],
-        )]),
-        1000,
-        500,
+fn framed_scale_reads() -> (ExtractedDocument, ExtractedDocument) {
+    let primary_line: LineSpec<'_> = (
+        "alpha alpha",
+        [100, 100, 400, 140],
+        &[("alpha", [100, 100, 200, 140]), ("alpha", [220, 100, 360, 140])],
     );
+    let primary = with_word_lines(document(&[primary_line]), &[primary_line]);
     let candidate = with_raster_frame(
         document(&[(
             "alpha alpha bravo",
@@ -247,6 +243,12 @@ async fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
         200,
         100,
     );
+    (primary, candidate)
+}
+
+#[tokio::test]
+async fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
+    let (primary, candidate) = framed_scale_reads();
     let mut legacy = primary.clone();
     assert!(merge(&mut legacy, &candidate, false));
     let candidate = with_raster_frame(candidate, 1000, 500);
@@ -281,6 +283,74 @@ async fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
             height: 40,
         }
     );
+}
+
+async fn check_native_frame_with_conflicting_metadata(native_primary: bool) {
+    let (mut primary, mut candidate) = framed_scale_reads();
+    let wrapper_size = if native_primary {
+        primary = with_raster_frame(primary, 200, 100);
+        primary.ocr_read_receipt = Some(OcrReadReceipt {
+            processed_size: Some((1000, 500)),
+            ..Default::default()
+        });
+        (200, 100)
+    } else {
+        candidate = with_raster_frame(candidate, 1000, 500);
+        candidate.ocr_read_receipt = Some(OcrReadReceipt {
+            processed_size: Some((200, 100)),
+            ..Default::default()
+        });
+        (1000, 500)
+    };
+    let public_metadata = primary.metadata.additional.clone();
+    let primary_receipt = primary.ocr_read_receipt;
+    let read = OcrPageRead {
+        document: candidate,
+        processed_size: Some(wrapper_size),
+        psm: None,
+    };
+    let selected = reread_if_eligible(None, Some(OcrConfig::default()), primary, |_| async { Ok(read) })
+        .await
+        .expect("the reread returns the selected document");
+
+    assert_eq!(
+        selected.content, "alpha alpha bravo",
+        "native primary: {native_primary}"
+    );
+    assert_eq!(selected.metadata.additional, public_metadata);
+    assert_eq!(selected.ocr_read_receipt, primary_receipt);
+    let bravo = selected
+        .ocr_elements
+        .iter()
+        .find(|element| element.level == OcrElementLevel::Word && element.text == "bravo")
+        .expect("the missing word is emitted");
+    assert_eq!(bravo.geometry, word("bravo", [370, 100, 400, 140]).geometry);
+    let lines = word_lines_of(&selected);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].len(), 3);
+    assert_eq!(lines[0][2], word_box("bravo", [370, 100, 400, 140]));
+}
+
+#[tokio::test]
+async fn the_selected_native_primary_frame_wins_over_public_dimensions() {
+    check_native_frame_with_conflicting_metadata(true).await;
+}
+
+#[tokio::test]
+async fn the_native_reread_frame_wins_over_wrapper_and_public_dimensions() {
+    check_native_frame_with_conflicting_metadata(false).await;
+}
+
+#[test]
+fn a_native_read_without_a_usable_frame_does_not_inherit_public_dimensions() {
+    for processed_size in [None, Some((200, 0))] {
+        let mut read = with_raster_frame(ExtractedDocument::default(), 1000, 500);
+        read.ocr_read_receipt = Some(OcrReadReceipt {
+            processed_size,
+            ..Default::default()
+        });
+        assert_eq!(raster_size(&read, Some((200, 100))), None);
+    }
 }
 
 #[test]

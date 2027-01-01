@@ -5,7 +5,7 @@
 	"docs": {
 		"topic": "contract",
 		"title": "find_unmarked_claims excludes cited lines and their footnote definitions",
-		"description": "find_unmarked_claims excludes cited lines and their footnote definitions",
+		"description": "find_unmarked_claims excludes cited lines and their footnote definitions. In Rust, install Xberg with `cargo add xberg --features markdown-footnotes`.",
 		"side_effects": "safe"
 	},
 	"tags": [

@@ -117,8 +117,15 @@ export RUST_MIN_STACK="${RUST_MIN_STACK:-16777216}"
 run_xberg_tests_in_chunks() {
   local features="$1"
   local chunk_size="${XBERG_TEST_CHUNK_SIZE:-40}"
-  local metadata target_dir deps build_out name stem status=0 rc=0
+  local metadata target_dir deps build_out name stem status=0 rc=0 target_metadata_file="" chunk_targets_file="" chunk_log=""
+  local receipt_json receipt_selected receipt_observed receipt_passed receipt_failed receipt_ignored receipt_measured
+  local selected_targets=0 observed_targets=0 integration_passed=0 integration_failed=0 integration_ignored=0 integration_measured=0
+  local require_target_receipts=0
   local -a tests=() chunk=() args=()
+
+  if [ "${XBERG_REQUIRE_TEST_TARGET_RECEIPTS:-0}" = "1" ] && has_phase integration; then
+    require_target_receipts=1
+  fi
 
   metadata="$(cargo metadata --no-deps --format-version 1)" || return 90
   target_dir="$(printf '%s' "$metadata" | jq -r '.target_directory')"
@@ -150,8 +157,27 @@ run_xberg_tests_in_chunks() {
     fi
     tests=("${slice[@]}")
     echo "xberg integration-test targets in shard $XBERG_TEST_SHARD: ${#tests[@]}"
+    selected_targets="${#tests[@]}"
   else
     tests=()
+  fi
+
+  if [ "$require_target_receipts" -eq 1 ]; then
+    target_metadata_file="$(mktemp)" || return 90
+    chunk_targets_file="$(mktemp)" || {
+      rm -f "$target_metadata_file"; return 90
+    }
+    chunk_log="$(mktemp)" || {
+      rm -f "$target_metadata_file" "$chunk_targets_file"; return 90
+    }
+    if ! printf '%s' "$metadata" | jq -r '
+      .packages[] | select(.name == "xberg") | .manifest_path as $manifest |
+      .targets[] | select(.kind | index("test")) | [.name, .src_path, $manifest] | @tsv
+    ' >"$target_metadata_file"; then
+      echo "ERROR: unable to map xberg integration targets to source paths" >&2
+      rm -f "$target_metadata_file" "$chunk_targets_file" "$chunk_log"
+      return 90
+    fi
   fi
 
   prune_test_binaries() {
@@ -182,9 +208,39 @@ run_xberg_tests_in_chunks() {
     chunk=("${tests[@]:i:chunk_size}")
     args=()
     for name in "${chunk[@]}"; do args+=(--test "$name"); done
+    if [ "$require_target_receipts" -eq 1 ]; then
+      printf '%s\n' "${chunk[@]}" >"$chunk_targets_file"
+      : >"$chunk_log"
+    fi
     rc=0
-    RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$features" \
-      "${args[@]}" --verbose || rc=$?
+    if [ "$require_target_receipts" -eq 1 ]; then
+      RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$features" \
+        "${args[@]}" --color never 2>&1 | tee "$chunk_log" || rc=$?
+      if receipt_json="$(python3 "$SCRIPT_DIR/verify_test_target_receipts.py" \
+        --target-metadata "$target_metadata_file" --selected-targets "$chunk_targets_file" --cargo-log "$chunk_log")"; then
+        receipt_selected="$(jq -r '.selected_targets' <<<"$receipt_json")"
+        receipt_observed="$(jq -r '.observed_targets' <<<"$receipt_json")"
+        receipt_passed="$(jq -r '.passed' <<<"$receipt_json")"
+        receipt_failed="$(jq -r '.failed' <<<"$receipt_json")"
+        receipt_ignored="$(jq -r '.ignored' <<<"$receipt_json")"
+        receipt_measured="$(jq -r '.measured' <<<"$receipt_json")"
+        if [ "$receipt_selected" -ne "${#chunk[@]}" ] || [ "$receipt_observed" -ne "${#chunk[@]}" ]; then
+          echo "ERROR: shard $XBERG_TEST_SHARD receipt does not match the selected chunk" >&2
+          status=95
+        fi
+        observed_targets=$((observed_targets + receipt_observed))
+        integration_passed=$((integration_passed + receipt_passed))
+        integration_failed=$((integration_failed + receipt_failed))
+        integration_ignored=$((integration_ignored + receipt_ignored))
+        integration_measured=$((integration_measured + receipt_measured))
+        echo "xberg test target receipt in shard $XBERG_TEST_SHARD: selected=$receipt_selected observed=$receipt_observed passed=$receipt_passed failed=$receipt_failed ignored=$receipt_ignored measured=$receipt_measured"
+      else
+        status=95
+      fi
+    else
+      RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$features" \
+        "${args[@]}" --verbose || rc=$?
+    fi
     [ "$rc" -eq 0 ] || status=$rc
     if ! prune_test_binaries "${chunk[@]}" && [ "$rc" -eq 0 ]; then
       echo "ERROR: no test executables found to prune for: ${chunk[*]}" >&2
@@ -193,6 +249,20 @@ run_xberg_tests_in_chunks() {
     df -h "$target_dir" | tail -1 | sed "s/^/disk after tests $((i + 1))-$((i + ${#chunk[@]})): /"
     i=$((i + chunk_size))
   done
+  if [ "$require_target_receipts" -eq 1 ]; then
+    echo "xberg integration-test receipt in shard $XBERG_TEST_SHARD: selected=$selected_targets observed=$observed_targets passed=$integration_passed failed=$integration_failed ignored=$integration_ignored measured=$integration_measured"
+    if [ "$observed_targets" -ne "$selected_targets" ]; then
+      echo "ERROR: shard $XBERG_TEST_SHARD completed $observed_targets of $selected_targets selected integration-test targets" >&2
+      status=95
+    fi
+    # A target compiled to a zero-case harness still has a real Running/result pair. Require
+    # at least one executed case for the hosted shard as a whole, without changing local runs.
+    if [ "$((integration_passed + integration_failed + integration_measured))" -eq 0 ]; then
+      echo "ERROR: shard $XBERG_TEST_SHARD completed no integration-test cases" >&2
+      status=94
+    fi
+    rm -f "$target_metadata_file" "$chunk_targets_file" "$chunk_log"
+  fi
   return "$status"
 }
 

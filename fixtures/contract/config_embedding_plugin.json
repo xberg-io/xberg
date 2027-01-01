@@ -4,7 +4,23 @@
   "docs": {
     "topic": "contract",
     "title": "Handle a missing embedding plugin without losing chunks",
-    "description": "A missing embedding plugin produces a warning while extraction keeps the text chunks.",
+    "description": "A missing embedding plugin produces a warning while extraction keeps the text chunks. In Rust, install Xberg with `cargo add xberg --features chunking,embeddings`.",
+    "presentation": {
+      "operations": [
+        {
+          "op": "show",
+          "path": "results[0].chunks[0].content"
+        },
+        {
+          "op": "show",
+          "path": "results[0].processing_warnings[0].source"
+        },
+        {
+          "op": "show",
+          "path": "results[0].processing_warnings[0].message"
+        }
+      ]
+    },
     "side_effects": "safe"
   },
   "tags": ["contract", "config", "embeddings", "plugin"],

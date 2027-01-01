@@ -1,7 +1,10 @@
 //! Prepare render-space table detection and selected-read paragraph geometry.
 
-use super::{page_read_dimensions, scale_detection_to_dimensions, scale_detection_to_ocr_coordinates};
+use super::{
+    detached_mixed_frame, page_read_dimensions, scale_detection_to_dimensions, scale_detection_to_ocr_coordinates,
+};
 use crate::layout::DetectionResult;
+use crate::pdf::structure::types::PdfParagraph;
 use crate::types::ExtractedDocument;
 
 pub(super) struct ParagraphScale {
@@ -63,5 +66,31 @@ pub(super) fn prepare(
         points_per_pixel,
         render_detection,
         read_detection,
+    }
+}
+
+/// Paragraph geometry and the coordinate evidence published together for the page.
+pub(super) struct ParagraphPublication {
+    pub(super) paragraphs: Vec<PdfParagraph>,
+    pub(super) raster: Option<(u32, u32)>,
+    pub(super) ocr_scale: Option<(f32, f32)>,
+}
+
+/// The margin filter works in OCR pixels. Convert only after it has decided what survives,
+/// so final assembly can compare paragraph bounds to recognized tables in MediaBox points.
+pub(super) fn paragraphs_for_publication(
+    mut paragraphs: Vec<PdfParagraph>,
+    read_raster: (u32, u32),
+    paragraph_scale: Option<(f32, f32)>,
+    page_height: &mut f32,
+) -> ParagraphPublication {
+    if let Some(scale) = paragraph_scale {
+        detached_mixed_frame::scale_paragraph_geometry(&mut paragraphs, scale);
+        *page_height *= scale.1;
+    }
+    ParagraphPublication {
+        paragraphs,
+        raster: paragraph_scale.is_none().then_some(read_raster),
+        ocr_scale: paragraph_scale.map(|_| (1.0, 1.0)),
     }
 }

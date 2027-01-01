@@ -11,7 +11,7 @@
 //! - Clear code is 256, EOD code is 257
 //! - First available code is 258
 
-use crate::decoders::{StreamDecoder, check_output_cap};
+use crate::decoders::{StreamDecoder, check_output_cap, size_within_work};
 use crate::error::{Error, Result};
 
 /// LZWDecode filter implementation.
@@ -21,26 +21,7 @@ pub struct LzwDecoder;
 
 impl StreamDecoder for LzwDecoder {
     fn decode(&self, input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
-        // `/EarlyChange 1` is the default (ISO 32000-1 Table 8), and a late-change decoder can accept
-        // such a stream and return wrong bytes. The late-change attempt reads undeclared late-change
-        // streams only when the early-change one rejects them; some decode to wrong bytes instead. ~keep
-        // The expansion depends on the code-width mode, so data read in the wrong mode can cross the
-        // cap while the other mode stays inside it. A cap error stands only when both fail. ~keep
-        let cap_error = match decode_lzw_weezl(input, max_output_bytes, true, false) {
-            WeezlAttempt::Recovered(data) => return Ok(data),
-            WeezlAttempt::CapExceeded(err) => Some(err),
-            WeezlAttempt::Failed => None,
-        };
-        // After a cap error the late-change result must use the whole input: early-change data read
-        // this way tends to hit a spurious end-of-data code and would pass as a short stream. ~keep
-        match decode_lzw_weezl(input, max_output_bytes, false, cap_error.is_some()) {
-            WeezlAttempt::Recovered(data) => Ok(data),
-            WeezlAttempt::CapExceeded(err) => Err(cap_error.unwrap_or(err)),
-            WeezlAttempt::Failed => match cap_error {
-                Some(err) => Err(err),
-                None => decode_lzw_custom(input, max_output_bytes),
-            },
-        }
+        decode_attempts(input, &mut Output::up_to(max_output_bytes))
     }
 
     fn name(&self) -> &str {
@@ -48,17 +29,102 @@ impl StreamDecoder for LzwDecoder {
     }
 }
 
+/// The limit of each decode attempt, and the work that all attempts of a stream share.
+struct Output<'a> {
+    max_bytes: usize,
+    work_left: Option<&'a mut usize>,
+}
+
+impl Output<'_> {
+    fn up_to(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            work_left: None,
+        }
+    }
+
+    /// The most that an attempt may write now (`0` = unbounded). Fails when no work is left.
+    fn limit(&self) -> Result<usize> {
+        match self.work_left.as_deref() {
+            Some(&left) => size_within_work(self.max_bytes, left),
+            None => Ok(self.max_bytes),
+        }
+    }
+
+    /// The most that the next `weezl` call may write after `written` bytes of an attempt limited to `max_bytes`.
+    fn next_chunk(&self, written: usize, max_bytes: usize) -> usize {
+        // One byte past the limit tells a stream that ends at the limit from one that goes on. It needs work too. ~keep
+        let chunk = match max_bytes {
+            0 => WEEZL_CHUNK_BYTES,
+            max => WEEZL_CHUNK_BYTES.min(max.saturating_sub(written).saturating_add(1)),
+        };
+        self.work_left.as_deref().map_or(chunk, |&left| chunk.min(left))
+    }
+
+    fn charge(&mut self, bytes: usize) {
+        if let Some(left) = self.work_left.as_deref_mut() {
+            *left = left.saturating_sub(bytes);
+        }
+    }
+}
+
 /// Decodes a stream that declares `/EarlyChange 0`.
 pub(super) fn decode_late_change(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
-    match decode_lzw_weezl(input, max_output_bytes, false, false) {
+    decode_declared_late_change(input, &mut Output::up_to(max_output_bytes))
+}
+
+/// Decodes a stream and takes what each attempt writes from `work_left`. No attempt writes more than is left, and none
+/// starts when nothing is left.
+pub(super) fn decode_within_work(
+    input: &[u8],
+    max_bytes: usize,
+    declares_late_change: bool,
+    work_left: &mut usize,
+) -> Result<Vec<u8>> {
+    let mut out = Output {
+        max_bytes,
+        work_left: Some(work_left),
+    };
+    if declares_late_change {
+        decode_declared_late_change(input, &mut out)
+    } else {
+        decode_attempts(input, &mut out)
+    }
+}
+
+fn decode_declared_late_change(input: &[u8], out: &mut Output<'_>) -> Result<Vec<u8>> {
+    match decode_lzw_weezl(input, out, false, false) {
         WeezlAttempt::Recovered(data) => Ok(data),
         WeezlAttempt::CapExceeded(error) => Err(error),
-        WeezlAttempt::Failed => LzwDecoder.decode(input, max_output_bytes),
+        WeezlAttempt::Failed => decode_attempts(input, out),
+    }
+}
+
+fn decode_attempts(input: &[u8], out: &mut Output<'_>) -> Result<Vec<u8>> {
+    // `/EarlyChange 1` is the default (ISO 32000-1 Table 8), and a late-change decoder can accept
+    // such a stream and return wrong bytes. The late-change attempt reads undeclared late-change
+    // streams only when the early-change one rejects them; some decode to wrong bytes instead. ~keep
+    // The expansion depends on the code-width mode, so data read in the wrong mode can cross the
+    // cap while the other mode stays inside it. A cap error stands only when both fail. ~keep
+    let cap_error = match decode_lzw_weezl(input, out, true, false) {
+        WeezlAttempt::Recovered(data) => return Ok(data),
+        WeezlAttempt::CapExceeded(err) => Some(err),
+        WeezlAttempt::Failed => None,
+    };
+    // After a cap error the late-change result must use the whole input: early-change data read
+    // this way tends to hit a spurious end-of-data code and would pass as a short stream. ~keep
+    match decode_lzw_weezl(input, out, false, cap_error.is_some()) {
+        WeezlAttempt::Recovered(data) => Ok(data),
+        WeezlAttempt::CapExceeded(err) => Err(cap_error.unwrap_or(err)),
+        WeezlAttempt::Failed => match cap_error {
+            Some(err) => Err(err),
+            None => decode_lzw_custom(input, out),
+        },
     }
 }
 
 pub(super) fn decode_complete(input: &[u8], limit: usize, early_change: bool) -> Result<Vec<u8>> {
-    match decode_lzw_weezl(input, limit, early_change, true) {
+    match decode_lzw_weezl(input, &mut Output::up_to(limit), early_change, true) {
         WeezlAttempt::Recovered(data) => Ok(data),
         WeezlAttempt::CapExceeded(error) => Err(error),
         WeezlAttempt::Failed => Err(Error::Decode("LZWDecode: incomplete code stream".into())),
@@ -84,8 +150,13 @@ enum WeezlAttempt {
 /// chunks via `decode_bytes` rather than `Decoder::decode`'s single unbounded call so a
 /// dense LZW stream aborts mid-decode instead of materialising its full expansion before
 /// anything checks it (GH#1764).
-fn decode_lzw_weezl(input: &[u8], max_output_bytes: usize, early_change: bool, complete: bool) -> WeezlAttempt {
+fn decode_lzw_weezl(input: &[u8], out: &mut Output<'_>, early_change: bool, complete: bool) -> WeezlAttempt {
     use weezl::{BitOrder, LzwStatus, decode::Decoder as WeezlDecoder};
+
+    let max_output_bytes = match out.limit() {
+        Ok(limit) => limit,
+        Err(error) => return WeezlAttempt::CapExceeded(error),
+    };
 
     // PDF uses MSB bit order, 8-bit minimum code size ~keep
     let mut decoder = if early_change {
@@ -98,20 +169,17 @@ fn decode_lzw_weezl(input: &[u8], max_output_bytes: usize, early_change: bool, c
     let mut remaining = input;
 
     loop {
-        let chunk_len = if complete && max_output_bytes > 0 {
-            chunk
-                .len()
-                .min(max_output_bytes.saturating_sub(output.len()).saturating_add(1))
-        } else {
-            chunk.len()
-        };
+        let chunk_len = out.next_chunk(output.len(), max_output_bytes);
         let result = decoder.decode_bytes(remaining, &mut chunk[..chunk_len]);
-        output.extend_from_slice(&chunk[..result.consumed_out]);
-        remaining = &remaining[result.consumed_in..];
-
-        if let Err(err) = check_output_cap("LZWDecode", output.len(), max_output_bytes) {
+        out.charge(result.consumed_out);
+        // With no work left the call writes nothing. It still reads an end-of-data code, and stalls on data. ~keep
+        let refused = usize::from(chunk_len == 0 && matches!(result.status, Ok(LzwStatus::NoProgress)));
+        let size = output.len() + result.consumed_out + refused;
+        if let Err(err) = check_output_cap("LZWDecode", size, max_output_bytes) {
             return WeezlAttempt::CapExceeded(err);
         }
+        output.extend_from_slice(&chunk[..result.consumed_out]);
+        remaining = &remaining[result.consumed_in..];
 
         match result.status {
             Ok(LzwStatus::Done) if !complete || remaining.is_empty() => return WeezlAttempt::Recovered(output),
@@ -195,12 +263,13 @@ impl LzwTable {
 /// Custom LZW decoder for PDF (handles edge cases).
 ///
 /// This implementation follows the PDF spec exactly, including EarlyChange behavior.
-fn decode_lzw_custom(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
+fn decode_lzw_custom(input: &[u8], out: &mut Output<'_>) -> Result<Vec<u8>> {
     const CLEAR_CODE: u16 = 256;
     const EOD_CODE: u16 = 257;
     const FIRST_CODE: u16 = 258;
     const MAX_CODE_BITS: u8 = 12;
 
+    let max_output_bytes = out.limit()?;
     let mut output = Vec::new();
     let mut table = LzwTable::new();
     let mut code_bits = 9;
@@ -228,28 +297,26 @@ fn decode_lzw_custom(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
             continue;
         }
 
-        let first_byte = if code < next_code {
-            table.append_to(code, &mut output);
-            table.first[usize::from(code)]
-        } else if code == next_code && prev_code.is_some() {
-            // Special case: code == next_code
-            // String is prev_string + prev_string[0] ~keep
-            let prev = prev_code.unwrap();
-            table.append_to(prev, &mut output);
-            let first_byte = table.first[usize::from(prev)];
-            output.push(first_byte);
-            first_byte
-        } else {
-            return Err(Error::Decode(format!(
-                "Invalid LZW code: {} (next_code={}, code_bits={})",
-                code, next_code, code_bits
-            )));
+        // A code past the table stands for the string before it and the first byte of that string. ~keep
+        let (string, repeats_first) = match prev_code {
+            _ if code < next_code => (code, false),
+            Some(prev) if code == next_code => (prev, true),
+            _ => {
+                return Err(Error::Decode(format!(
+                    "Invalid LZW code: {} (next_code={}, code_bits={})",
+                    code, next_code, code_bits
+                )));
+            }
         };
-
-        // GH#1764: a table entry can be as long as the whole 4096-code table allows, so
-        // checking after every emitted code (rather than only at the end) bounds a bounded
-        // decode's overshoot to one entry's length instead of the stream's full expansion. ~keep
-        check_output_cap("LZWDecode", output.len(), max_output_bytes)?;
+        // GH#1764: checked before each string is written, so a bounded decode never passes the cap. ~keep
+        let bytes = usize::from(table.len[usize::from(string)]) + usize::from(repeats_first);
+        check_output_cap("LZWDecode", output.len() + bytes, max_output_bytes)?;
+        out.charge(bytes);
+        table.append_to(string, &mut output);
+        let first_byte = table.first[usize::from(string)];
+        if repeats_first {
+            output.push(first_byte);
+        }
 
         if let Some(prev) = prev_code
             && next_code < 4096
@@ -396,13 +463,17 @@ mod tests {
                 .encode(&data)
                 .unwrap();
             let expected = decode_lzw_reference(&compressed, 0).unwrap();
-            assert_eq!(decode_lzw_custom(&compressed, 0).unwrap(), expected, "round {round}");
+            assert_eq!(
+                decode_lzw_custom(&compressed, &mut Output::up_to(0)).unwrap(),
+                expected,
+                "round {round}"
+            );
             compared += 1;
         }
         for round in 0..200 {
             let garbage: Vec<u8> = (0..(1 + next() % 600)).map(|_| next() as u8).collect();
             let reference = decode_lzw_reference(&garbage, 1 << 20);
-            let custom = decode_lzw_custom(&garbage, 1 << 20);
+            let custom = decode_lzw_custom(&garbage, &mut Output::up_to(1 << 20));
             match (reference, custom) {
                 (Ok(a), Ok(b)) => assert_eq!(a, b, "garbage {round}"),
                 (Err(_), Err(_)) => {}
@@ -516,6 +587,95 @@ mod tests {
             data: encoded.into(),
         };
         assert_eq!(stream.decode_stream_data().unwrap(), data);
+    }
+
+    #[test]
+    fn a_decode_within_work_stops_at_the_exact_limit() {
+        let data = early_change_sample();
+        for late in [false, true] {
+            let mut encoder = if late {
+                LzwEncoder::new(BitOrder::Msb, 8)
+            } else {
+                LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
+            };
+            let encoded = encoder.encode(&data).unwrap();
+            let mut left = data.len();
+            assert_eq!(
+                decode_within_work(&encoded, 0, late, &mut left).unwrap(),
+                data,
+                "{late}"
+            );
+            assert_eq!(left, 0, "{late}");
+
+            let mut left = data.len() - 1;
+            let refused = decode_within_work(&encoded, 0, late, &mut left);
+            assert!(
+                matches!(refused, Err(Error::LimitExceeded { .. })),
+                "{late}: {refused:?}"
+            );
+            assert_eq!(left, 0, "{late}");
+        }
+    }
+
+    /// Both attempts stop one byte past the size limit, and both take what they wrote from the work.
+    #[test]
+    fn each_attempt_takes_its_output_from_the_work() {
+        let encoded = LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
+            .encode(&b"AB".repeat(5_000))
+            .unwrap();
+        let mut left = 100_000;
+        assert!(decode_within_work(&encoded, 1_000, false, &mut left).is_err());
+        assert_eq!(left, 100_000 - 2 * 1_001);
+
+        // The first attempt takes all that is left, so no other one starts. ~keep
+        let mut left = 1;
+        let refused = decode_within_work(&encoded, 1_000, false, &mut left);
+        assert!(
+            matches!(refused, Err(Error::LimitExceeded { max: 1, .. })),
+            "{refused:?}"
+        );
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn the_byte_past_the_limit_is_taken_from_the_work() {
+        let encoded = LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
+            .encode(&b"AB".repeat(5_000))
+            .unwrap();
+        for (max_bytes, work, expected_left) in [(1_000, 5_000, 3_999), (1_000, 1_000, 0), (0, 1, 0), (1, 1, 0)] {
+            let mut left = work;
+            let mut out = Output {
+                max_bytes,
+                work_left: Some(&mut left),
+            };
+            let attempt = decode_lzw_weezl(&encoded, &mut out, true, false);
+            assert!(matches!(attempt, WeezlAttempt::CapExceeded(_)), "{max_bytes} {work}");
+            assert_eq!(left, expected_left, "{max_bytes} {work}");
+        }
+
+        // The first attempt takes 1,001 bytes, and the retry gets the one byte that is left. ~keep
+        let mut left = 1_002;
+        assert!(decode_within_work(&encoded, 1_000, false, &mut left).is_err());
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn no_chunk_is_longer_than_the_work_that_is_left() {
+        for (work, written, max_bytes, expected) in [
+            (1, 0, 1, 1),
+            (0, 1, 1, 0),
+            (1, 1_000, 1_000, 1),
+            (500, 999, 1_000, 2),
+            (100_000, 0, 50_000, WEEZL_CHUNK_BYTES),
+        ] {
+            let mut left = work;
+            let out = Output {
+                max_bytes,
+                work_left: Some(&mut left),
+            };
+            assert_eq!(out.next_chunk(written, max_bytes), expected, "{work} {written}");
+        }
+        assert_eq!(Output::up_to(10).next_chunk(10, 10), 1);
     }
 
     #[test]
