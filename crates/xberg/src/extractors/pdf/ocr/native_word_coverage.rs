@@ -1,6 +1,6 @@
 use super::document::{
     LineBox, native_layer_decodes_cleanly, ocr_confirms_layer, ocr_page_has_only_plain_payload_with,
-    ocr_page_only_segments_text_with, processed_ocr_layout_dimensions, valid_ocr_layout_dimension,
+    ocr_page_only_segments_text_with, page_read_dimensions, valid_ocr_layout_dimension,
 };
 use crate::core::config::OcrQualityThresholds;
 use crate::ocr_metadata_keys::{
@@ -37,7 +37,7 @@ pub(super) fn covers_complete_native_page(
     if !is_iterator_word(first) {
         return false;
     }
-    let Some(raster) = processed_ocr_layout_dimensions(&read.metadata) else {
+    let Some(raster) = page_read_dimensions(read) else {
         return false;
     };
     let Ok(info) = pdf.get_page_info(page_index) else {
@@ -457,7 +457,7 @@ struct ReadPlacement {
 impl ReadPlacement {
     /// The placement of a read with a raster size on an unrotated, uncropped page with text lines.
     fn of(pdf: &PdfDocument, page_index: usize, read: &ExtractedDocument) -> Option<Self> {
-        let raster = processed_ocr_layout_dimensions(&read.metadata)?;
+        let raster = page_read_dimensions(read)?;
         let media = upright_media_box(pdf, page_index)?;
         let lines = pdf.extract_text_lines(page_index).ok()?;
         Some(Self { raster, media, lines })
