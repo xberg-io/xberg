@@ -70,7 +70,7 @@ pub(super) fn regroup(
 fn comparable(primary: &ExtractedDocument, retry: &ExtractedDocument) -> bool {
     supported(primary)
         && supported(retry)
-        && super::correction(retry) == super::correction(primary)
+        && super::correction(primary).is_some_and(|degrees| super::correction(retry) == Some(degrees))
         && serde_json::to_value(&primary.metadata.image_preprocessing).ok()
             == serde_json::to_value(&retry.metadata.image_preprocessing).ok()
 }

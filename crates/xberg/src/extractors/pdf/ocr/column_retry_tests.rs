@@ -1019,3 +1019,102 @@ fn an_auto_rotate_request_admits_the_column_retry_and_a_refusal_of_it_does_not()
         );
     }
 }
+
+#[tokio::test]
+async fn column_retry_refuses_unmapped_selected_rotation_in_either_read() {
+    use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
+    use crate::plugins::OcrPageRead;
+    use std::cell::Cell;
+
+    let words = source_page();
+    let cases = [
+        (OcrBackendRotation::Unmapped, OcrBackendRotation::Unturned, 0, false),
+        (OcrBackendRotation::Unturned, OcrBackendRotation::Unmapped, 1, false),
+        (OcrBackendRotation::Unturned, OcrBackendRotation::HalfTurn, 1, false),
+        (OcrBackendRotation::Unturned, OcrBackendRotation::Unturned, 1, true),
+        (OcrBackendRotation::HalfTurn, OcrBackendRotation::HalfTurn, 1, true),
+        (OcrBackendRotation::Undone, OcrBackendRotation::Unturned, 1, true),
+    ];
+    for (before, after, attempts, should_reorder) in cases {
+        // Old public metadata deliberately claims the same turn for both documents.
+        let mut baseline = turned(structured_read(11, &words, None));
+        let mut candidate = turned(structured_read(3, &column_major(&words), None));
+        let selected = |backend_rotation, psm| OcrReadReceipt {
+            backend_rotation,
+            processed_size: Some(FRAME),
+            psm: Some(psm),
+            ..Default::default()
+        };
+        baseline.ocr_read_receipt = Some(selected(before, 11));
+        candidate.ocr_read_receipt = Some(selected(after, 3));
+        let expected = if should_reorder {
+            &candidate.content
+        } else {
+            &baseline.content
+        };
+        assert_ne!(baseline.content, candidate.content);
+        let receipt = baseline.ocr_read_receipt;
+        let metadata = serde_json::to_value(&baseline.metadata).unwrap();
+        let calls = Cell::new(0);
+        let (output, order) = super::retry_order_read(
+            crate::plugins::set::default_plugin_set(),
+            baseline.clone(),
+            "tesseract",
+            None,
+            || async {
+                calls.set(calls.get() + 1);
+                Ok(OcrPageRead {
+                    document: candidate.clone(),
+                    processed_size: Some(FRAME),
+                    psm: Some(3),
+                })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(calls.get(), attempts, "selected rotation {before:?} -> {after:?}");
+        assert_eq!(&output.content, expected, "selected rotation {before:?} -> {after:?}");
+        assert!(order.is_none());
+        assert_eq!(output.ocr_read_receipt, receipt);
+        assert_eq!(serde_json::to_value(&output.metadata).unwrap(), metadata);
+    }
+}
+
+#[tokio::test]
+async fn column_rotation_keeps_explicit_legacy_fallback_for_unrecorded_receipts() {
+    use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
+    use crate::plugins::OcrPageRead;
+
+    let words = source_page();
+    let primary = turned(structured_read(11, &words, None));
+    let witness = structured_read(3, &column_major(&words), None);
+    let mut turned_witness = turned(witness.clone());
+    turned_witness.ocr_read_receipt = Some(OcrReadReceipt {
+        backend_rotation: OcrBackendRotation::Unrecorded,
+        processed_size: Some(FRAME),
+        psm: Some(3),
+        ..Default::default()
+    });
+    let upright = structured_read(11, &words, None);
+    let unchanged = upright.content.clone();
+    for (baseline, expected) in [(primary, &witness.content), (upright, &unchanged)] {
+        let retry = turned_witness.clone();
+        let (output, order) = super::retry_order_read(
+            crate::plugins::set::default_plugin_set(),
+            baseline,
+            "tesseract",
+            None,
+            || async {
+                Ok(OcrPageRead {
+                    document: retry,
+                    processed_size: Some(FRAME),
+                    psm: Some(3),
+                })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(&output.content, expected);
+        assert!(order.is_none());
+    }
+}
