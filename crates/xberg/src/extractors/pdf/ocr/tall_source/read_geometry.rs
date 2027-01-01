@@ -2,10 +2,19 @@ use crate::ocr_metadata_keys::{
     OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY, OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY,
     OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY, OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY,
 };
-use crate::ocr_receipt::{processed_size_values, selected_processed_size};
+use crate::ocr_receipt::{OcrBackendRotation, processed_size_values, selected_processed_size};
 use crate::types::ExtractedDocument;
 
 pub(super) fn select_read_width(original: &ExtractedDocument, (width, height): (u32, u32)) -> Option<u32> {
+    // Restored geometry or an unchanged aspect ratio does not prove that the backend read the original raster. ~keep
+    if original.ocr_read_receipt.is_some_and(|receipt| {
+        !matches!(
+            receipt.backend_rotation,
+            OcrBackendRotation::Unturned | OcrBackendRotation::Unrecorded
+        )
+    }) {
+        return None;
+    }
     let metadata = &original.metadata.additional;
     if [OCR_AUTO_ROTATED_METADATA_KEY, OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY]
         .iter()
