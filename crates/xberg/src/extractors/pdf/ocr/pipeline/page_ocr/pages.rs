@@ -27,6 +27,9 @@ mod layout_tables;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pages/native_evidence.rs"]
 mod native_evidence;
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[path = "pages/native_paint_retention.rs"]
+mod native_paint_retention;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pages/native_text_recovery.rs"]
 mod native_text_recovery;
@@ -437,36 +440,27 @@ impl PageOcrContext<'_> {
         .then_some(primary_table_start);
 
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if page_rotation_override != 0
-            || !reads.paint_frames[offset]
-            || tall_source_used
-            || pages_with_recovered_xobject_payload[page_idx]
-        {
-            background_noise.remove(&page_idx);
-        }
-
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if reads.paint_frames[offset]
-            && !tall_source_used
-            && !pages_with_recovered_xobject_payload[page_idx]
-            && ocr_result.tables.is_empty()
-            && let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref()
-            && let Some(planned) = paint_work.probe_page(|work| {
-                super::symbol_noise_lines::paint::plan(
-                    pdf,
-                    document_page_idx,
-                    &ocr_result,
-                    config,
-                    &ocr_config_owned,
-                    work,
-                )
-            })
-            && let Some(retained) = planned
-                .verify(Arc::clone(pdf), config, &ocr_config_owned, &mut backend_page_warnings)
-                .await
-        {
-            paint_retention.insert(page_idx, retained);
-        }
+        native_paint_retention::verify(
+            native_paint_retention::Page {
+                index: page_idx,
+                document_index: document_page_idx,
+                document: lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf),
+                read: &ocr_result,
+                has_paint_frame: reads.paint_frames[offset],
+                tall_source_used,
+                recovered_embedded_payload: pages_with_recovered_xobject_payload[page_idx],
+                rotation_override: page_rotation_override,
+            },
+            config,
+            &ocr_config_owned,
+            native_paint_retention::State {
+                background: &mut background_noise,
+                work: &mut paint_work,
+                retention: &mut paint_retention,
+                warnings: &mut backend_page_warnings,
+            },
+        )
+        .await;
 
         public_read_artifacts::publish(
             &mut ocr_result,
