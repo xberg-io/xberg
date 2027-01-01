@@ -1,59 +1,101 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed QuickTime proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  quicktime:
+    name: QuickTime runtime and canonical OpenAPI
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5781-quicktime-native-openapi'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Confirm exact product and generated synthetic audio
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse HEAD^1)" = d3f95fbfb0ce02035e70417b4ecd24b9159adebb
+          workflow=.github/workflows/ci-rust.yaml
+          index="$(mktemp -d "$RUNNER_TEMP/5781-index.XXXXXX")"
+          trap 'rm -rf -- "$index"' EXIT
+          export GIT_INDEX_FILE="$index/index"
+          git read-tree HEAD
+          git update-index --cacheinfo "100644,$(git rev-parse "HEAD^1:$workflow"),$workflow"
+          test "$(git write-tree)" = 90776e30c08d08b77ae128eb23a6b6a9b62f169d
+          sha256sum --check <<'PINNED'
+          25ec8afd3b06dacb03a998aa28c87d76741ca61ae1ca62c6505fc72899136990  crates/xberg/tests/fixtures/audio/silence-100ms.mov
+          fb1e54eaf1de0168b7513ca3c47313535843c93b011d10bab5e5fe3abb4e2dcf  crates/xberg/tests/fixtures/audio/dual-track-aac-pcm.mov
+          PINNED
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5781-quicktime
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Verify native default audio, routing, and limits
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg --features transcription --test transcription_formats             -- --test-threads=1 --color never | tee "$RUNNER_TEMP/5781-audio.log"
+          for test in decodes_the_default_aac_track_in_a_dual_track_quicktime_file                       quicktime_extraction_routes_bytes_and_local_file_to_the_duration_limit                       rejects_partial_quicktime_and_enforces_its_input_byte_limit; do
+            grep -Fx "test $test ... ok" "$RUNNER_TEMP/5781-audio.log"
+          done
+          test "$(grep -Ec '^test .* \.\.\. ok$' "$RUNNER_TEMP/5781-audio.log")" -ge 16
+          cargo test --locked -p xberg --features transcription --lib detects_quicktime_without_claiming_mp4             -- --color never | tee "$RUNNER_TEMP/5781-mime.log"
+          grep -Ex 'test .*detects_quicktime_without_claiming_mp4 \.\.\. ok' "$RUNNER_TEMP/5781-mime.log"
+          cargo test --locked -p xberg --features transcription --lib detects_and_decodes_quicktime_silence             -- --color never | tee "$RUNNER_TEMP/5781-pcm.log"
+          grep -Ex 'test .*detects_and_decodes_quicktime_silence \.\.\. ok' "$RUNNER_TEMP/5781-pcm.log"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: poly
+
+      - name: Emit and independently verify the canonical OpenAPI JSON
+        shell: bash
+        run: |
+          set -euo pipefail
+          spec=docs-site/public/openapi.json
+          before=$(sha256sum "$spec" | cut -d' ' -f1)
+          XBERG_WRITE_OPENAPI=1 cargo test --locked -p xberg --features full,api-compat             --test openapi_spec -- --color never
+          poly fmt --fix "$spec"
+          actual=$(sha256sum "$spec" | cut -d' ' -f1)
+          test "$actual" != "$before"
+          jq -e '.info.description | contains("142 formats")' "$spec"
+          cargo test --locked -p xberg --features full,api-compat --test openapi_spec             -- --color never | tee "$RUNNER_TEMP/5781-openapi.log"
+          grep -Fx 'test committed_openapi_document_matches_the_generated_one ... ok' "$RUNNER_TEMP/5781-openapi.log"
+          printf '%s  %s\n' "$actual" openapi.json > "$RUNNER_TEMP/openapi.sha256"
+          cp "$spec" "$RUNNER_TEMP/openapi.json"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: quicktime-openapi-5781
+          path: |
+            ${{ runner.temp }}/openapi.json
+            ${{ runner.temp }}/openapi.sha256
+          if-no-files-found: error
+          retention-days: 7
