@@ -1,59 +1,169 @@
-name: CI Rust
-
+name: Verify HWPX with unhwp 0.30
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Exact signed overlay tree
+        required: true
+        type: string
+      product:
+        description: Exact signed dependency upgrade commit
+        required: true
+        type: string
+      product_tree:
+        description: Exact dependency upgrade tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  hwpx:
+    name: HWPX ${{ matrix.runtime }} extraction
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6191-hwpx-wasm-provisioned'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [wasm]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      HWPX_SHA: 9ce4d481ad359329de269b61fe55536ca06ff3b8a51ed540492d59a1af004a5a
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify the exact dependency upgrade
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+          PRODUCT: ${{ inputs.product }}
+          PRODUCT_TREE: ${{ inputs.product_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git rev-parse "$PRODUCT^")" = 4d6d7175f429ed5c20d3d80bfbf54a19e93c2efd
+          test "$(git diff --name-only "$PRODUCT" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git diff --name-only "$PRODUCT^" "$PRODUCT" | wc -l)" = 6
+          git switch --detach "$PRODUCT"
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          persist-credentials: false
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: |
+            archives/documents.zip
+            docx/equations.docx
+            docx/fake.docx
+            docx/unit_test_headers.docx
+            hwpx/simple.hwpx
+            images/sample.png
+            images/test.heic
+            images/test_hello_world.png
+            pdf/corrupt_truncated.pdf
+            pdf/embedded_images_tables.pdf
+            pdf/fake_memo.pdf
+            pptx/simple.pptx
+            xlsx/stanley_cups.xlsx
+          cache: "false"
+      - name: Verify the HWPX fixture bytes
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          jq -e --arg digest "$HWPX_SHA" '.objects["hwpx/simple.hwpx"] == {"sha256":$digest,"size":1769}' test_documents/corpus.lock.json
+          printf '%s  %s\n' "$HWPX_SHA" test_documents/hwpx/simple.hwpx | sha256sum --check
+      - name: Require every eagerly loaded mock fixture before compiling
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r path; do
+            test -s "test_documents/$path" || { echo "Missing mock fixture $path"; exit 1; }
+            count=$((count + 1))
+          done <<'MOCK_ASSETS'
+          archives/documents.zip
+          code/hello.py
+          code/script.sh
+          docx/equations.docx
+          docx/fake.docx
+          docx/unit_test_headers.docx
+          html/simple_table.html
+          hwpx/simple.hwpx
+          images/sample.png
+          images/test.heic
+          images/test_hello_world.png
+          json/simple.json
+          markdown/comprehensive.md
+          pdf/corrupt_truncated.pdf
+          pdf/embedded_images_tables.pdf
+          pdf/fake_memo.pdf
+          pptx/simple.pptx
+          text/book_war_and_peace_1p.txt
+          text/fake_text.txt
+          text/plain.txt
+          text/report.txt
+          xlsx/stanley_cups.xlsx
+          MOCK_ASSETS
+          test "$count" = 22
+          printf 'mock_fixtures=%s\n' "$count"
+          echo 'f54e68281e2018cc3200626aa3cc970c63b4ff2f3afb89a4204207a66f5a2aeb  test_documents/pdf/fake_memo.pdf' | sha256sum --check
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: unhwp030-runtime-${{ matrix.runtime }}
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - name: Verify native extraction and table behavior
+        if: matrix.runtime == 'native'
+        run: |
+          set -euo pipefail
+          cases=(test_hwpx_extract_real_document test_table_header_row_populates_columns_and_cell_content test_table_cell_footnote_is_extracted_not_dropped)
+          for name in "${cases[@]}"; do
+            selector="extractors::hwpx::tests::$name"
+            cargo test --locked -p xberg --features hwpx --lib -- --exact "$selector" --test-threads=1 > "$RUNNER_TEMP/receipt.log" 2>&1 || {
+              grep -E '^error(\[[^]]+\])?:|^test result:|^test [a-zA-Z0-9_:]+ \.\.\. FAILED$' "$RUNNER_TEMP/receipt.log" || true
+              exit 1
+            }
+            grep -Fx "test $selector ... ok" "$RUNNER_TEMP/receipt.log"
+            grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/receipt.log"
+          done
+      - uses: xberg-io/actions/install-wasi-sdk@v1
+        if: matrix.runtime == 'wasm'
+      - uses: xberg-io/actions/setup-mise@v1
+        if: matrix.runtime == 'wasm'
+        with:
+          install: "true"
+          install-args: node pnpm github:rustwasm/wasm-pack
+      - name: Verify the generated WASM HWPX URI fixture
+        if: matrix.runtime == 'wasm'
+        run: |
+          set -euo pipefail
+          unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR
+          cargo build --locked --release --manifest-path e2e/rust/Cargo.toml --bin mock-server
+          wasm-pack build crates/xberg-wasm --release --target nodejs --out-dir pkg/nodejs -- --locked
+          node crates/xberg-wasm/scripts/fix-wasi-imports.mjs
+          (
+            cd e2e/wasm
+            pnpm --config.minimumReleaseAge=0 install --ignore-workspace
+            pnpm --config.minimumReleaseAge=0 test tests/format_specific.test.ts \
+              --testNamePattern='^.*format_hwpx_standalone: Standalone HWPX extraction using extract$' \
+              --reporter=json --outputFile.json="$RUNNER_TEMP/hwpx-wasm.json"
+          )
+          jq -e '[.testResults[].assertionResults[]|select(.status=="passed")]|length==1 and
+            .[0].title=="format_hwpx_standalone: Standalone HWPX extraction using extract"' "$RUNNER_TEMP/hwpx-wasm.json"
