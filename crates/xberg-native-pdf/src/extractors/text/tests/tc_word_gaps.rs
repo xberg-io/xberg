@@ -250,9 +250,59 @@ fn should_keep_the_glyph_widths_of_a_run_that_goes_on_under_another_scale() {
     };
     assert_eq!(span.text, "river bank");
     let expected = [5.0, 5.0, 5.0, 5.0, 5.0, 0.0, 5.0, 3.8, 3.8, 3.8];
+    let places = [5.0, 5.0, 5.0, 5.0, 5.0, 3.6, 5.0, 3.8, 3.8, 3.8];
+    for (width, expected) in span.char_widths.iter().zip(places) {
+        assert!((width - expected).abs() < 0.01, "{:?}", span.char_widths);
+    }
+    assert!((span.bbox.width - 45.0).abs() < 0.05, "{:?}", span.bbox);
     let widths = span.glyph_widths().expect("the widths of measured glyphs");
     assert_eq!(widths.len(), expected.len());
     for (width, expected) in widths.iter().zip(expected) {
         assert!((width - expected).abs() < 0.01, "{widths:?}");
+    }
+}
+
+/// The spans of a run that ends at x = `end`, then `next` shown there under `matrix`, in one text object
+/// and in two.
+fn spans_at_the_end_of(run: &str, end: f32, matrix: &str, next: &str) -> [Vec<TextSpan>; 2] {
+    ["", "ET BT /F1 1 Tf "].map(|seam| {
+        let mut font = create_test_font();
+        font.widths = Some(vec![500.0; 95]);
+        font.first_char = Some(32);
+        font.last_char = Some(126);
+        let mut extractor = TextExtractor::new();
+        extractor.add_font("F1".to_string(), font);
+        let stream = format!("BT /F1 1 Tf 10 0 0 10 72 700 Tm {run} {seam}{matrix} {end} 700 Tm {next} ET");
+        extractor.extract_text_spans(stream.as_bytes()).unwrap()
+    })
+}
+
+/// Perpendicular both ways, and reversed.
+const OTHER_DIRECTIONS: [&str; 3] = ["0 10 -10 0", "0 -10 10 0", "-10 0 0 -10"];
+
+/// A string that runs another way from the end of a word does not continue it, so its letter spacing is
+/// not compared with the spacing of that word.
+#[test]
+fn should_keep_a_two_letter_word_whole_that_runs_another_way_from_the_end_of_a_word() {
+    for matrix in OTHER_DIRECTIONS {
+        for spans in spans_at_the_end_of("0 Tc (rive) Tj", 92.0, matrix, "0.36 Tc (of) Tj") {
+            let texts: Vec<&str> = spans.iter().map(|span| span.text.trim()).collect();
+            let cut = texts.iter().any(|text| text.contains("o f") || text.contains("f o"));
+            assert!(!cut, "{matrix}: {texts:?}");
+        }
+    }
+}
+
+/// Such a string does not show where the word before it ends either, so that word's span keeps its spacing.
+#[test]
+fn should_keep_the_spacing_of_a_run_when_the_next_string_runs_another_way() {
+    for matrix in OTHER_DIRECTIONS {
+        for spans in spans_at_the_end_of("0 Tc (rive) Tj 0.36 Tc (rb) Tj", 105.6, matrix, "0 Tc (ank) Tj") {
+            let span = spans
+                .iter()
+                .find(|span| span.text.trim() == "river b")
+                .unwrap_or_else(|| panic!("{matrix}: {spans:?}"));
+            assert!((span.bbox.width - 37.2).abs() < 0.05, "{matrix}: {:?}", span.bbox);
+        }
     }
 }

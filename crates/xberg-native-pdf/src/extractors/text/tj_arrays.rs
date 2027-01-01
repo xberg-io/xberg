@@ -801,14 +801,17 @@ impl<'doc> TextExtractor<'doc> {
     }
 
     /// Give a run that is about to start the character spacing of the run before it, when it continues the
-    /// word that run ends with: same font, same baseline, and a start within `TRACKING_SEAM_EM` of the end
+    /// word that run ends with: same font, same baseline and direction, and a start within `TRACKING_SEAM_EM` of the end
     /// of its last glyph. A two-letter show that opens the run can then tell a word gap inside it from
     /// uniform letter spacing (#6194). ~keep
     pub(super) fn continue_tracking_seam(&mut self, buffer: &mut TjBuffer) {
         let Some(seam) = self.tracking_seam.take() else {
             return;
         };
-        if buffer.wmode != 0 || buffer.font_name != seam.font_name {
+        if buffer.wmode != 0
+            || buffer.font_name != seam.font_name
+            || !self.runs_the_same_way(seam.start_matrix, buffer.start_matrix)
+        {
             return;
         }
         let (along, across, scale) = self.baseline_reach(seam.start_matrix, buffer.start_matrix);
@@ -905,6 +908,17 @@ impl<'doc> TextExtractor<'doc> {
         let scale = dx.hypot(dy);
         let (ex, ey) = (end.x - origin.x, end.y - origin.y);
         ((ex * dx + ey * dy) / scale, (ey * dx - ex * dy).abs() / scale, scale)
+    }
+
+    /// Whether horizontal text under `to` runs the way it runs under `from` on the page, to the tolerance
+    /// that snaps a run's angle. The scales may differ. Turned and reversed text runs another way. ~keep
+    pub(super) fn runs_the_same_way(&self, from: Matrix, to: Matrix) -> bool {
+        let ctm = self.state_stack.current().ctm;
+        let (from, to) = (from.multiply(&ctm), to.multiply(&ctm));
+        let along = from.a * to.a + from.b * to.b;
+        let across = from.a * to.b - from.b * to.a;
+        // A degenerate matrix gives 0 for both and runs no way. ~keep
+        along > 0.0 && across.atan2(along).abs().to_degrees() <= SNAP_RUN_ROTATION_TOL_DEG
     }
 
     /// The word boundaries the word-boundary detector finds in the characters of the current `TJ`. ~keep
