@@ -350,7 +350,6 @@ fn verified_candidate_output(name: &str) -> CandidateOutput {
     }
 }
 
-#[test]
 fn candidate_receipt(candidate: CandidateOutput) {
     println!(
         "5996_candidate page={} pdf_sha256={} old_markdown_sha256={} current_markdown_sha256={} nonspace_sha256={} structure_sha256={} changed={} ascii_whitespace_edits={}",
