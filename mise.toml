@@ -180,6 +180,7 @@ run = [
   "ruby scripts/ci/test_ruby_native_gem.rb",
   "uv run --frozen --only-dev python -m pytest -q tools/ocr-measure",
   "python3 scripts/ci/test_check_e2e_fixture_coverage.py",
+  "uv run --frozen --only-dev python -m pytest -q scripts/ci/rust/test_verify_tract_namespace_receipts.py",
   "uv run --no-project --with PyYAML==6.0.3 python scripts/ci/test_every_test_file_is_run.py",
 ]
 
