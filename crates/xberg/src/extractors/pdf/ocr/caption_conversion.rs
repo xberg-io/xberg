@@ -60,7 +60,7 @@ pub(super) fn capture(
     if result.document.is_some()
         || result.raw_ocr_source_frame.is_some()
         || !result.formulas.is_empty()
-        || super::document::resolved_ocr_correction_degrees(&result.metadata).is_some_and(|angle| angle != 0)
+        || super::document::selected_backend_correction_degrees(result).is_some_and(|angle| angle != 0)
     {
         return None;
     }
@@ -193,7 +193,7 @@ impl CaptionRewrite {
     pub(super) fn matches_selected(&self, result: &ExtractedDocument) -> bool {
         matches!(result.tables.as_slice(), [table] if self.owns(table))
             && result.raw_ocr_source_frame.is_none()
-            && super::document::resolved_ocr_correction_degrees(&result.metadata).is_none_or(|angle| angle == 0)
+            && super::document::selected_backend_correction_degrees(result).is_none_or(|angle| angle == 0)
     }
 
     fn owns(&self, table: &Table) -> bool {
@@ -508,6 +508,62 @@ mod tests {
             .expect("caption proof follows the native sparse read's frame");
         assert_eq!(native.prose, rewrite.prose);
         assert_eq!(native.cells, rewrite.cells);
+    }
+
+    fn assert_caption_rotation(
+        typed: Option<crate::ocr_receipt::OcrBackendRotation>,
+        legacy_turned: bool,
+        accepts: bool,
+    ) {
+        use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
+        use crate::ocr_receipt::OcrReadReceipt;
+
+        let (mut result, inventory, frame) = captured_result();
+        let (unturned, _) = capture(&result, frame, &mut SecurityLimits::default(), inventory)
+            .expect("the unturned legacy control must be certified");
+        if legacy_turned {
+            result
+                .metadata
+                .additional
+                .insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+            result
+                .metadata
+                .additional
+                .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 270.into());
+        }
+        result.ocr_read_receipt = typed.map(|backend_rotation| OcrReadReceipt {
+            backend_rotation,
+            processed_size: Some(frame),
+            psm: Some(11),
+            ..Default::default()
+        });
+
+        let captured = capture(&result, frame, &mut SecurityLimits::default(), inventory);
+        assert_eq!(
+            (captured.is_some(), unturned.matches_selected(&result)),
+            (accepts, accepts),
+            "caption capture and winner matching must agree on the selected rotation"
+        );
+        if let Some((rewrite, _)) = captured {
+            assert_eq!(rewrite.prose, unturned.prose);
+            assert_eq!(rewrite.grid, unturned.grid);
+        }
+    }
+
+    #[test]
+    fn rejects_a_typed_turned_caption_without_legacy_rotation_metadata() {
+        assert_caption_rotation(Some(crate::ocr_receipt::OcrBackendRotation::Clockwise90), false, false);
+    }
+
+    #[test]
+    fn accepts_a_typed_unrotated_caption_with_stale_legacy_rotation_metadata() {
+        assert_caption_rotation(Some(crate::ocr_receipt::OcrBackendRotation::Undone), true, true);
+    }
+
+    #[test]
+    fn uses_legacy_caption_rotation_when_the_backend_has_no_receipt() {
+        assert_caption_rotation(None, false, true);
+        assert_caption_rotation(None, true, false);
     }
 
     async fn paint_verified(
