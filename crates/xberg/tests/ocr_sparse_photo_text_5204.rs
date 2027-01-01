@@ -122,8 +122,40 @@ const JAPANESE_PAGES: [(&str, &str, Option<&str>, &[&str]); 2] = [
     ),
 ];
 
-#[test]
-fn a_japanese_scan_takes_the_clearer_of_two_reads() {
+/// The `jpn_vert` model of `tessdata_best` that this repository pins.
+const PINNED_JPN_VERT: &str = "1258be6eb2a9851f18043234ad18cca13ed32690bfff62b335c898bbea371548";
+
+/// One page read with the default language, and the fewest correct characters it may have.
+struct PageFloor {
+    image: &'static str,
+    sha256: &'static str,
+    truth: &'static str,
+    /// With the pinned model. The first reads have 81 and 459 correct characters, and the second reads,
+    /// which hold a few more clear ones, only 70 and 439.
+    pinned: usize,
+    /// With Debian's model. Page 5 has 72 in both reads, page 15 has 457 in the first and 487 in the second.
+    debian: usize,
+}
+
+const PAGE_FLOORS: [PageFloor; 2] = [
+    PageFloor {
+        image: "images/ndl_meiji_vertical_05.jpg",
+        sha256: "0fe6353204e4ee5ca6d93cfe90cce51b95c94e4ce9c0a0e06f2dd33e0d2635f3",
+        truth: "ground_truth/jpg/ndl_meiji_vertical_05.txt",
+        pinned: 78,
+        debian: 69,
+    },
+    PageFloor {
+        image: "images/ndl_meiji_vertical_15.jpg",
+        sha256: "17fb6d33579ac307e4a694731bec96576c391a349faf098fb9e315226226b629",
+        truth: "ground_truth/jpg/ndl_meiji_vertical_15.txt",
+        pinned: 450,
+        debian: 475,
+    },
+];
+
+/// The `jpn_vert` model that the engine finds, or `None` after saying that the test is skipped.
+fn vertical_japanese_model() -> Option<std::path::PathBuf> {
     let installed = [
         std::env::var_os("TESSDATA_PREFIX").map(Into::into),
         Some("/opt/homebrew/share/tessdata".into()),
@@ -133,9 +165,62 @@ fn a_japanese_scan_takes_the_clearer_of_two_reads() {
     ]
     .into_iter()
     .flatten()
-    .any(|dir: std::path::PathBuf| dir.join("jpn_vert.traineddata").is_file());
-    if !installed {
+    .map(|dir: std::path::PathBuf| dir.join("jpn_vert.traineddata"))
+    .find(|model| model.is_file());
+    if installed.is_none() {
         helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "jpn_vert.traineddata");
+    }
+    installed
+}
+
+/// How many letters and digits of `truth` the read holds, each counted as often as both have it.
+fn correct_characters(read: &str, truth: &str) -> usize {
+    let mut left = std::collections::HashMap::new();
+    for character in truth.chars().filter(|character| character.is_alphanumeric()) {
+        *left.entry(character).or_insert(0_usize) += 1;
+    }
+    read.chars()
+        .filter(|character| {
+            left.get_mut(character)
+                .filter(|count| **count > 0)
+                .map(|count| *count -= 1)
+                .is_some()
+        })
+        .count()
+}
+
+#[test]
+fn a_japanese_scan_keeps_the_correct_characters_of_its_first_read() {
+    let Some(model) = vertical_japanese_model() else {
+        return;
+    };
+    let pinned = hex::encode(Sha256::digest(std::fs::read(&model).unwrap())) == PINNED_JPN_VERT;
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let mut short = Vec::new();
+    for page in PAGE_FLOORS {
+        let truth = std::fs::read_to_string(get_test_file_path(page.truth))
+            .unwrap_or_else(|error| panic!("{}: {error}", page.truth));
+        let content = extract_bytes_document_blocking(&photo(page.image, page.sha256), "image/jpeg", &config)
+            .unwrap_or_else(|error| panic!("{}: {error}", page.image))
+            .content;
+        let correct = correct_characters(&content, &truth);
+        let floor = if pinned { page.pinned } else { page.debian };
+        if correct < floor {
+            short.push(format!(
+                "{}: {correct} correct characters, fewer than {floor}",
+                page.image
+            ));
+        }
+    }
+    assert!(short.is_empty(), "{}", short.join("\n"));
+}
+
+#[test]
+fn a_japanese_scan_takes_the_clearer_of_two_reads() {
+    if vertical_japanese_model().is_none() {
         return;
     }
     for (path, sha256, language, phrases) in JAPANESE_PAGES {

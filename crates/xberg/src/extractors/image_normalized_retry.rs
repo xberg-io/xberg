@@ -45,8 +45,10 @@ const WORDS_PER_UNSURE_WORD: usize = 10;
 /// Confidence from which a word counts as read. The second read of a photo also brings out the grain of its
 /// background, so nothing below it is added.
 const CLEAR_WORD: f64 = 0.80;
-/// How many more clear characters the second read of a Japanese or Chinese page needs, in percent. Among
-/// 24 corpus scans the reads above it gained up to 118 correct characters and lost 5 at most.
+/// How many more clear characters the second read of a Japanese or Chinese page needs, in percent. It must not
+/// have fewer characters from [`UNSURE_WORD`] up either: where it does, its few more clear ones stand
+/// for many that got worse. Of 20 vertical corpus pages, each read with two sets of models, the second reads
+/// that pass both gained up to 118 correct characters, and one of them lost a single one.
 const MIN_CLEARER_PERCENT: usize = 2;
 
 pub(super) async fn retry(
@@ -173,10 +175,11 @@ fn conclude<R>(
     }
 }
 
-fn clear_character_count(read: &ExtractedDocument) -> usize {
+/// How many letters and digits stand in words of at least this confidence.
+fn characters_read_from(confidence: f64, read: &ExtractedDocument) -> usize {
     read.ocr_elements
         .iter()
-        .filter(|element| is_clear_word(element))
+        .filter(|element| element.level == OcrElementLevel::Word && element.confidence.recognition >= confidence)
         .map(|element| {
             element
                 .text
@@ -192,8 +195,18 @@ fn is_clear_word(element: &OcrElement) -> bool {
 }
 
 fn select_clearer(primary: ExtractedDocument, mut candidate: ExtractedDocument) -> ExtractedDocument {
-    let (before, after) = (clear_character_count(&primary), clear_character_count(&candidate));
-    if !same_orientation(&primary, &candidate) || after * 100 <= before * (100 + MIN_CLEARER_PERCENT) {
+    let count = |confidence| {
+        (
+            characters_read_from(confidence, &primary),
+            characters_read_from(confidence, &candidate),
+        )
+    };
+    let (before, after) = count(CLEAR_WORD);
+    let (not_unsure_before, not_unsure_after) = count(UNSURE_WORD);
+    if !same_orientation(&primary, &candidate)
+        || after * 100 <= before * (100 + MIN_CLEARER_PERCENT)
+        || not_unsure_after < not_unsure_before
+    {
         return primary;
     }
     tracing::debug!(before, after, "Took the background-normalized read of the page");
@@ -495,6 +508,19 @@ mod tests {
             select_clearer(read(&first), read(&unsure)).content,
             read(&first).content
         );
+    }
+
+    #[test]
+    fn a_japanese_page_keeps_its_first_read_when_the_second_leaves_more_characters_unsure() {
+        let page =
+            |clear: &'static str, fair| read(&[(clear, 100, 0.9), ("\u{8B1B}\u{8AC7}\u{672C}\u{5C4B}", 200, fair)]);
+        let first = page("\u{8457}\u{4F5C}", 0.6);
+        let (worse, better) = (
+            page("\u{8457}\u{4F5C}\u{5BB6}", 0.4),
+            page("\u{8457}\u{4F5C}\u{5BB6}", 0.6),
+        );
+        assert_eq!(select_clearer(first.clone(), worse).content, first.content);
+        assert_eq!(select_clearer(first, better.clone()).content, better.content);
     }
 
     #[test]
