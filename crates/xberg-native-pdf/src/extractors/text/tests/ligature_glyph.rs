@@ -17,7 +17,7 @@ fn one_code_cmap(codespace: &str, code_hex: &str, text_hex: &str) -> Vec<u8> {
 }
 
 /// A simple font in which the byte 0x41 ("A") decodes to the UTF-16 text `text_hex`.
-fn simple_font_decoding_a_to(text_hex: &str) -> FontInfo {
+pub(super) fn simple_font_decoding_a_to(text_hex: &str) -> FontInfo {
     let mut font = create_test_font();
     font.encoding = Encoding::Custom(HashMap::new());
     font.to_unicode = Some(LazyCMap::new(one_code_cmap("<00> <FF>", "41", text_hex)));

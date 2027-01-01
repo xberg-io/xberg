@@ -79,8 +79,8 @@ use super::document::{apply_ocr_layout_content_filter, ocr_points_per_pixel};
 use super::document::{
     build_mixed_ocr_page_document_in_page_box, build_pipeline_ocr_page_document_in_page_box,
     carry_page_ocr_payload_forward, formula_bbox_to_page_points, ocr_margin_filter_capability_warning,
-    public_ocr_elements_for_pdf_page, rescale_ocr_bboxes_to_page_box, should_use_document_processing,
-    split_document_global_ocr_structure_by_page, undo_auto_rotate_point,
+    rescale_ocr_bboxes_to_page_box, should_use_document_processing, split_document_global_ocr_structure_by_page,
+    undo_auto_rotate_point,
 };
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
 use super::document::{detection_for_mixed_route_page, single_stage_pipeline_for_layout};

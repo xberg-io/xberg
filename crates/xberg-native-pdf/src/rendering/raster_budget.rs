@@ -270,11 +270,35 @@ pub(super) fn fit_png_dpi(
 
 pub(super) const MAX_WORKSPACE_DPI_RETRIES: usize = 16;
 
+pub(super) fn should_retry_source_image_budget(
+    enabled: bool,
+    exceeded: bool,
+    can_resize: bool,
+    dpi: u32,
+    minimum: u32,
+) -> bool {
+    enabled && exceeded && can_resize && dpi > minimum
+}
+
 pub(super) fn dpi_after_workspace_refusal(dpi: u32, minimum: u32, required: usize, limit: usize) -> u32 {
     // Raster workspace normally scales with area. Rounding and later paint phases can
     // change the required bytes, so every attempt still uses the original runtime limit.
     let scaled = (f64::from(dpi) * (limit as f64 / required as f64).sqrt()).floor() as u32;
     scaled.clamp(minimum, dpi - 1)
+}
+
+#[cfg(test)]
+mod source_budget_retry_tests {
+    use super::should_retry_source_image_budget;
+
+    #[test]
+    fn source_budget_retry_requires_a_measured_refusal_and_resizable_dpi() {
+        assert!(should_retry_source_image_budget(true, true, true, 300, 72));
+        assert!(!should_retry_source_image_budget(false, true, true, 300, 72));
+        assert!(!should_retry_source_image_budget(true, false, true, 300, 72));
+        assert!(!should_retry_source_image_budget(true, true, false, 300, 72));
+        assert!(!should_retry_source_image_budget(true, true, true, 72, 72));
+    }
 }
 
 pub(super) fn png_working_bytes_fit(

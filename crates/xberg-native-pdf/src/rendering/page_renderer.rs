@@ -308,6 +308,8 @@ pub struct PageRenderer {
     options: RenderOptions,
     pub(super) canvas_limits: Option<(u32, u64)>,
     source_image_budget: Option<image_budget::ImageBudget>,
+    /// Retry a measured source-image refusal at a lower admitted page DPI when the caller can resize.
+    pub(super) retry_source_image_budget: bool,
     masked_widened_bytes: u64,
     pub(super) masked_fallback_draws: u32,
     pub(super) reported_source_budget_exceeded: bool,
@@ -841,7 +843,23 @@ impl PageRenderer {
             if !self.charge_pending_surface_work() {
                 return result;
             }
-            let Some((required, limit)) = self.knockout_resources.workspace_shortfall() else {
+            let workspace_shortfall = self.knockout_resources.workspace_shortfall();
+            let source_shortfall = if workspace_shortfall.is_none()
+                && raster_budget::should_retry_source_image_budget(
+                    self.retry_source_image_budget,
+                    self.reported_source_budget_exceeded,
+                    can_resize,
+                    dpi,
+                    minimum,
+                ) {
+                self.source_image_budget
+                    .as_ref()
+                    .and_then(image_budget::ImageBudget::shortfall)
+                    .and_then(|(required, limit)| usize::try_from(required).ok().map(|required| (required, limit)))
+            } else {
+                None
+            };
+            let Some((required, limit)) = workspace_shortfall.or(source_shortfall) else {
                 diagnostics.keep();
                 return result;
             };
