@@ -75,17 +75,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 6
 
       - name: Check the dispatched proof projection
         shell: bash
         env:
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
-          EXPECTED_PARENT: 7a6599d67876940f8524b3c9bd63a2506f362707
+          EXPECTED_PARENT: 3a23fde80a7ad1a347b6099c22762ace748943a1
           EXPECTED_PRODUCT_BASE: fb4e102798d3bcd753f7f81101c3433d630aa8d0
         run: |
           set -euo pipefail
-          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "expected_commit must be a full lowercase commit SHA" >&2; exit 1; }
+          full_commit='^[0-9a-f]{40}$'
+          [[ "$EXPECTED_COMMIT" =~ $full_commit ]] || { echo "expected_commit must be a full lowercase commit SHA" >&2; exit 1; }
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_COMMIT" && "$EXPECTED_COMMIT" == "$GITHUB_SHA" ]] || {
             echo "checked out commit differs from the dispatched proof commit" >&2
             exit 1
@@ -94,7 +95,9 @@ jobs:
             echo "proof commit does not extend the reviewed proof" >&2
             exit 1
           }
-          test "$(git rev-parse HEAD~4)" = "$EXPECTED_PRODUCT_BASE"
+          test "$(git rev-parse HEAD~5)" = "$EXPECTED_PRODUCT_BASE"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 05673ae6637aa171b2b94e9e516e225f605d6b10
+          test "$(git rev-parse HEAD:test_documents)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
           diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml crates/xberg/tests/pdf_5996_bounded_whitespace_receipt.rs) \
             <(git diff --name-only HEAD^ HEAD)
 
@@ -166,37 +169,64 @@ jobs:
             'gutenberg_38769_p281 gutenberg-38769-p281'
             'irs_p946_2024_p4 irs-p946--2024-p4'
           )
-          passed=0
-          failures=0
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5996-structure.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
           for entry in "${cases[@]}"; do
             read -r test_name page <<< "$entry"
-            list_log="$RUNNER_TEMP/5996-${test_name}-list.log"
-            run_log="$RUNNER_TEMP/5996-${test_name}-run.log"
-            if ! cargo "${args[@]}" -- --exact "$test_name" --list --color never 2>&1 | tee "$list_log"; then
-              echo "could not collect page proof: $page" >&2
-              failures=$((failures + 1))
-              continue
-            fi
-            if ! grep -Fxq "$test_name: test" "$list_log" || ! grep -Fxq '1 test, 0 benchmarks' "$list_log"; then
-              echo "page proof did not collect exactly one test: $page" >&2
-              failures=$((failures + 1))
-              continue
-            fi
-            if ! cargo "${args[@]}" -- --exact "$test_name" --color never --show-output 2>&1 | tee "$run_log"; then
-              echo "page proof failed: $page" >&2
-              failures=$((failures + 1))
-              continue
-            fi
-            if ! grep -Fxq "test $test_name ... ok" "$run_log" || \
-              ! grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$run_log" || \
-              ! grep -Fq "5996_candidate page=$page " "$run_log"; then
-              echo "page proof is missing its exact positive receipt: $page" >&2
-              failures=$((failures + 1))
-              continue
-            fi
-            passed=$((passed + 1))
+            status=0
+            cargo "${args[@]}" -- --exact "$test_name" --color never --show-output \
+              > "$dir/$page.log" 2>&1 || status=$?
+            printf '%s\n' "$status" > "$dir/$page.status"
           done
-          if [[ "$passed" -ne 5 || "$failures" -ne 0 ]]; then
-            echo "expected five individually successful page receipts, passed=$passed failed=$failures" >&2
-            exit 1
-          fi
+          python3 - "$dir" "${cases[@]}" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          sha = r"[0-9a-f]{64}"
+          number = r"[0-9]{1,10}"
+          kind = (r"(?:none|eof|table_start|table_end|row_start|row_end|cell_start|cell_end|"
+                  r"paragraph_start|paragraph_end|other_start|other_end|soft_break|hard_break|"
+                  r"rule|task|code|html|inline_html|inline_math|display_math)")
+          qualified = True
+          for case in sys.argv[2:]:
+              selector, page = case.split()
+              log = (directory / f"{page}.log").read_text(errors="replace")
+              exit_code = int((directory / f"{page}.status").read_text())
+              pattern = re.compile(
+                  rf"5996_structure page={re.escape(page)} route=(?:native|ocr|mixed|unrecorded) "
+                  rf"dto_tables={number} layout_warnings={number} old={sha} new={sha} "
+                  rf"old_nonspace=(?P<old_nonspace>{sha}) new_nonspace=(?P<new_nonspace>{sha}) "
+                  rf"old_strict=(?P<old_strict>{sha}) new_strict=(?P<new_strict>{sha}) "
+                  rf"old_skeleton=(?P<old_skeleton>{sha}) new_skeleton=(?P<new_skeleton>{sha}) "
+                  rf"old_events={number} new_events={number} old_blocks={number} new_blocks={number} "
+                  rf"old_tables={number} new_tables={number} old_rows={number} new_rows={number} "
+                  rf"old_cells={number} new_cells={number} first=(?:-1|{number}) old_kind={kind} new_kind={kind}"
+              )
+              rows = [match for line in log.splitlines() if (match := pattern.fullmatch(line))]
+              for match in rows:
+                  print(match.group())
+              comparable = len(rows) == 1
+              same = {field: comparable and rows[0][f"old_{field}"] == rows[0][f"new_{field}"]
+                      for field in ("nonspace", "strict", "skeleton")}
+              collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+              passed = (exit_code == 0 and collected == ["1"] and comparable and same["strict"]
+                        and same["nonspace"]
+                        and f"test {selector} ... ok" in log
+                        and "test result: ok. 1 passed; 0 failed; 0 ignored;" in log
+                        and f"5996_candidate page={page} " in log)
+              failed_at_structure = (exit_code == 101 and collected == ["1"]
+                                     and f"test {selector} ... FAILED" in log
+                                     and f"Markdown block/table structure changed: {page}" in log)
+              codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]", log, re.M)))
+              print(f"page={page} exit={exit_code} collected={','.join(collected) or 'none'} "
+                    f"trace_rows={len(rows)} structure_assertion={int(failed_at_structure)} "
+                    f"nonspace_equal={int(same['nonspace'])} strict_equal={int(same['strict'])} "
+                    f"skeleton_equal={int(same['skeleton'])} candidate_qualified={int(passed)} "
+                    f"compiler_codes={','.join(codes) or 'none'}")
+              qualified &= passed
+          if not qualified:
+              raise SystemExit("The existing five-page strict snapshot refresh gate still refuses a candidate")
+          PY

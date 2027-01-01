@@ -196,6 +196,149 @@ fn markdown_structure(markdown: &str) -> Vec<String> {
         .collect()
 }
 
+#[derive(Default)]
+struct StructureInventory {
+    kinds: Vec<&'static str>,
+    skeleton: Vec<String>,
+    tables: usize,
+    rows: usize,
+    cells: usize,
+}
+
+fn structure_inventory(markdown: &str) -> StructureInventory {
+    use pulldown_cmark::{Tag, TagEnd};
+
+    let mut result = StructureInventory::default();
+    for event in Parser::new_ext(markdown, Options::all()) {
+        let kind = match event {
+            Event::Start(ref tag) => {
+                let end = tag.to_end();
+                if !matches!(
+                    end,
+                    TagEnd::Emphasis
+                        | TagEnd::Strong
+                        | TagEnd::Strikethrough
+                        | TagEnd::Superscript
+                        | TagEnd::Subscript
+                        | TagEnd::Link
+                        | TagEnd::Image
+                ) {
+                    result.skeleton.push(format!("start:{end:?}\n"));
+                }
+                match tag {
+                    Tag::Table(alignments) => {
+                        result.tables += 1;
+                        result.skeleton.push(format!("alignment:{alignments:?}\n"));
+                        "table_start"
+                    }
+                    Tag::TableRow => {
+                        result.rows += 1;
+                        "row_start"
+                    }
+                    Tag::TableCell => {
+                        result.cells += 1;
+                        "cell_start"
+                    }
+                    Tag::Paragraph => "paragraph_start",
+                    _ => "other_start",
+                }
+            }
+            Event::End(tag) => {
+                if !matches!(
+                    tag,
+                    TagEnd::Emphasis
+                        | TagEnd::Strong
+                        | TagEnd::Strikethrough
+                        | TagEnd::Superscript
+                        | TagEnd::Subscript
+                        | TagEnd::Link
+                        | TagEnd::Image
+                ) {
+                    result.skeleton.push(format!("end:{tag:?}\n"));
+                }
+                match tag {
+                    TagEnd::Table => "table_end",
+                    TagEnd::TableRow => "row_end",
+                    TagEnd::TableCell => "cell_end",
+                    TagEnd::Paragraph => "paragraph_end",
+                    _ => "other_end",
+                }
+            }
+            Event::SoftBreak => "soft_break",
+            Event::HardBreak => "hard_break",
+            Event::Rule => {
+                result.skeleton.push("rule\n".into());
+                "rule"
+            }
+            Event::TaskListMarker(_) => "task",
+            Event::Code(_) => "code",
+            Event::Html(_) => "html",
+            Event::InlineHtml(_) => "inline_html",
+            Event::InlineMath(_) => "inline_math",
+            Event::DisplayMath(_) => {
+                result.skeleton.push("display_math\n".into());
+                "display_math"
+            }
+            _ => continue,
+        };
+        result.kinds.push(kind);
+    }
+    result
+}
+
+fn trace_structure(
+    page: &str,
+    previous: &str,
+    current: &str,
+    strict: (&[String], &[String]),
+    document: &xberg::types::ExtractedDocument,
+) {
+    let old = structure_inventory(previous);
+    let new = structure_inventory(current);
+    let first = strict.0.iter().zip(strict.1).position(|(a, b)| a != b);
+    let first = first.or_else(|| (strict.0.len() != strict.1.len()).then_some(strict.0.len().min(strict.1.len())));
+    let at = first.map_or(-1, |index| index as i64);
+    let kind =
+        |receipt: &StructureInventory| first.map_or("none", |index| receipt.kinds.get(index).copied().unwrap_or("eof"));
+    let route = document
+        .extraction_method
+        .map_or("unrecorded", xberg::types::ExtractionMethod::as_str);
+    let layout_warnings = document
+        .processing_warnings
+        .iter()
+        .filter(|warning| {
+            matches!(
+                warning.source.as_ref(),
+                "layout" | "layout-ocr" | "pdf_tables" | "image_tables"
+            )
+        })
+        .count();
+    println!(
+        "5996_structure page={page} route={route} dto_tables={} layout_warnings={layout_warnings} old={} new={} old_nonspace={} new_nonspace={} old_strict={} new_strict={} old_skeleton={} new_skeleton={} old_events={} new_events={} old_blocks={} new_blocks={} old_tables={} new_tables={} old_rows={} new_rows={} old_cells={} new_cells={} first={at} old_kind={} new_kind={}",
+        document.tables.len(),
+        digest(previous),
+        digest(current),
+        nonspace_sha256(previous),
+        nonspace_sha256(current),
+        structure_sha256(strict.0),
+        structure_sha256(strict.1),
+        structure_sha256(&old.skeleton),
+        structure_sha256(&new.skeleton),
+        old.kinds.len(),
+        new.kinds.len(),
+        old.skeleton.len(),
+        new.skeleton.len(),
+        old.tables,
+        new.tables,
+        old.rows,
+        new.rows,
+        old.cells,
+        new.cells,
+        kind(&old),
+        kind(&new),
+    );
+}
+
 fn structure_sha256(structure: &[String]) -> String {
     let mut digest = Sha256::new();
     for shape in structure {
@@ -320,9 +463,18 @@ fn verified_candidate_output(name: &str) -> CandidateOutput {
     let snapshot = snapshots.join(format!("{page_stem}.md"));
     let previous =
         std::fs::read_to_string(&snapshot).unwrap_or_else(|_| panic!("candidate snapshot is unavailable: {page_stem}"));
-    let current = extract_uri_document_blocking(&page, Some("application/pdf"), &config)
-        .map(|document| document.content.nfc().collect::<String>())
+    let document = extract_uri_document_blocking(&page, Some("application/pdf"), &config)
         .unwrap_or_else(|_| panic!("candidate OCR extraction failed: {page_stem}"));
+    let current = document.content.nfc().collect::<String>();
+    let previous_structure = markdown_structure(&previous);
+    let current_structure = markdown_structure(&current);
+    trace_structure(
+        page_stem,
+        &previous,
+        &current,
+        (&previous_structure, &current_structure),
+        &document,
+    );
 
     assert!(
         previous
@@ -331,8 +483,6 @@ fn verified_candidate_output(name: &str) -> CandidateOutput {
             .eq(current.chars().filter(|scalar| !scalar.is_whitespace())),
         "non-whitespace Markdown changed: {page_stem}"
     );
-    let previous_structure = markdown_structure(&previous);
-    let current_structure = markdown_structure(&current);
     assert!(
         previous_structure == current_structure,
         "Markdown block/table structure changed: {page_stem}"
