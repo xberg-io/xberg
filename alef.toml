@@ -3062,7 +3062,7 @@ cd e2e/wasm && NODE_V8_COVERAGE="${XBERG_WASM_BINDING_COVERAGE:-${NODE_V8_COVERA
 
 [crates.test.rust]
 precondition = "command -v cargo >/dev/null 2>&1"
-e2e = "cd e2e/rust && cargo test"
+e2e = "bash scripts/e2e/run-rust.sh"
 
 [crates.test.kotlin_android]
 precondition = "command -v gradle >/dev/null 2>&1"
@@ -3601,6 +3601,10 @@ args = [
   { name = "config", field = "config", type = "json_object", go_type = "UrlExtractionConfig", element_type = "UrlExtractionConfig" },
 ]
 
+[crates.e2e.calls.map_url.overrides.csharp]
+options_type = "UrlExtractionConfig"
+options_via = "from_json"
+
 [crates.e2e.calls.map_url.overrides.zig]
 result_is_json_struct = true
 
@@ -3629,6 +3633,10 @@ args = [
   { name = "result", field = "input.document", type = "json_object", owned = true, go_type = "ExtractedDocument", element_type = "ExtractedDocument" },
   { name = "config", field = "input.config", type = "json_object", go_type = "ChunkClassificationConfig", element_type = "ChunkClassificationConfig" },
 ]
+
+[crates.e2e.calls.classify_chunks_owned.overrides.csharp]
+options_type = "ChunkClassificationConfig"
+options_via = "from_json"
 
 [crates.e2e.calls.classify_chunks_owned.overrides.rust]
 module = "xberg::classification::llm"
@@ -3664,6 +3672,10 @@ args = [
   { name = "max_findings", field = "input.max_findings", type = "u32", optional = true },
 ]
 
+[crates.e2e.calls.redact_external.overrides.csharp]
+options_type = "RedactionConfig"
+options_via = "from_json"
+
 [crates.e2e.calls.redact_external.overrides.zig]
 result_is_json_struct = true
 
@@ -3688,6 +3700,9 @@ async = false
 returns_result = false
 result_is_simple = true
 args = [{ name = "table", field = "input.table", type = "json_object", go_type = "Table", element_type = "Table" }]
+
+[crates.e2e.calls.table_to_markdown.overrides.csharp]
+options_via = "from_json"
 
 [crates.e2e.calls.table_to_markdown.overrides.go]
 result_is_pointer = false
@@ -3740,6 +3755,9 @@ args = [
   { name = "doc", field = "input.doc", type = "json_object", go_type = "MultiVectorEmbedding", element_type = "MultiVectorEmbedding" },
 ]
 
+[crates.e2e.calls.max_sim_score.overrides.csharp]
+options_via = "from_json"
+
 [crates.e2e.calls.max_sim_score.overrides.c]
 raw_c_result_type = "double"
 
@@ -3761,6 +3779,9 @@ args = [
   { name = "query", field = "input.query", type = "json_object", go_type = "MultiVectorEmbedding", element_type = "MultiVectorEmbedding" },
   { name = "docs", field = "input.docs", type = "json_object", element_type = "MultiVectorEmbedding" },
 ]
+
+[crates.e2e.calls.max_sim_rank.overrides.csharp]
+options_via = "from_json"
 
 [crates.e2e.calls.max_sim_rank.overrides.swift]
 unnamed_arg_indices = [0, 1]
