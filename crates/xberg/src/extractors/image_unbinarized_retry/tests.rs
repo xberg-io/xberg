@@ -3546,3 +3546,15 @@ fn another_reading_of_a_number_in_the_row_above_prints_beside_that_number() {
     merge(&mut merged, &second, false);
     assert_eq!(printed_lines(&merged), ["2.02074 53. 55. 393", "2.03165 55. 564"]);
 }
+
+#[test]
+fn words_of_one_column_keep_the_known_scale_of_the_frame() {
+    let known = AxisFit {
+        scale: 0.5,
+        offset: 0.0,
+    };
+    for anchors in [vec![(300.0, 150.0); 2], vec![(300.0, 150.0); 5]] {
+        let fit = fit_axis(&anchors, known);
+        assert_eq!((fit.map(1000.0), fit.map(1200.0)), (500.0, 600.0));
+    }
+}

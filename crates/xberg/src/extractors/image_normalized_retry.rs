@@ -5,8 +5,9 @@
 //! Chinese characters on a faded scan. Normalizing the background first keeps both.
 //!
 //! Neither read holds every word of the other. A photo takes the words only the second read finds, as a
-//! scanned PDF page does, and loses none of its first read. Japanese and Chinese lines have no word
-//! boxes to match, so there the read with more clear characters is taken whole.
+//! scanned PDF page does: words the first read is sure of stay, and one it is unsure of or
+//! cut short may give way to a clear reading at its place. Japanese and Chinese lines have no word boxes to
+//! match, so there the read with more clear characters is taken whole.
 
 use super::image_split_line_retry::same_orientation;
 use super::ocr_page::OcrPage;
@@ -51,12 +52,11 @@ const MIN_CLEARER_PERCENT: usize = 2;
 pub(super) async fn retry(
     backend: Option<&TesseractBackend>,
     page: OcrPage,
-    mime_type: &str,
     (original, effective): (&OcrConfig, &OcrConfig),
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
-    let Some(backend) = backend.filter(|_| is_eligible(original, mime_type) && reads_unsurely(&primary)) else {
+    let Some(backend) = backend.filter(|_| reads_unsurely(&primary)) else {
         return Ok(primary);
     };
     check_cancelled(cancel)?;
@@ -72,7 +72,7 @@ pub(super) async fn retry(
         };
         return conclude(cancel, primary, read, select_clearer);
     }
-    if usable_word_confidences(&primary).len() > MAX_PHOTO_WORDS {
+    if !takes_added_words(original, &primary) {
         return Ok(primary);
     }
     let Some(raster) = prepare(page, effective.security_limits.clone().unwrap_or_default()).await else {
@@ -91,13 +91,22 @@ pub(super) async fn retry(
     conclude(cancel, primary, read, add_clear_words)
 }
 
-/// A caller that chose its own preprocessing gets exactly that, and a TIFF's frames are told apart by
-/// their place in the first read's text.
-fn is_eligible(original: &OcrConfig, mime_type: &str) -> bool {
+/// A caller that chose its own preprocessing or page segmentation gets exactly that, and a TIFF's frames
+/// are told apart by their place in the first read's text.
+pub(super) fn is_eligible(plugins: &crate::plugins::set::PluginSet, original: &OcrConfig, mime_type: &str) -> bool {
     let tesseract = original.tesseract_config.as_ref();
-    original.preprocessing.is_none()
+    crate::plugins::registry::uses_stock_tesseract_profile(plugins, &original.backend)
+        && original.preprocessing.is_none()
         && tesseract.is_none_or(|tesseract| tesseract.psm.is_none())
         && !mime_type.eq_ignore_ascii_case("image/tiff")
+}
+
+/// Whether words can be added to the lines of this photo. A line that gains a word is put together from
+/// left to right, which vertical text is not read in and which would turn a Hebrew or Arabic line around.
+fn takes_added_words(original: &OcrConfig, primary: &ExtractedDocument) -> bool {
+    usable_word_confidences(primary).len() <= MAX_PHOTO_WORDS
+        && !super::has_vertical_tesseract_language(original)
+        && !primary.content.chars().any(super::is_strong_rtl_letter)
 }
 
 fn reads_unsurely(primary: &ExtractedDocument) -> bool {
@@ -172,6 +181,7 @@ fn add_clear_words(mut primary: ExtractedDocument, read: OcrPageRead) -> Extract
         .ocr_elements
         .retain(|element| element.level != OcrElementLevel::Word || is_clear_word(element));
     if same_orientation(&primary, &candidate)
+        && !candidate.content.chars().any(super::is_strong_rtl_letter)
         && image_unbinarized_retry::merge(&mut primary, &candidate, read.processed_size, false)
     {
         tracing::debug!("Added words read only with the photo's background normalized");
@@ -182,19 +192,19 @@ fn add_clear_words(mut primary: ExtractedDocument, read: OcrPageRead) -> Extract
     primary
 }
 
-/// The photo at the size it is read at, or `None` when its lighting is even or it cannot be decoded
-/// within the limits.
+/// The photo at the size it is read at, or `None` when its lighting is even or the work does not fit the
+/// limits.
 async fn prepare(page: OcrPage, limits: SecurityLimits) -> Option<Arc<OcrRaster>> {
-    let work = move || match &page {
-        OcrPage::Encoded(bytes) => {
-            let rgb =
-                crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(bytes, &limits).ok()?;
-            resized_if_unevenly_lit(&rgb)
-        }
-        OcrPage::Raster(raster) => {
-            let rgb = image::RgbImage::from_raw(raster.width(), raster.height(), raster.rgb().to_vec())?;
-            resized_if_unevenly_lit(&rgb)
-        }
+    let work = move || {
+        let rgb = match &page {
+            OcrPage::Encoded(bytes) => {
+                crate::extraction::image_decode::decode_standard_rgb8_with_security_limits(bytes, &limits).ok()?
+            }
+            OcrPage::Raster(raster) => {
+                image::RgbImage::from_raw(raster.width(), raster.height(), raster.rgb().to_vec())?
+            }
+        };
+        resized_if_unevenly_lit(rgb, limits.max_content_size)
     };
     #[cfg(feature = "tokio-runtime")]
     if tokio::runtime::Handle::try_current().is_ok() {
@@ -203,13 +213,22 @@ async fn prepare(page: OcrPage, limits: SecurityLimits) -> Option<Arc<OcrRaster>
     work()
 }
 
-fn resized_if_unevenly_lit(rgb: &image::RgbImage) -> Option<Arc<OcrRaster>> {
-    if !is_unevenly_lit(rgb) {
+/// Largest number of bytes live at once while a photo of `source` size is made into one of `target` size:
+/// its colour and gray pixels together, then the gray ones with the resized gray and RGB output.
+fn peak_bytes(source: (u32, u32), target: (u32, u32)) -> u64 {
+    let pixels = |(width, height): (u32, u32)| u64::from(width) * u64::from(height);
+    (pixels(source) * 4).max(pixels(source) + pixels(target) * 4)
+}
+
+fn resized_if_unevenly_lit(rgb: image::RgbImage, max_bytes: usize) -> Option<Arc<OcrRaster>> {
+    let (width, height) = read_size(rgb.dimensions());
+    if peak_bytes(rgb.dimensions(), (width, height)) > max_bytes as u64 || !is_unevenly_lit(&rgb) {
         return None;
     }
-    let (width, height) = read_size(rgb.dimensions());
     // The engine reads luminance, and equal channels take a third of the memory to normalize. ~keep
-    let gray = imageops::resize(&imageops::grayscale(rgb), width, height, FilterType::Lanczos3);
+    let gray = imageops::grayscale(&rgb);
+    drop(rgb);
+    let gray = imageops::resize(&gray, width, height, FilterType::Lanczos3);
     let pixels = gray.into_raw().into_iter().flat_map(|level| [level; 3]).collect();
     OcrRaster::from_rgb8(pixels, width, height).ok().map(Arc::new)
 }
@@ -328,6 +347,43 @@ mod tests {
         assert!(!words.contains(&"grain"), "{words:?}");
     }
 
+    /// `TOTAL` stands twice in the first read, which vouches for the spelling of a third one.
+    #[test]
+    fn a_clear_repeated_word_replaces_an_unsure_word_but_no_sure_one() {
+        for (confidence, kept) in [(0.40, false), (0.90, true)] {
+            let first = read(&[("TOTAL", 100, 0.9), ("TOTAL", 200, 0.9), ("PAID", 300, confidence)]);
+            let second = page_read(&[("TOTAL", 100, 0.9), ("TOTAL", 200, 0.9), ("TOTAL", 300, 0.95)]);
+            let merged = add_clear_words(first, second);
+            assert_eq!(word_texts(&merged).contains(&"PAID"), kept, "{confidence}");
+        }
+    }
+
+    #[test]
+    fn right_to_left_and_vertical_text_take_no_added_words() {
+        let latin = read(&[("TOTAL", 100, 0.4)]);
+        let hebrew = read(&[("\u{5E9}\u{5DC}\u{5D5}\u{5DD}", 100, 0.4)]);
+        let vertical = OcrConfig {
+            language: vec!["jpn_vert".to_owned()],
+            ..Default::default()
+        };
+        assert!(takes_added_words(&OcrConfig::default(), &latin));
+        assert!(!takes_added_words(&OcrConfig::default(), &hebrew));
+        assert!(!takes_added_words(&vertical, &latin));
+        let merged = add_clear_words(
+            latin,
+            OcrPageRead::from(read(&[("\u{5E9}\u{5DC}\u{5D5}\u{5DD}", 500, 0.9)])),
+        );
+        assert_eq!(word_texts(&merged), ["TOTAL"]);
+    }
+
+    #[test]
+    fn a_photo_over_the_memory_limit_is_not_read_again() {
+        let photo = || paper(120, 480, 640);
+        let needed = usize::try_from(peak_bytes((480, 640), read_size((480, 640)))).unwrap();
+        assert!(resized_if_unevenly_lit(photo(), needed).is_some());
+        assert!(resized_if_unevenly_lit(photo(), needed - 1).is_none());
+    }
+
     #[test]
     fn a_japanese_page_takes_the_second_read_only_with_more_clear_characters() {
         let first = [("\u{8457}\u{4F5C}\u{5BB6}", 100, 0.9), ("\u{8CFC}\u{8AC7}", 200, 0.4)];
@@ -405,11 +461,12 @@ mod tests {
             preprocessing: Some(Default::default()),
             ..Default::default()
         };
-        assert!(is_eligible(&OcrConfig::default(), "image/jpeg"));
-        assert!(is_eligible(&with_psm(None), "image/png"));
-        assert!(!is_eligible(&with_psm(Some(3)), "image/jpeg"));
-        assert!(!is_eligible(&with_preprocessing, "image/jpeg"));
-        assert!(!is_eligible(&OcrConfig::default(), "image/tiff"));
+        let eligible = |config: &OcrConfig, mime| is_eligible(crate::plugins::set::default_plugin_set(), config, mime);
+        assert!(eligible(&OcrConfig::default(), "image/jpeg"));
+        assert!(eligible(&with_psm(None), "image/png"));
+        assert!(!eligible(&with_psm(Some(3)), "image/jpeg"));
+        assert!(!eligible(&with_preprocessing, "image/jpeg"));
+        assert!(!eligible(&OcrConfig::default(), "image/tiff"));
     }
 
     /// Paper whose brightness falls from 200 on the left to `right` on the right, printed with dark bars.

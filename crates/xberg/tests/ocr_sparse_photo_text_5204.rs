@@ -69,16 +69,26 @@ fn printed_words_of_a_photo_survive_noise_in_the_second_read() {
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
-/// A public-domain page of the National Diet Library, and phrases the issue reports as lost from it.
-const JAPANESE_PAGE: (&str, &str, [&str; 3]) = (
-    "images/ndl_meiji_vertical_04.jpg",
-    "195f9a8f6630227cd98cea1a79cc0b60c3ef74b4c54d8f066b9245adb446f328",
-    [
-        "\u{3053}\u{308C}\u{3068}\u{540C}\u{6642}\u{306B}\u{3001}",
-        "\u{8457}\u{4F5C}\u{5BB6}\u{306F}\u{3001}",
-        "\u{8B1B}\u{8AC7}\u{672C}",
-    ],
-);
+/// Public-domain pages of the National Diet Library, the language the caller names, and phrases that only
+/// the clearer read holds. The issue reports those of the first page as lost.
+const JAPANESE_PAGES: [(&str, &str, Option<&str>, &[&str]); 2] = [
+    (
+        "images/ndl_meiji_vertical_04.jpg",
+        "195f9a8f6630227cd98cea1a79cc0b60c3ef74b4c54d8f066b9245adb446f328",
+        None,
+        &[
+            "\u{3053}\u{308C}\u{3068}\u{540C}\u{6642}\u{306B}\u{3001}",
+            "\u{8457}\u{4F5C}\u{5BB6}\u{306F}\u{3001}",
+            "\u{8B1B}\u{8AC7}\u{672C}",
+        ],
+    ),
+    (
+        "images/ndl_meiji_vertical_07.jpg",
+        "66ed855ceef8dacfc317cb6226c5e727c7b708a929413373376f832f6f6e93f4",
+        Some("jpn_vert"),
+        &["\u{30B3}\u{30C8}\u{30CE}\u{5BB9}\u{6613}\u{30CA}\u{30E9}\u{30B6}\u{30EB}"],
+    ),
+];
 
 #[test]
 fn a_japanese_scan_takes_the_clearer_of_two_reads() {
@@ -96,15 +106,20 @@ fn a_japanese_scan_takes_the_clearer_of_two_reads() {
         helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "jpn_vert.traineddata");
         return;
     }
-    let config = ExtractionConfig {
-        use_cache: false,
-        ..Default::default()
-    };
-    let (path, sha256, phrases) = JAPANESE_PAGE;
-    let content = extract_bytes_document_blocking(&photo(path, sha256), "image/jpeg", &config)
-        .unwrap_or_else(|error| panic!("{path}: {error}"))
-        .content;
-    for phrase in phrases {
-        assert!(content.contains(phrase), "{phrase} missing from {content}");
+    for (path, sha256, language, phrases) in JAPANESE_PAGES {
+        let config = ExtractionConfig {
+            use_cache: false,
+            ocr: language.map(|language| OcrConfig {
+                language: vec![language.to_owned()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let content = extract_bytes_document_blocking(&photo(path, sha256), "image/jpeg", &config)
+            .unwrap_or_else(|error| panic!("{path}: {error}"))
+            .content;
+        for phrase in phrases {
+            assert!(content.contains(phrase), "{phrase} missing from {content}");
+        }
     }
 }

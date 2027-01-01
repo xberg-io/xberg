@@ -764,14 +764,16 @@ fn sample_anchors<T: Copy>(anchors: &[T]) -> Vec<T> {
         .collect()
 }
 
-fn least_squares_axis(anchors: &[(f64, f64)]) -> Option<AxisFit> {
+/// Least-squares line through the anchors. Anchors that do not span the axis, such as the words of one
+/// column, say nothing about its scale, which then stays `known_scale`.
+fn least_squares_axis(anchors: &[(f64, f64)], known_scale: f64) -> Option<AxisFit> {
     if anchors.is_empty() {
         return None;
     }
     if anchors.len() == 1 {
         return Some(AxisFit {
-            scale: 1.0,
-            offset: anchors[0].1 - anchors[0].0,
+            scale: known_scale,
+            offset: anchors[0].1 - known_scale * anchors[0].0,
         });
     }
     let count = anchors.len() as f64;
@@ -785,11 +787,15 @@ fn least_squares_axis(anchors: &[(f64, f64)]) -> Option<AxisFit> {
         .iter()
         .map(|(candidate, primary)| (candidate - mean_candidate) * (primary - mean_primary))
         .sum::<f64>();
-    let scale = if variance > 1.0 { covariance / variance } else { 1.0 };
+    let scale = if variance > 1.0 {
+        covariance / variance
+    } else {
+        known_scale
+    };
     if !scale.is_finite() || !(0.2..=5.0).contains(&scale) {
         return Some(AxisFit {
-            scale: 1.0,
-            offset: mean_primary - mean_candidate,
+            scale: known_scale,
+            offset: mean_primary - known_scale * mean_candidate,
         });
     }
     Some(AxisFit {
@@ -800,7 +806,7 @@ fn least_squares_axis(anchors: &[(f64, f64)]) -> Option<AxisFit> {
 
 /// Estimate one axis with a Theil-Sen line so a stray pair cannot bend the whole frame, then
 /// refine the least-squares fit over the anchors that agree with it.
-fn robust_axis(anchors: &[(f64, f64)]) -> AxisFit {
+fn robust_axis(anchors: &[(f64, f64)], known_scale: f64) -> AxisFit {
     let sample = sample_anchors(anchors);
     let mut slopes = Vec::new();
     for (index, (candidate, primary)) in sample.iter().enumerate() {
@@ -815,11 +821,11 @@ fn robust_axis(anchors: &[(f64, f64)]) -> AxisFit {
         }
     }
     let scale = if slopes.is_empty() {
-        1.0
+        known_scale
     } else {
         let slope = median(&mut slopes);
         if !slope.is_finite() || !(0.2..=5.0).contains(&slope) {
-            1.0
+            known_scale
         } else {
             slope
         }
@@ -842,7 +848,7 @@ fn robust_axis(anchors: &[(f64, f64)]) -> AxisFit {
         .filter(|(_, residual)| **residual <= tolerance)
         .map(|(anchor, _)| *anchor)
         .collect();
-    least_squares_axis(&inliers).unwrap_or(robust)
+    least_squares_axis(&inliers, known_scale).unwrap_or(robust)
 }
 
 fn fit_axis(anchors: &[(f64, f64)], fallback: AxisFit) -> AxisFit {
@@ -852,8 +858,8 @@ fn fit_axis(anchors: &[(f64, f64)], fallback: AxisFit) -> AxisFit {
             scale: fallback.scale,
             offset: anchors[0].1 - fallback.scale * anchors[0].0,
         },
-        2 => least_squares_axis(anchors).unwrap_or(fallback),
-        _ => robust_axis(anchors),
+        2 => least_squares_axis(anchors, fallback.scale).unwrap_or(fallback),
+        _ => robust_axis(anchors, fallback.scale),
     }
 }
 
