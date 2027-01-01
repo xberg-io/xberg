@@ -7842,9 +7842,9 @@ checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 
 [[package]]
 name = "tree-sitter-language-pack"
-version = "2.3.0"
+version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f29ba00c835b114a3fcb52af808e678298d90f2076dc3e422d100b7317954482"
+checksum = "04fdd9c78c0307d9994d6f800a72a827184904d9607edf0e514c3127d1ec687e"
 dependencies = [
  "ahash",
  "cc",

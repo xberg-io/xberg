@@ -1537,6 +1537,7 @@
     "rust/format_specific/format_mbox.md",
     "rust/format_specific/format_mhtml.md",
     "rust/format_specific/format_mkv.md",
+    "rust/format_specific/format_mov.md",
     "rust/format_specific/format_odg.md",
     "rust/format_specific/format_ogg.md",
     "rust/format_specific/format_ott.md",
@@ -20849,6 +20850,21 @@
     },
     {
       "key": {
+        "fixture_id": "format_mov",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_mov.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_odg",
         "language": "rust"
       },
@@ -33319,6 +33335,10 @@
       "language": "rust"
     },
     {
+      "fixture_id": "format_mov",
+      "language": "rust"
+    },
+    {
       "fixture_id": "format_odg",
       "language": "c"
     },
@@ -42058,6 +42078,10 @@
     },
     {
       "fixture_id": "format_mkv",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_mov",
       "language": "rust"
     },
     {

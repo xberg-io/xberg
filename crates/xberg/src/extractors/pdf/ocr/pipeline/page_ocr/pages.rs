@@ -30,6 +30,8 @@ mod native_evidence;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pages/native_text_recovery.rs"]
 mod native_text_recovery;
+#[path = "pages/page_result_accounting.rs"]
+mod page_result_accounting;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", not(feature = "layout-detection")))]
 #[path = "pages/paragraph_filtering.rs"]
 mod paragraph_filtering;
@@ -37,6 +39,8 @@ mod paragraph_filtering;
 mod primary_tables;
 #[path = "pages/selected_read_frame.rs"]
 mod selected_read_frame;
+#[path = "pages/selected_read_preparation.rs"]
+mod selected_read_preparation;
 #[path = "pages/structured_page_snapshot.rs"]
 mod structured_page_snapshot;
 #[cfg(not(feature = "layout-detection"))]
@@ -74,12 +78,17 @@ impl PageOcrContext<'_> {
     /// Post-process one page: recover what the read lost, then classify its paragraphs and
     /// accept or reject its text.
     async fn process_page(
-        self,
+        mut self,
         batch_start: usize,
         offset: usize,
         rendered: &RenderedBatch<'_>,
         reads: &mut BatchReads,
     ) -> OcrRunResult<Self> {
+        let page_idx = batch_start + offset;
+        let document_page_idx = self.page_index_offset + page_idx;
+        let document_page_number = (document_page_idx + 1) as u32;
+        let mut ocr_result = self.prepare_selected_read(page_idx, offset, rendered, reads).await?;
+
         let Self {
             mut content,
             mut images,
@@ -238,125 +247,6 @@ impl PageOcrContext<'_> {
         let encoded_batch = rendered.encoded.as_slice();
         #[allow(unused_variables)]
         let batch_slice = rendered.slice.as_deref();
-        let page_idx = batch_start + offset;
-        let document_page_idx = page_index_offset + page_idx;
-        let document_page_number = (document_page_idx + 1) as u32;
-        let ocr_result = reads.results[offset].take().expect("OCR result missing for page");
-        #[cfg(all(
-            test,
-            paddle_ocr,
-            feature = "ocr",
-            feature = "bundle-tessdata-eng",
-            not(target_arch = "wasm32")
-        ))]
-        let mut ocr_result = sparse_glyph_read::test_implicit_attempt(
-            ocr_result,
-            base_ocr_config,
-            encoded_batch[offset].2,
-            encoded_batch[offset].3,
-            page_ocr_hints
-                .as_ref()
-                .and_then(|hints| hints.sparse_glyph_trial.as_ref()),
-        );
-        #[cfg(not(all(
-            test,
-            paddle_ocr,
-            feature = "ocr",
-            feature = "bundle-tessdata-eng",
-            not(target_arch = "wasm32")
-        )))]
-        let mut ocr_result = ocr_result;
-        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        if let Some(words) = page_ocr_hints
-            .as_ref()
-            .and_then(|hints| hints.sparse_glyph_trial.as_ref())
-            && !sparse_glyph_read::accepted_pipeline_read(
-                words,
-                &ocr_result,
-                (encoded_batch[offset].2, encoded_batch[offset].3),
-                &base_ocr_config.effective_thresholds(),
-                backend.capabilities().confidence_semantics,
-            )
-        {
-            return Err(sparse_glyph_read::declined());
-        }
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        // The complete source supplies this count. A detached page counts the document it came
-        // from: a build with an automatic fallback stage reads a one-page scan through the
-        // per-page pipeline, which detaches it. Stored-scan and layout-guided calls have zero. ~keep
-        if let Some(rows) = ocr_result.ocr_internal_document.as_ref().and_then(|doc| {
-            let source_page_count = match detached_page {
-                _ if lazy_pdf_page_count != 0 => lazy_pdf_page_count,
-                Some(page) if !has_stored_scan && !has_layout_detections => {
-                    page.document.page_count().unwrap_or_default()
-                }
-                _ => 0,
-            };
-            super::document::certified_scan_html_rows(config, source_page_count, builtin_tesseract, doc)
-        }) {
-            owned_scan_rows = Some(rows.to_owned());
-        }
-
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if !has_stored_scan
-            && !tall_source_used
-            && reads.upright_correction[offset].0 == 0
-            // The probe has nothing to anchor without a retained read. ~keep
-            && ocr_result.retained_hocr_read.is_some()
-            && let Some(source) = detached_page
-                .map(|page| (page.document, document_page_idx))
-                .or_else(|| {
-                    lazy_pdf_render_state
-                        .as_ref()
-                        .map(|(pdf, _, _)| (pdf.as_ref(), page_idx))
-                })
-            && !skip_optional_read_at_limit(config, content, detached_page.is_some(), &mut page_failure_warnings)
-        {
-            let plan = super::tall_source::plan_anchored_occurrences(
-                &ocr_result,
-                &backend,
-                config,
-                &config.ocr_for_page(base_ocr_config, document_page_idx),
-                source,
-                &encoded_batch[offset],
-            )
-            .await?;
-            apply_anchored_source_plan(&mut ocr_result, plan);
-        }
-
-        discard_unplaceable_native_rotation(&mut ocr_result);
-        #[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
-        if let Some(read) = ocr_result.retained_hocr_read.as_ref() {
-            tracing::trace!(total_pages, has_stored_scan, tall_source_used,
-                raw_frame = ocr_result.raw_ocr_source_frame.is_some(),
-                frame = ?page_read_dimensions(&ocr_result),
-                read_frame = ?read.dimensions,
-                owners = ocr_result.ocr_internal_document.as_ref()
-                    .is_some_and(|doc| read.matches(&read.transcript, read.dimensions, doc)),
-                "selected OCR batch receipt gates");
-        }
-
-        if total_pages == 1
-            && ocr_result.raw_ocr_source_frame.is_none()
-            && let Some(read) = ocr_result.retained_hocr_read.take()
-            && let Some(frame) = page_read_dimensions(&ocr_result)
-            && let Some(doc) = ocr_result.ocr_internal_document.as_ref()
-            && read.matches(&read.transcript, frame, doc)
-        {
-            #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-            if !has_stored_scan && !tall_source_used {
-                region_replay_raster = super::tall_source::region_replay::certified_raster(
-                    &read,
-                    &ocr_result,
-                    &encoded_batch[offset],
-                    config,
-                    (base_ocr_config, &backend),
-                    reads.upright_correction[offset].0,
-                );
-            }
-            retained_hocr_read = Some(read);
-        }
-
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         native_evidence::collect(
             native_evidence::PageRead {
@@ -683,41 +573,25 @@ impl PageOcrContext<'_> {
             image_fallback_warnings.push(recovered.warning);
         }
 
-        // Read after the fallback above, which drops the metadata of a read it replaces. ~keep
-        // #1575: capture once, from the first page that has any -- see this function's
-        // `backend_additional_metadata` declaration for why a single representative page
-        // is the right granularity here.
-        if backend_additional_metadata.is_none() && !ocr_result.metadata.additional.is_empty() {
-            backend_additional_metadata = Some(ocr_result.metadata.additional.clone());
-        }
-        if let Some(conf_val) = ocr_result
-            .metadata
-            .additional
-            .get("mean_text_conf")
-            .and_then(|v| v.as_i64())
-        {
-            conf_sum += conf_val as f64;
-            conf_count += 1;
-        }
-
-        // Report a page whose backend call failed, now that the fallback above has had
-        // its chance to recover it (#1444). Either way the failure is visible: a page
-        // that vanishes silently is the defect this replaces.
-        if let Some((backend_error, error)) = reads.errors[offset].take() {
-            let report = backend_failure::report(
-                document_page_number,
-                error,
-                &ocr_result.content,
-                pages_with_recovered_xobject_payload[page_idx],
+        page_result_accounting::account(
+            page_result_accounting::Page {
+                index: page_idx,
+                number: document_page_number,
+                read: &ocr_result,
+                backend_error: reads.errors[offset].take(),
+                recovered_xobject_payload: pages_with_recovered_xobject_payload[page_idx],
                 xobject_retry_ran_empty,
-            );
-            if report.empty_xobject_retry {
-                pages_with_empty_xobject_retry.push(document_page_number);
-            }
-            pending_page_failure_warnings.push((page_idx, report.failure.recovered, report.warning));
-            page_failures.push(report.failure);
-            page_backend_errors.push(backend_error);
-        }
+            },
+            page_result_accounting::State {
+                backend_additional_metadata: &mut backend_additional_metadata,
+                confidence_sum: &mut conf_sum,
+                confidence_count: &mut conf_count,
+                empty_xobject_retries: &mut pages_with_empty_xobject_retry,
+                pending_failure_warnings: &mut pending_page_failure_warnings,
+                failures: &mut page_failures,
+                backend_errors: &mut page_backend_errors,
+            },
+        );
 
         // Both are read by the `pdf` margin-warning/page-content code below in every
         // feature set, but only written inside the two assembly blocks -- so with
