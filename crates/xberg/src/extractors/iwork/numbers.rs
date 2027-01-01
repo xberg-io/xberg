@@ -4,8 +4,8 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::error::XbergError;
 use crate::extractors::iwork::{
-    IwaExpansionBudget, collect_iwa_paths, extract_metadata_from_zip, open_iwork_zip, push_member_parse_warning,
-    read_iwa_file, validate_iwork_zip,
+    IwaExpansionBudget, collect_iwa_paths, embedded, extract_metadata_from_zip, open_iwork_zip,
+    push_member_parse_warning, read_iwa_file, validate_iwork_zip,
 };
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::security::{SecurityBudget, SecurityLimits};
@@ -145,6 +145,7 @@ mod field {
     pub(super) const ARCHIVE_SHOULD_MERGE: u32 = 3;
     pub(super) const MESSAGE_TYPE: u32 = 1;
     pub(super) const MESSAGE_LENGTH: u32 = 3;
+    pub(super) const MESSAGE_OBJECT_REFERENCE: u32 = 5;
     pub(super) const MESSAGE_BASE_INDEX: u32 = 7;
     pub(super) const DOCUMENT_SHEET: u32 = 1;
     pub(super) const SHEET_NAME: u32 = 1;
@@ -177,6 +178,9 @@ mod field {
     pub(super) const ROW_HAS_WIDE_OFFSETS: u32 = 8;
 }
 
+/// The field of a reference that holds the identifier it refers to.
+const REFERENCE_IDENTIFIER_FIELD: u32 = 1;
+
 mod wire {
     pub(super) const VARINT: u64 = 0;
     pub(super) const FIXED64: u64 = 1;
@@ -203,21 +207,21 @@ struct IwaObject {
 type IwaObjects = HashMap<u64, Vec<IwaObject>>;
 
 #[derive(Clone, Copy, Debug)]
-enum ProtoValue<'a> {
+pub(super) enum ProtoValue<'a> {
     Varint(u64),
     Bytes(&'a [u8]),
 }
 
 #[derive(Clone, Copy, Debug)]
-struct ProtoField<'a> {
+pub(super) struct ProtoField<'a> {
     number: u32,
     value: ProtoValue<'a>,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct IwaMessageInfo {
-    object_type: u32,
-    payload_length: u64,
+pub(super) struct IwaMessageInfo {
+    pub(super) object_type: u32,
+    pub(super) payload_length: u64,
     base_index: Option<usize>,
 }
 
@@ -463,7 +467,7 @@ pub(super) fn storage_texts(data: &[u8], budget: &mut SecurityBudget) -> Result<
     Ok(texts)
 }
 
-fn parse_iwa_segment_header(
+pub(super) fn parse_iwa_segment_header(
     data: &[u8],
     position: &mut usize,
     budget: &mut SecurityBudget,
@@ -480,6 +484,26 @@ fn parse_iwa_segment_header(
     let should_merge = field_varint(&header_fields, field::ARCHIVE_SHOULD_MERGE).is_some_and(|value| value != 0);
     let message_infos = parse_iwa_message_infos(&header_fields, budget)?;
     Ok((identifier, should_merge, message_infos))
+}
+
+/// The objects that each message of the archive at `position` owns or places. References back to a
+/// parent are not listed. Reading text does not need them, so they are not a part of the header
+/// that [`parse_iwa_segment_header`] returns, and cannot make that fail.
+pub(super) fn iwa_message_references(
+    data: &[u8],
+    position: usize,
+    budget: &mut SecurityBudget,
+) -> Result<Vec<Vec<u64>>> {
+    let (header_length, prefix_length) = read_varint_at(data, position)?;
+    let start = position + prefix_length;
+    let end = checked_end(start, header_length, data.len(), "IWA archive header")?;
+    let header_fields = parse_proto_fields(&data[start..end], budget)?;
+    field_bytes(&header_fields, field::ARCHIVE_MESSAGE_INFO)
+        .map(|message| {
+            let message_fields = parse_proto_fields(message, budget)?;
+            field_varints(&message_fields, field::MESSAGE_OBJECT_REFERENCE, budget)
+        })
+        .collect()
 }
 
 fn parse_iwa_message_infos(fields: &[ProtoField<'_>], budget: &mut SecurityBudget) -> Result<Vec<IwaMessageInfo>> {
@@ -1289,7 +1313,7 @@ fn civil_date_from_unix_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-fn parse_proto_fields<'a>(data: &'a [u8], budget: &mut SecurityBudget) -> Result<Vec<ProtoField<'a>>> {
+pub(super) fn parse_proto_fields<'a>(data: &'a [u8], budget: &mut SecurityBudget) -> Result<Vec<ProtoField<'a>>> {
     budget.enter()?;
     let result = parse_proto_fields_inner(data, budget);
     budget.leave();
@@ -1372,7 +1396,7 @@ fn read_varint_at(data: &[u8], position: usize) -> Result<(u64, usize)> {
     }
 }
 
-fn checked_end(position: usize, length: u64, total: usize, description: &str) -> Result<usize> {
+pub(super) fn checked_end(position: usize, length: u64, total: usize, description: &str) -> Result<usize> {
     let length = usize::try_from(length).map_err(|_| numbers_parse_error(&format!("{description} length overflow")))?;
     let end = position
         .checked_add(length)
@@ -1383,7 +1407,7 @@ fn checked_end(position: usize, length: u64, total: usize, description: &str) ->
     Ok(end)
 }
 
-fn field_varint(fields: &[ProtoField<'_>], number: u32) -> Option<u64> {
+pub(super) fn field_varint(fields: &[ProtoField<'_>], number: u32) -> Option<u64> {
     fields.iter().find_map(|field| match field {
         ProtoField {
             number: field_number,
@@ -1393,11 +1417,50 @@ fn field_varint(fields: &[ProtoField<'_>], number: u32) -> Option<u64> {
     })
 }
 
+/// The object or data identifier of every reference in field `number`. A malformed one is an error.
+pub(super) fn field_references(
+    fields: &[ProtoField<'_>],
+    number: u32,
+    budget: &mut SecurityBudget,
+) -> Result<Vec<u64>> {
+    let mut identifiers = Vec::new();
+    for field in fields.iter().filter(|field| field.number == number) {
+        let ProtoValue::Bytes(reference) = field.value else {
+            return Err(numbers_parse_error("a reference is not a message"));
+        };
+        let reference = parse_proto_fields(reference, budget)?;
+        let identifier = field_varint(&reference, REFERENCE_IDENTIFIER_FIELD)
+            .ok_or_else(|| numbers_parse_error("a reference has no identifier"))?;
+        identifiers.push(identifier);
+    }
+    Ok(identifiers)
+}
+
+/// Every value of a repeated varint field, packed or not.
+fn field_varints(fields: &[ProtoField<'_>], number: u32, budget: &mut SecurityBudget) -> Result<Vec<u64>> {
+    let mut values = Vec::new();
+    for field in fields.iter().filter(|field| field.number == number) {
+        match field.value {
+            ProtoValue::Varint(value) => values.push(value),
+            ProtoValue::Bytes(packed) => {
+                let mut position = 0usize;
+                while position < packed.len() {
+                    budget.step()?;
+                    let (value, length) = read_varint_at(packed, position)?;
+                    values.push(value);
+                    position += length;
+                }
+            }
+        }
+    }
+    Ok(values)
+}
+
 fn field_usize(fields: &[ProtoField<'_>], number: u32) -> Option<usize> {
     field_varint(fields, number).and_then(|value| usize::try_from(value).ok())
 }
 
-fn field_bytes<'data, 'fields>(
+pub(super) fn field_bytes<'data, 'fields>(
     fields: &'fields [ProtoField<'data>],
     number: u32,
 ) -> impl Iterator<Item = &'data [u8]> + 'fields
@@ -1482,6 +1545,7 @@ impl InternalDocumentExtractor for NumbersExtractor {
         for warning in data.warnings {
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }
+        embedded::attach_children(&mut doc, content, embedded::IworkApp::Numbers, config).await?;
         Ok(doc)
     }
 

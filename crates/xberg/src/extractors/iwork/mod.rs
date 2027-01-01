@@ -14,6 +14,7 @@
 //! 2. The decompressed payload is a sequence of protobuf `TSP.ArchiveInfo`-framed
 //!    messages from which text strings are extracted using raw wire parsing.
 
+mod embedded;
 pub mod keynote;
 pub mod numbers;
 pub mod pages;
