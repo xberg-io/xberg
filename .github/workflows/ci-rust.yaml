@@ -1,59 +1,94 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  native-ink:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6050-same-colour-native-ink'
+    name: Same-colour native glyph paint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact product, test overlay, and tracked fixture
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          product=799dc935191c10792aff3933c32286c283e1dd7e
+          test_path=crates/xberg-native-pdf/src/rendering/text_ink_tests.rs
+          workflow=.github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA $product"
+          test "$(git rev-parse "$product^{tree}")" = 2042bda0adba63ed31ce11db99e6513bdfe2e059
+          test "$(git rev-parse "HEAD^{tree}")" = "$PROOF_TREE"
+          diff -u <(printf '%s\n' "$workflow" "$test_path") <(git diff --name-only "$product" HEAD)
+          test "$(git rev-parse "HEAD:$test_path")" = 199e4692d7182d7b0c212b3971cc74a330053e6a
+          test -z "$(git status --porcelain)"
+          sha256sum --check <<'PINNED'
+          3ff8d471039963ace93f29358ca95f5ed289e944a3336e6c13a9102bb685b5f9  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/same-colour-title.pdf
+          PINNED
+          printf 'CARGO_TARGET_DIR=%s/xberg-6050-native-ink\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6050-native-ink
+          use-sccache: "true"
+
+      - name: Verify real full-color render pairs and both visible controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          selector=rendering::text_ink_tests::same_colour_fallback_has_no_visible_native_glyph_paint
+          log="$RUNNER_TEMP/6050-native-ink.log"
+          result=0
+          cargo test --locked -p xberg-native-pdf --lib "$selector" -- --exact --show-output > "$log" 2>&1 || result=$?
+          python3 - "$selector" "$log" "$result" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          selector, filename, status = sys.argv[1:]
+          log = Path(filename).read_text(encoding="utf-8", errors="replace")
+          rows = re.findall(
+              r"^proof6050_ink case=(visible|faint|same_colour) width=(\d+) height=(\d+) native_words=(\d+) "
+              r"painted_spans=(\d+) complete_words=(true|false) all_in_frame=(true|false) changed=(\d+) "
+              r"mask_sha256=([0-9a-f]{64})$",
+              log,
+              re.MULTILINE,
+          )
+          for row in rows:
+              print("proof6050_ink", *row)
+          collected = len(re.findall(r"^running 1 test$", log, re.MULTILINE))
+          passed = len(re.findall(rf"^test {re.escape(selector)} \.\.\. ok$", log, re.MULTILINE))
+          codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.MULTILINE)))
+          print(f"proof6050_ink exit={status} collected={collected} passed={passed} rows={len(rows)} compiler_codes={codes}")
+          if status != "0" or collected != 1 or passed != 1 or len(rows) != 3:
+              raise SystemExit("exact render proof did not complete successfully")
+          if [row[0] for row in rows] != ["visible", "faint", "same_colour"]:
+              raise SystemExit("expected exactly one receipt per render comparison")
+          for case, width, height, words, spans, complete, in_frame, changed, _ in rows:
+              expected = ("1224", "1584", "2") if case == "same_colour" else ("400", "400", "1")
+              if (width, height, words) != expected or int(spans) < 1 or (complete, in_frame) != ("true", "true"):
+                  raise SystemExit(f"incomplete native paint evidence: {case}")
+              if (int(changed) == 0) != (case == "same_colour"):
+                  raise SystemExit(f"unexpected full-color paint difference: {case}")
+          PY
