@@ -1,59 +1,83 @@
-name: CI Rust
-
+name: Verify QuickTime playback track selection
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Signed workflow-only overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Verify the reversed QuickTime track order
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6185-quicktime-playback-track'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Require exact candidate and tests-only baseline
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          green=$(git rev-parse HEAD^)
+          red=$(git rev-parse "$green^")
+          previous=0bd3937d1b95ef6025f1fd6fee3b8fd2001da041
+          fixture=crates/xberg/tests/fixtures/audio/dual-track-pcm-aac.mov
+          test_file=crates/xberg/tests/transcription_formats.rs
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse "$red^")" = "$previous"
+          test "$(git rev-parse "$green^{tree}")" = 92bf1e5a34558ac4d890887b341ddca6b128d405
+          test "$(git diff --name-only "$green" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git diff --name-only "$previous" "$red")" = "$(printf '%s\n' "$fixture" "$test_file")"
+          for path in "$fixture" "$test_file"; do
+            test "$(git rev-parse "$red:$path")" = "$(git rev-parse "$green:$path")"
+          done
+          printf '%s  %s\n' 8c4f05e9d89a57d978276722f6e132a0015bca574d4f54edfff2c46187c46f0f "$fixture" | sha256sum --check
+          printf 'RED=%s\nGREEN=%s\n' "$red" "$green" >> "$GITHUB_ENV"
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5781-quicktime
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - name: Confirm the reversed order fails only before the repair
+        run: |
+          set -euo pipefail
+          case_name=selects_enabled_quicktime_aac_after_the_first_pcm_track
+          red_log="$RUNNER_TEMP/5781-track-red.log"
+          green_log="$RUNNER_TEMP/5781-track-green.log"
+          git switch --detach "$RED"
+          rc=0
+          cargo test --locked -p xberg --features transcription --test transcription_formats \
+            -- --exact "$case_name" --test-threads=1 --color never >"$red_log" 2>&1 || rc=$?
+          if [[ "$rc" != 101 ]]; then
+            printf 'baseline_exit=%d\n' "$rc"
+            exit 1
+          fi
+          grep -Fx "test $case_name ... FAILED" "$red_log"
+          grep -E '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;' "$red_log"
+          grep -E '^dual-track-pcm-aac\.mov: only [0-9.e-]+ of the energy is at 440 Hz$' "$red_log"
+          git switch --detach "$GREEN"
+          cargo test --locked -p xberg --features transcription --test transcription_formats \
+            -- --test-threads=1 --color never | tee "$green_log"
+          grep -Fx "test $case_name ... ok" "$green_log"
+          grep -Fx 'test decodes_the_default_aac_track_in_a_dual_track_quicktime_file ... ok' "$green_log"
+          grep -Fx 'test quicktime_extraction_routes_bytes_and_local_file_to_the_duration_limit ... ok' "$green_log"
+          grep -Fx 'test rejects_partial_quicktime_and_enforces_its_input_byte_limit ... ok' "$green_log"
+          grep -E '^test result: ok\. 19 passed; 0 failed; 0 ignored;' "$green_log"
+          printf 'expected_track_selection_failure=1 final_transcription_passes=19\n'
