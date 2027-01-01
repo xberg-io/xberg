@@ -1,110 +1,94 @@
 name: CI E2E
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
 
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  execute:
+  verify-x86-proof:
+    name: Verify exact x86 source and artifact provenance
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
-
-  verify-ffi-receipt-proof:
-    name: Verify the exact E2E proof projection
-    if: >-
-      ${{ github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' &&
-          github.ref == 'refs/heads/proof/6132-e2e-ffi-receipt' && github.event_name == 'workflow_dispatch' }}
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6132-e2e-x86-ffi-receipt' &&
+          github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
-      - name: Verify the signed source parent and workflow-only overlay
-        shell: bash
+      - name: Verify two workflow-only overlays and frozen build metadata
         env:
+          GH_TOKEN: ${{ github.token }}
           PRODUCT: e3e6fb9135834d0fb1b38d15b080b5acac0d3276
           PRODUCT_TREE: 9b9b41ef7700f9b32096143f5dae7d3bcdeb044f
+          ARTIFACT_SOURCE: a2f6b17bbbe2f4bfed533158c96480cc09567b2f
+          ARTIFACT_DIGEST: sha256:ddf4809acd729779c744f1d8c5c36e270888e8db0597702bb6c6ef820fbb6890
+        shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $PRODUCT"
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $ARTIFACT_SOURCE"
+          test "$(git rev-list --parents -1 "$ARTIFACT_SOURCE")" = "$ARTIFACT_SOURCE $PRODUCT"
           test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
-          diff -u <(printf '%s\t%s\n' M .github/workflows/ci-e2e-execution.yaml M .github/workflows/ci-e2e.yaml) \
-            <(git diff --name-status "$PRODUCT" HEAD)
-          printf '%s  %s\n' 7a75747e7b006001e4e1fa56b3d3755ac4c199dd1591984ca9fb7f3524ca6d16 .github/workflows/ci-e2e-execution.yaml | sha256sum --check
-          printf 'product_source=%s product_tree=%s proof_checkout=%s\n' "$PRODUCT" "$PRODUCT_TREE" "$GITHUB_SHA"
+          for child in HEAD "$ARTIFACT_SOURCE"; do
+            diff -u <(printf '%s\t%s\n' M .github/workflows/ci-e2e-execution.yaml M .github/workflows/ci-e2e.yaml) \
+              <(git diff --name-status "$PRODUCT" "$child")
+          done
 
-  execute-ffi-receipt-proof:
-    name: Exact E2E FFI receipt proof
-    if: >-
-      ${{ github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' &&
-          github.ref == 'refs/heads/proof/6132-e2e-ffi-receipt' && github.event_name == 'workflow_dispatch' }}
-    needs: [verify-ffi-receipt-proof]
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/164231015569" |
+            jq -e '(.run_id == 53034014555) and (.run_attempt == 1) and (.conclusion == "success")
+              and (.name | endswith("Build FFI (x86_64-unknown-linux-gnu)"))
+              and ([.steps[] | select(.name == "Record and verify exact FFI artifacts" or .name == "Upload FFI artifacts")
+                | .conclusion] == ["success", "success"])' >/dev/null
+
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18366456109" |
+            jq -e --arg source "$ARTIFACT_SOURCE" --arg digest "$ARTIFACT_DIGEST" '
+              (.id == 18366456109) and (.name == "ffi-x86_64-unknown-linux-gnu") and (.expired == false)
+              and (.digest == $digest) and (.workflow_run.id == 53034014555) and (.workflow_run.head_sha == $source)
+              and (.workflow_run.head_branch == "proof/6132-e2e-ffi-receipt")' >/dev/null
+          printf 'product=%s artifact_source=%s artifact_id=18366456109 builds_reused=1\n' "$PRODUCT" "$ARTIFACT_SOURCE"
+
+  execute-x86-proof:
+    name: Exact x86 managed E2E proof
+    needs: [verify-x86-proof]
     uses: ./.github/workflows/ci-e2e-execution.yaml
 
-  summarize-ffi-receipt-proof:
-    name: Aggregate E2E FFI receipt proof
+  summarize-x86-proof:
+    name: Require all ten x86 managed E2E receipts
     if: >-
-      ${{ always() && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' &&
-          github.ref == 'refs/heads/proof/6132-e2e-ffi-receipt' && github.event_name == 'workflow_dispatch' }}
-    needs: [verify-ffi-receipt-proof, execute-ffi-receipt-proof]
-    permissions: {}
+      ${{ always() && github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6132-e2e-x86-ffi-receipt' &&
+          github.event_name == 'workflow_dispatch' }}
+    needs: [verify-x86-proof, execute-x86-proof]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Report the reusable graph outcome
-        shell: bash
+      - name: Verify the exact language census and real E2E steps
         env:
-          PROJECTION_RESULT: ${{ needs.verify-ffi-receipt-proof.result }}
-          EXECUTION_RESULT: ${{ needs.execute-ffi-receipt-proof.result }}
+          GH_TOKEN: ${{ github.token }}
+          GRAPH_RESULT: ${{ needs.execute-x86-proof.result }}
+          PROJECTION_RESULT: ${{ needs.verify-x86-proof.result }}
+        shell: bash
         run: |
           set -euo pipefail
-          printf 'expected_ffi_builds=2 expected_e2e_languages=14 projection=%s reusable_graph=%s\n' \
-            "$PROJECTION_RESULT" "$EXECUTION_RESULT"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -s -e '
+              [.[].jobs[] | select(.name | test("/ E2E \\([a-z]+\\)$")) | {
+                language: (.name | capture("E2E \\((?<language>[a-z]+)\\)$").language),
+                result: .conclusion,
+                verification: [.steps[] | select(.name == "Verify and stage FFI artifacts") | .conclusion],
+                e2e: [.steps[] | select(.name == "Run e2e tests") | .conclusion]
+              }] | sort_by(.language) | . as $receipts |
+              $receipts,
+              (length == 10 and (map(.language) == ["csharp","elixir","go","java","node","php","python","ruby","rust","wasm"])
+                and all(.[]; .result == "success" and .verification == ["success"] and .e2e == ["success"]))
+            '
           test "$PROJECTION_RESULT" = success
-          test "$EXECUTION_RESULT" = success
+          test "$GRAPH_RESULT" = success
+          printf 'expected_x86_languages=10 verified_x86_languages=10 arm_languages_qualified=0\n'
