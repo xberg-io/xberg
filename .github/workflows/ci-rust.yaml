@@ -7,10 +7,10 @@ permissions:
   contents: read
 
 jobs:
-  separate-page-receipts:
+  opener-position:
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5818-separate-page-receipts' &&
+          github.ref == 'refs/heads/proof/5818-opener-position' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
           submodules: true
 
@@ -33,7 +33,11 @@ jobs:
         run: |
           set -euo pipefail
           product=51207cd0c2bf5b161ec4da77054b54a66d5351a7
-          test "$(git show -s --format=%P HEAD)" = "$product"
+          parent=941ca130df6a76c9c598a65622ab81ca946709ab
+          test "$(git show -s --format=%P HEAD)" = "$parent"
+          test "$(git show -s --format=%P "$parent")" = "$product"
+          test "$(git rev-parse "$parent^{tree}")" = 928d25102fb155c4a9b6f2e01853d9c6ed1acd35
+          test "$(git diff --name-only "$parent" HEAD)" = .github/workflows/ci-rust.yaml
           test "$(git rev-parse "$product^{tree}")" = 73dca5392c9ac0611c61c4c666b91c94fc477044
           test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
           test "$(git hash-object crates/xberg/tests/pdf_nested_script_stack.rs)" = d707fa367725c30528042e5bdf95a753e30ed339
@@ -172,9 +176,105 @@ jobs:
           from pathlib import Path
 
           directory = Path(sys.argv[1])
+          original = Path("crates/xberg/tests/pdf_nested_script_stack.rs").read_text(encoding="utf-8")
+          script_assertions = original.split("let neighbor = page(1524);", 1)[1].split("page(1522)", 1)[0]
+          expected_scripts = [
+              json.loads(literal)
+              for literal in re.findall(r'neighbor\.contains\(("[^\n]*?")\)', script_assertions)
+          ]
+          if len(expected_scripts) != 2 or not all(expected_scripts):
+              sys.exit("p1524_expected_witness_count_mismatch")
+
+          def occurrence_lines(lines, pattern):
+              return [index for index, line in enumerate(lines, 1) for _ in re.finditer(pattern, line)]
+
+          inline_pattern = r"(?<![\\$])\$(?!\$)[^$\n]+(?<![\\$])\$(?!\$)"
+
+          def math_counts(lines):
+              delimiters = sum(line.strip() == "$$" for line in lines)
+              inline = len(occurrence_lines(lines, inline_pattern))
+              return inline, delimiters // 2, delimiters % 2
+
+          def opener_position(route, text):
+              lines = text.splitlines()
+              number_lines = occurrence_lines(lines, r"(?<![0-9])1522(?![0-9])")
+              first = occurrence_lines(lines, r"\bSince\b")
+              second = occurrence_lines(lines, r"\bConsequently\b")
+              number = number_lines[0] if number_lines else 0
+              number_text = lines[number - 1].strip() if number else ""
+              if not number_lines:
+                  role = "absent"
+              elif len(number_lines) > 1:
+                  role = "multiple"
+              elif number_text == "1522":
+                  role = "standalone"
+              elif re.fullmatch(r"#{1,6}\s+1522\s*#*", number_text):
+                  role = "heading"
+              else:
+                  role = "same_line_as_other_content"
+
+              first_line = first[0] if first else 0
+              second_line = second[0] if second else 0
+              interval = lines[first_line - 1 : second_line] if first_line and first_line <= second_line else []
+              preceding = sum(bool(line.strip()) for line in lines[: first_line - 1]) if first_line else -1
+              between = sum(bool(line.strip()) for line in interval[1:-1]) if interval else -1
+              inline, displays, unmatched = math_counts(interval)
+              first_anchor_inline, _, _ = math_counts(interval[:1])
+              first_math = next((
+                  first_line + offset
+                  for offset, line in enumerate(interval)
+                  if line.strip() == "$$" or re.search(inline_pattern, line)
+              ), 0)
+              print(
+                  f"opener_position route={route} number_occurrences={len(number_lines)} number_line={number} "
+                  f"number_role={role} first_occurrences={len(first)} first_line={first_line} "
+                  f"second_occurrences={len(second)} second_line={second_line} "
+                  f"preceding_nonblank={preceding} between_nonblank={between} "
+                  f"number_before_first={int(0 < number < first_line)} "
+                  f"first_formula_line={first_math} first_anchor_inline_math={first_anchor_inline} "
+                  f"interval_inline_math={inline} "
+                  f"interval_display_blocks={displays} interval_unpaired_display_delimiters={unmatched}"
+              )
+
+          def script_position(text):
+              page_marker = "<!-- PAGE 1524 -->"
+              next_marker = "<!-- PAGE 1525 -->"
+              tail = text.partition(page_marker)[2]
+              page, found, _ = tail.partition(next_marker)
+              if text.count(page_marker) != 1 or text.count(next_marker) != 1 or not found:
+                  print("script_position route=whole page=1524 result=unavailable")
+                  return False
+              page = page.strip()
+              lines = page.splitlines()
+              inline, displays, unmatched = math_counts(lines)
+              print(
+                  f"script_position route=whole page=1524 lines={len(lines)} inline_math={inline} "
+                  f"display_blocks={displays} unpaired_display_delimiters={unmatched}"
+              )
+              ell_lines = occurrence_lines(lines, r"\\ell\b|ℓ")
+              ell_context = [lines[index - 1] for index in sorted(set(ell_lines))]
+              subscripts = sum(line.count("_{") for line in ell_context)
+              superscripts = sum(line.count("^{") for line in ell_context)
+              print(
+                  f"script_ell_atoms occurrences={len(ell_lines)} first_line={next(iter(ell_lines), 0)} "
+                  f"same_line_subscripts={subscripts} same_line_superscripts={superscripts}"
+              )
+              compact = re.sub(r"\s+", "", page)
+              for index, expected in enumerate(expected_scripts, 1):
+                  position = page.find(expected)
+                  line = page.count("\n", 0, position) + 1 if position >= 0 else 0
+                  compact_count = compact.count(re.sub(r"\s+", "", expected))
+                  print(
+                      f"script_witness index={index} exact_occurrences={page.count(expected)} "
+                      f"first_exact_line={line} ignoring_whitespace_occurrences={compact_count}"
+                  )
+              return True
+
           executed = 0
           complete = 0
           strict = 0
+          opener_receipts = 0
+          script_receipts = 0
           for route, number in (("whole", 1522), ("isolated", 1)):
               exit_file = directory / f"{route}.exit"
               if not exit_file.is_file():
@@ -208,6 +308,8 @@ jobs:
                   print(f"route={route} native={int(native)} page_shape={int(correct_pages)} "
                         f"marker_count={marker_count} next_marker_count={next_marker_count}")
                   continue
+              if route == "whole":
+                  script_receipts += script_position(text)
               if marker_count:
                   text = text.partition(marker)[2]
               if route == "whole":
@@ -216,6 +318,8 @@ jobs:
                       print(f"route={route} result=next_marker_precedes_page")
                       continue
               text = text.strip()
+              opener_position(route, text)
+              opener_receipts += 1
               anchors = ("Since", "invertible", "given by", "Consequently")
               positions = [text.find(anchor) for anchor in anchors]
               present = sum(position >= 0 for position in positions)
@@ -231,7 +335,8 @@ jobs:
               complete += present == len(anchors)
               strict += ordered and separated_number and not fused
           print(f"cli_reads={executed}/2 complete_receipts={complete}/2 ordered_separated={strict}/2")
-          if (executed, complete, strict) != (2, 2, 2):
+          print(f"opener_diagnostics={opener_receipts}/2 script_diagnostics={script_receipts}/1")
+          if (executed, complete, strict, opener_receipts, script_receipts) != (2, 2, 2, 2, 1):
               raise SystemExit(1)
           PYCODE
 
