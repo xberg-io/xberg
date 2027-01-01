@@ -1090,6 +1090,63 @@ mod tests {
     }
 
     #[test]
+    fn a_read_that_the_backend_turned_gives_no_table_a_place_and_keeps_their_order() {
+        let bytes = typed_label_pdf(false);
+        let config = crate::ExtractionConfig::default();
+        let native = PdfDocument::from_bytes(bytes.clone())
+            .unwrap()
+            .extract_text(0)
+            .expect("read native PDF text");
+        let table = |name: &str, y0: f64| crate::types::Table {
+            cells: vec![
+                vec![name.into(), "Census".into()],
+                vec!["Lanterns".into(), "137".into()],
+            ],
+            bounding_box: Some(crate::types::BoundingBox {
+                x0: 72.0,
+                y0,
+                x1: 300.0,
+                y1: y0 + 90.0,
+            }),
+            page_number: 1,
+            ..Default::default()
+        };
+        // The read prints the table first whose box stands lower on the page. ~keep
+        let tables = vec![table("Depot", 330.0), table("Reach", 500.0)];
+        let read = [&tables[0], &tables[1]].map(|table| crate::rendering::common::render_table_markdown(&table.cells));
+        let read = read.each_ref().map(|rows| rows.trim_end()).join("\n\n");
+        for (turned, held, leads) in [(false, [1, 0], LABEL), (true, [0, 1], "| Depot")] {
+            let mut document = InternalDocument::new("application/pdf");
+            document.tables = tables.clone();
+            for (key, value) in [
+                (OCR_AUTO_ROTATED_METADATA_KEY, serde_json::json!(turned)),
+                (OCR_ORIENTATION_DEGREES_METADATA_KEY, serde_json::json!(180)),
+            ] {
+                document.metadata.additional.insert(key.into(), value);
+            }
+            let mut documents = [(1, document)].into_iter().collect();
+            let page = PlacedPage {
+                number: 1,
+                scale: Some((1.0, 1.0)),
+                paragraphs: &Default::default(),
+                documents: &mut documents,
+            };
+            let mut geometry = MergeGeometrySession::new(&bytes, &config);
+            let joined = join(page, &mut geometry, &native, &read).expect("the read adds words");
+            assert!(joined.starts_with(leads), "turned {turned}: {joined}");
+            let order: Vec<_> = documents[&1]
+                .elements
+                .iter()
+                .filter_map(|element| match element.kind {
+                    ElementKind::Table { table_index } => Some(table_index),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(order, held, "turned {turned}");
+        }
+    }
+
+    #[test]
     fn a_page_that_takes_no_line_keeps_its_tables_as_the_document_holds_them() {
         // Both labels are hidden text that a table prints, so the read takes neither. ~keep
         let bytes = label_pdf(false, "3 Tr ");

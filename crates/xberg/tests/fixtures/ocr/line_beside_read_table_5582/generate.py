@@ -147,6 +147,14 @@ write("same_head3_second_cells.pdf", [TITLE, *upper_table, *table(few, 380), NOT
 caption = (58, 748, 10, " ".join(HEAD))
 under = table([HEAD, *ROWS[:3]], 690, step=18)
 write("one_head_words_read.pdf", [TITLE, caption, *under, NOTE], [(58, 722, UPPER), (58, 560, LOWER)])
-# A scan that was fed in upside down: two tables with as many rows each, and no /Rotate.
-inverted = [TITLE, *table([HEAD, *ROWS[:4]], 700, step=18), *table(twin[:5], 540, step=18), NOTE]
+# A scan that was fed in upside down, with no /Rotate: two tables with as many rows each. OCR reads both as rows.
+depots = [["Depot", "Sluice", "Opened", "Closed", "Berths"]] + [
+    [d, s, f"1{i}:05", f"2{i}:15", f"{31 + i}.4"]
+    for i, (d, s) in enumerate([("Alder", "Bronze"), ("Birch", "Silver"), ("Maple", "Nickel"), ("Rowan", "Cobalt")])
+]
+reaches = [["Reach", "Weir", "Depth", "Width", "Boats"]] + [
+    [r, w, f"{4 + i}.25", f"{7 + i}.75", f"{52 + i}.8"]
+    for i, (r, w) in enumerate([("Otter", "Basalt"), ("Badger", "Chalk"), ("Weasel", "Shale"), ("Stoat", "Flint")])
+]
+inverted = [TITLE, *table(depots, 700, step=18), *table(reaches, 540, step=18), NOTE]
 write("upside_down_two_tables.pdf", inverted, [(58, 575, UPPER)], rotate=180, mark=False)

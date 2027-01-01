@@ -2,7 +2,7 @@
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 
 use lopdf::{Document, Object, Stream, content::Content, dictionary};
-use xberg::{ExtractInput, ExtractionConfig, OutputFormat, PageConfig};
+use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, OutputFormat, PageConfig};
 
 /// The typed lines.
 const UPPER: &str = "Zephyr bulletin";
@@ -55,16 +55,21 @@ async fn assert_plain_order(case: &str, pdf: &[u8], parts: &[&str]) {
     assert_text_order(case, pdf, OutputFormat::Plain, parts).await;
 }
 
-/// Extract `pdf` to `output_format` without a document tree and check that each part prints once, in this order.
-async fn assert_text_order(case: &str, pdf: &[u8], output_format: OutputFormat, parts: &[&str]) {
+/// Extract `pdf` to `output_format` without a document tree.
+async fn extract_without_tree(pdf: &[u8], output_format: OutputFormat) -> ExtractedDocument {
     let config = ExtractionConfig {
         use_cache: false,
-        output_format: output_format.clone(),
+        output_format,
         ..Default::default()
     };
     let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
     let mut output = xberg::extract(input, &config).await.expect("extract the page");
-    let text = output.results.remove(0).content;
+    output.results.remove(0)
+}
+
+/// Extract `pdf` to `output_format` without a document tree and check that each part prints once, in this order.
+async fn assert_text_order(case: &str, pdf: &[u8], output_format: OutputFormat, parts: &[&str]) {
+    let text = extract_without_tree(pdf, output_format.clone()).await.content;
     let places: Vec<Vec<usize>> = parts
         .iter()
         .map(|part| text.match_indices(part).map(|(at, _)| at).collect())
@@ -266,6 +271,9 @@ async fn a_typed_line_inside_a_table_follows_the_table() {
 #[tokio::test]
 async fn an_upside_down_scan_keeps_its_tables_in_the_order_of_the_read() {
     let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/upside_down_two_tables.pdf");
-    let tables = ["Lindqvist", "Marigold"];
+    // One table has no order to lose, so the page proves nothing unless OCR reads both. ~keep
+    let read = extract_without_tree(pdf, OutputFormat::Markdown).await;
+    assert_eq!(read.tables.len(), 2, "the tables that OCR reads in {}", read.content);
+    let tables = ["| Depot", "| Stoat"];
     assert_text_order("upside down", pdf, OutputFormat::Markdown, &tables).await;
 }
