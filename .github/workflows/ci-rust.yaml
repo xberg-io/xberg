@@ -11,7 +11,7 @@ jobs:
     name: Attribute no-Paddle turned table reading order
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/6143-no-paddle-turned-table' && github.event_name == 'workflow_dispatch' }}
+          github.ref == 'refs/heads/proof/6143-whole-page-attribution' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -24,22 +24,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Verify the exact diagnostic projection
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 51207cd0c2bf5b161ec4da77054b54a66d5351a7
-          test "$(git rev-parse 'HEAD^1^{tree}')" = 73dca5392c9ac0611c61c4c666b91c94fc477044
+          test "$(git rev-parse HEAD^)" = 5a3f56e298cad03c3a20d5dd8a9f68bedc3fb5f8
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 09dd51eff68158503419f577ee4e3e441059ee85
+          test "$(git rev-parse HEAD^^)" = 51207cd0c2bf5b161ec4da77054b54a66d5351a7
+          test "$(git rev-parse 'HEAD~2^{tree}')" = 73dca5392c9ac0611c61c4c666b91c94fc477044
           git diff --name-only HEAD^ HEAD > "$RUNNER_TEMP/6143-proof-paths"
           diff -u "$RUNNER_TEMP/6143-proof-paths" <(printf '%s\n' \
             .github/workflows/ci-rust.yaml \
-            crates/xberg/src/extractors/pdf/ocr/pipeline.rs \
+            crates/xberg/src/extractors/pdf/mod.rs \
+            crates/xberg/src/extractors/pdf/ocr/half_turn.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/finish.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/reads.rs \
             crates/xberg/src/ocr/processor/execution.rs \
-            crates/xberg/src/pdf/render.rs \
-            scripts/ci/rust/make-6143-turned-table.py \
             scripts/ci/rust/prove-6143-turned-table.py)
           printf 'CARGO_TARGET_DIR=%s/6143-build\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 

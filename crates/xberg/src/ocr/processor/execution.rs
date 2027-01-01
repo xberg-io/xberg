@@ -952,7 +952,7 @@ pub(super) fn perform_ocr_source(
         )
     });
 
-    tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", "read");
+    tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", psm = i32::from(config.psm), "read");
     let _span = tracing::debug_span!(target: "xberg::ocr", "xberg.ocr.tesseract_page",
         input_bytes = source.byte_len(),
         psm = config.psm,

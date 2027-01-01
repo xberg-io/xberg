@@ -238,6 +238,29 @@ pub(super) fn order_sideways_tables_in_points(
     order_sideways_tables_in_frame(doc, |candidate| (candidate == page).then_some((turn, page_box)), true);
 }
 
+const PROOF_6143_TITLE: &str = "Quarterly overview";
+const PROOF_6143_NOTE: &str = "Posted at the lock house door";
+
+pub(super) fn proof_6143_order(doc: &InternalDocument, stage: &str) {
+    if !tracing::enabled!(target: "xberg::pdf::ocr::turned_table_proof", tracing::Level::DEBUG) {
+        return;
+    }
+    let position = |role: fn(&InternalElement) -> bool| {
+        let mut matches = doc
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, element)| element.page == Some(1) && role(element));
+        let first = matches.next().map_or(0, |(index, _)| index + 1);
+        (first, usize::from(first != 0) + matches.count())
+    };
+    let (title, titles) = position(|element| element.text.split_whitespace().eq(PROOF_6143_TITLE.split_whitespace()));
+    let (note, notes) = position(|element| element.text.split_whitespace().eq(PROOF_6143_NOTE.split_whitespace()));
+    let (table, tables) = position(|element| matches!(element.kind, crate::types::internal::ElementKind::Table { .. }));
+    tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", title, note, table, titles, notes, tables,
+        relationships = doc.relationships.len(), "{stage}");
+}
+
 fn order_sideways_tables_in_frame(
     doc: &mut InternalDocument,
     frame: impl Fn(u32) -> Option<(QuarterTurn, super::rendering::PageBoxPt)>,
@@ -293,7 +316,45 @@ fn order_sideways_tables_in_frame(
         {
             continue;
         }
-        let (table_left, _, table_right, table_top) = turn.map((left, bottom, right, top));
+        let (table_left, table_bottom, table_right, table_top) = turn.map((left, bottom, right, top));
+        if tracing::enabled!(target: "xberg::pdf::ocr::turned_table_proof", tracing::Level::DEBUG) {
+            let relation = |phrase: &str| {
+                let Some(bbox) = doc
+                    .elements
+                    .iter()
+                    .find(|element| {
+                        element.page == Some(page)
+                            && element.depth == 0
+                            && element.text.split_whitespace().eq(phrase.split_whitespace())
+                    })
+                    .and_then(|element| element.bbox)
+                else {
+                    return 0;
+                };
+                let (left, bottom, right, top) = turn.map(if text_in_points {
+                    let text_x = |points: f64| (points * f64::from(turn.frame.0 / width)) as f32;
+                    let text_y = |points: f64| (points * f64::from(turn.frame.1 / height)) as f32;
+                    (text_x(bbox.x0), text_y(bbox.y0), text_x(bbox.x1), text_y(bbox.y1))
+                } else {
+                    (bbox.x0 as f32, bbox.y0 as f32, bbox.x1 as f32, bbox.y1 as f32)
+                });
+                let center = f32::midpoint(left, right);
+                if !(left < right && bottom < top) {
+                    0
+                } else if !(table_left <= center && center <= table_right) {
+                    1
+                } else if table_top <= bottom {
+                    2
+                } else if top <= table_bottom {
+                    3
+                } else {
+                    4
+                }
+            };
+            tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", page,
+                title_relation = relation(PROOF_6143_TITLE), note_relation = relation(PROOF_6143_NOTE),
+                text_in_points, "sort geometry");
+        }
         while let Some(text) = doc.elements.get(index) {
             if text.page != Some(page)
                 || text.depth != 0

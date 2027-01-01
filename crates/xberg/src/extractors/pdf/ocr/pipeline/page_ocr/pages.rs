@@ -410,6 +410,8 @@ impl PageOcrContext<'_> {
         if let Some(metadata) = ocr_result.metadata.image_preprocessing.clone() {
             preprocessing_by_page.insert(document_page_number, metadata);
         }
+        let typed_before = ocr_result.ocr_read_receipt.and_then(|receipt| receipt.processed_size);
+        let backend_turn = super::document::selected_backend_correction_degrees(&ocr_result);
         let tables_in_render = selected_read_frame::normalize(
             &mut ocr_result,
             selected_read_frame::Frame {
@@ -431,6 +433,16 @@ impl PageOcrContext<'_> {
             #[cfg(ocr_native)]
             &mut detached_table_pair,
         )?;
+        let typed_after = ocr_result.ocr_read_receipt.and_then(|receipt| receipt.processed_size);
+        tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", page = document_page_number,
+            local_correction = reads.upright_correction[offset].0, backend_known = backend_turn.is_some(),
+            backend_turn = backend_turn.unwrap_or(0), publication_turn = page_turns[page_idx],
+            processed_before_width = typed_before.map_or(0, |size| size.0),
+            processed_before_height = typed_before.map_or(0, |size| size.1),
+            processed_after_width = typed_after.map_or(0, |size| size.0),
+            processed_after_height = typed_after.map_or(0, |size| size.1),
+            render_width = encoded_batch[offset].2, render_height = encoded_batch[offset].3,
+            tables_in_render, tables = ocr_result.tables.len(), "whole read frame");
         crate::core::diagnostics::dedup_extend_warnings(
             &mut backend_page_warnings,
             std::mem::take(&mut ocr_result.processing_warnings),

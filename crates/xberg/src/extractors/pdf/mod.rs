@@ -2110,6 +2110,7 @@ async fn run_ocr_with_layout_pages(
     if let Some(pipeline) = ocr_config.effective_pipeline()
         && !has_accepted_first_pass
     {
+        tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", "whole pipeline route");
         return Box::pin(run_whole_document_ocr_pipeline(
             content,
             config,
@@ -2147,6 +2148,7 @@ async fn run_ocr_with_layout_pages(
         match first_pass {
             Some(output) => output,
             None => {
+                tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", "whole direct route");
                 Box::pin(ocr::extract_with_ocr_with_page_hints_and_evidence(
                     Some(content),
                     #[cfg(feature = "layout-detection")]

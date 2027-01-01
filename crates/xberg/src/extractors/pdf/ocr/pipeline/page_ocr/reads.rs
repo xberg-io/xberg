@@ -165,6 +165,8 @@ impl NativeReadInput {
             caption_raster.is_some(),
             ordered_raster.is_some() || observe_detached_frame || observe_number_frame || observe_paint_frame,
         );
+        tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", page = idx + 1,
+            local_correction = correction_degrees, "primary begin");
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let read = super::read_reuse::read(
             probe_reads.as_ref().filter(|_| primary_config.is_none()),
@@ -250,6 +252,15 @@ impl NativeReadInput {
             });
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let (result, ordered_proof) = (read.await, None::<()>);
+        let primary_content = if tracing::enabled!(target: "xberg::pdf::ocr::turned_table_proof", tracing::Level::DEBUG)
+        {
+            result.as_ref().ok().map(|read| blake3::hash(read.content.as_bytes()))
+        } else {
+            None
+        };
+        tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", page = idx + 1,
+            success = result.is_ok(), tables = result.as_ref().map_or(0, |read| read.tables.len()),
+            elements = result.as_ref().map_or(0, |read| read.ocr_elements.len()), "primary end");
         // ~keep A table makes the recognition retry keep the original attempt.
         #[cfg(feature = "ocr")]
         let captured_caption = if let Some((raster, mut limits)) = caption_raster
@@ -274,7 +285,8 @@ impl NativeReadInput {
         let captured_caption = None::<()>;
         #[cfg(ocr_native)]
         let result = if let Some((retry, raster)) = retry {
-            retry
+            tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", page = idx + 1, "orientation begin");
+            let result = retry
                 .after_ocr(
                     &backend_clone,
                     raster,
@@ -283,7 +295,10 @@ impl NativeReadInput {
                     cancel_token.as_ref(),
                     recognition_recovery,
                 )
-                .await
+                .await;
+            tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", page = idx + 1,
+                success = result.is_ok(), "orientation end");
+            result
         } else {
             result
         };
@@ -316,6 +331,14 @@ impl NativeReadInput {
                 .as_ref()
                 .is_ok_and(|read| hash == blake3::hash(read.content.as_bytes()))
         });
+        tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof", page = idx + 1,
+            success = result.is_ok(), tables = result.as_ref().map_or(0, |read| read.tables.len()),
+            elements = result.as_ref().map_or(0, |read| read.ocr_elements.len()),
+            typed_processed_frame = result.as_ref().ok()
+                .and_then(|read| read.ocr_read_receipt).and_then(|receipt| receipt.processed_size).is_some(),
+            same_text_as_primary = result.as_ref().ok().zip(primary_content)
+                .is_some_and(|(read, hash)| blake3::hash(read.content.as_bytes()) == hash),
+            "selected read");
         PageRead {
             page_idx: idx,
             correction_degrees,

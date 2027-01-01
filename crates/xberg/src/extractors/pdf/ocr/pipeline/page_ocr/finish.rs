@@ -1638,7 +1638,14 @@ fn publish_ocr_document(input: PublishOcrDocument<'_, '_>) -> Option<crate::type
     // leave the OCR raster here. A detached page's owner places them itself. The page
     // frame comes from whichever source this route has: the render state it opened, the
     // pre-rendered page geometry read from `content`, or the detached page's document. ~keep
+    tracing::debug!(target: "xberg::pdf::ocr::turned_table_proof",
+        doc = ocr_doc.is_some(), skipped = skip_document_global_heuristic,
+        sideways = sideways_pages.first().is_some_and(Option::is_some),
+        table_page_box = sideways_table_page_boxes.first().is_some_and(Option::is_some),
+        paragraph_raster = paragraph_rasters.first().is_some_and(Option::is_some),
+        public_page = public_ocr_pages.contains_key(&1), "whole publication gate");
     if !skip_document_global_heuristic && let Some(doc) = ocr_doc.as_mut() {
+        half_turn::proof_6143_order(doc, "sort before");
         half_turn::order_sideways_tables(doc, |page| {
             let index = usize::try_from(page.checked_sub(1)?).ok()?;
             if public_ocr_pages.contains_key(&page) {
@@ -1650,6 +1657,7 @@ fn publish_ocr_document(input: PublishOcrDocument<'_, '_>) -> Option<crate::type
                 .flatten()
                 .zip(sideways_table_page_boxes.get(index).copied().flatten())
         });
+        half_turn::proof_6143_order(doc, "sort after");
         let page_size_pt = |index: usize| -> Option<(f32, f32)> {
             if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
                 return Some(page_dimensions_pt(pdf, index));
