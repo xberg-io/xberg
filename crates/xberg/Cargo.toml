@@ -1402,7 +1402,7 @@ roxmltree = { version = "0.21.3", optional = true }
 rqrr = { package = "rqrr-zeroize", version = "0.10.1", optional = true }
 rusqlite = { workspace = true, optional = true }
 # Pure-Rust H.264 decoder for AVC-coded HEIF images. ~keep
-rust_h264 = { version = "=0.6.1", optional = true }
+rust_h264 = { git = "https://github.com/xberg-io/rust_h264.git", rev = "5295a65695b89005c3881ea4407ed9bc3be0a806", optional = true }
 sceptre = { workspace = true, optional = true }
 scrypt = { version = "0.12", optional = true, default-features = false, features = ["kdf"] }
 # Constructs the `SecretString` arguments liter-llm's managed credential providers (Azure AD,

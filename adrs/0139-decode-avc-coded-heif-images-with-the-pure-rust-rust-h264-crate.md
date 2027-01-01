@@ -35,25 +35,30 @@ untrusted HEIF input. This proposal amends only that constraint for the precise 
 
 ## Decision Outcome
 
-Chosen option: "`rust_h264` 0.6.1 for primary AVC image items", because it supports monochrome, 4:2:0 and 4:2:2 at
-8 and 10 bits through a public API, has no enabled dependencies of its own, and reads the coded dimensions before pixel
-decode.
+Chosen option: "`rust_h264` progressive IDR decoding for primary AVC image items", because it supports
+monochrome, 4:2:0 and 4:2:2 at 8 and 10 bits without native linking and exposes caller-supplied admission limits.
 
-The proposed exception applies to exactly `rust_h264` 0.6.1 in `extraction/heif/avc.rs`, where heifer's container parser
-selects a primary `avc1` item. The same path serves display and image conversion. A dependency version change, a new
-decoder feature, or use outside primary AVC items in HEIF requires fresh approval and qualification.
+The proposed exception applies to `rust_h264` 0.6.1 at fork revision
+[`5295a65695b89005c3881ea4407ed9bc3be0a806`](https://github.com/xberg-io/rust_h264/commit/5295a65695b89005c3881ea4407ed9bc3be0a806)
+in `extraction/heif/avc.rs`, where heifer's container parser selects a primary `avc1` item. This path serves extraction
+and image conversion. A pin change, new decoder feature, or use outside primary AVC items in HEIF requires fresh approval
+and qualification.
 
-The record stays proposed until an audited upstream API can enforce memory and work limits during decoding, and the
-checks below pass through Xberg on that exact version. If an upstream change requires a different version, revise this
-proposal and the exact pin before qualifying it. The coded-size checks in the candidate do not establish an aggregate
-memory or work bound.
+Only a single progressive, intra-coded IDR picture is admitted. Xberg uses `max_iterations` for the decoder's
+macroblock visits. It reserves bytes for the encoded file, retained properties, any concatenated item, AVCC inputs and
+the separately parsed SPS metadata before handing the remainder of `max_content_size` to the decoder's tracked picture
+storage. A separate coded-size check covers the later plane-to-RGBA conversion and transforms.
+
+The record stays proposed pending the checks below and review of remaining accounting. The decoder measures requested
+storage at specific allocation boundaries and counts macroblock visits and admitted NAL input. This does not account
+for allocator overhead, the initial container parse, every internal allocation, or every kind of decoder work.
 
 ### Consequences
 
 * Good, because the dependency adds no native codec library or per-platform native linking.
-* Bad, because integrating the decoder depends on an upstream resource-limit interface and target qualification.
+* Bad, because this exception depends on a pinned fork and target qualification.
 * Bad, because the crate has `unsafe` code in its shared picture planes and its SIMD motion compensation.
-* Bad, because PQ and HLG pictures are refused, wide-gamut colours are not converted to sRGB, and alpha items are ignored.
+* Bad, because non-IDR and interlaced pictures, PQ and HLG, and alpha items are outside the admitted profile. Wide-gamut colours are not converted to sRGB.
 
 ### Confirmation
 
@@ -62,7 +67,9 @@ With normal limits, verify that each primary picture decodes, the 4:2:0 pixels m
 tolerance, and the CLI OCR retains both lines. With low limits, require a typed refusal at the decoder's memory and
 work boundaries. Include a limit that each individual buffer fits but their peak live total exceeds. Count encoded
 payload, coded planes, temporary and retained buffers in the same peak. Verify coded-dimension admission before
-allocation and keep the existing damaged-input and transform controls in `extraction/heif/avc/tests.rs`.
+allocation. In `extraction/heif/avc/tests.rs`, exercise the exact storage boundary with
+`the_decoder_receives_only_storage_left_after_callers_buffers` and the separate work refusal with
+`ordinary_avc_sequences_obey_the_macroblock_work_limit`. Keep the existing transform and regression controls.
 
 Qualify the exact dependency and Xberg feature graph on the supported `heic` targets, including the product
 WebAssembly build. Record the upstream interface and actual run evidence before changing the status to accepted.

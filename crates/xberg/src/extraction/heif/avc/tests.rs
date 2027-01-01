@@ -149,13 +149,12 @@ fn the_budget_covers_the_coded_size_and_the_encoded_data() {
         "a property that no item uses is held too"
     );
 
-    // Three sets of 4:2:0 planes and two sets of macroblock data. ~keep
-    let bytes = 57 * 19 * (3 * 384 + 2 * MACROBLOCK_STATE_BYTES) + encoded;
-    assert_eq!(decode_live_bytes(&info, encoded), Some(bytes));
-    picture.decode_rgba8(&budget(bytes)).expect("the picture fits");
+    let bytes = 57 * 19 * (384 + 2 * 4 * 256) + encoded;
+    assert_eq!(conversion_live_bytes(&info, encoded), Some(bytes));
+    validate_conversion_budget(&info, encoded, &budget(bytes)).expect("conversion fits exactly");
     let error = picture
         .decode_rgba8(&budget(bytes - 1))
-        .expect_err("the decode exceeds the budget");
+        .expect_err("conversion exceeds the budget");
     assert!(matches!(error, XbergError::Validation { .. }), "{error:?}");
 
     let deep = SpsInfo {
@@ -163,14 +162,90 @@ fn the_budget_covers_the_coded_size_and_the_encoded_data() {
         chroma_format: 2,
         ..info
     };
-    let deep_bytes = 57 * 19 * (3 * 1024 + 2 * MACROBLOCK_STATE_BYTES);
-    assert_eq!(decode_live_bytes(&deep, 0), Some(deep_bytes));
+    let deep_bytes = 57 * 19 * (1024 + 2 * 4 * 256);
+    assert_eq!(conversion_live_bytes(&deep, 0), Some(deep_bytes));
     let huge = SpsInfo {
         coded_width: u32::MAX,
         coded_height: u32::MAX,
         ..info
     };
-    assert_eq!(decode_live_bytes(&huge, 0), None);
+    assert_eq!(conversion_live_bytes(&huge, 0), None);
+}
+
+#[test]
+fn the_decoder_receives_only_storage_left_after_callers_buffers() {
+    use rust_h264::decoder::PictureStorageLimitExceeded;
+
+    let picture = picture();
+    let config_bytes = picture.config().expect("avcC property");
+    let outside = picture.encoded_charge(config_bytes.len()).expect("caller charge");
+    let config = parse_avcc_config(config_bytes).expect("avcC");
+    let sps = sequence_parameters(&config).expect("SPS");
+    let payload = picture.payload(outside, &SecurityLimits::default()).expect("AVC item");
+
+    let decode = |total| decode_picture(&config, &sps, &payload, outside, &budget(total));
+    let mut total = outside;
+    for _ in 0..32 {
+        match decode(total) {
+            Ok(frame) => {
+                assert_eq!((frame.width, frame.height), picture.size);
+                let error = decode(total - 1).expect_err("one byte short at the actual decoder boundary");
+                let XbergError::Validation {
+                    source: Some(source), ..
+                } = error
+                else {
+                    panic!("expected a typed decoder storage refusal");
+                };
+                let storage = source
+                    .downcast_ref::<PictureStorageLimitExceeded>()
+                    .expect("decoder storage limit");
+                assert_eq!(storage.required.map(|bytes| bytes as u64 + outside), Some(total));
+                assert_eq!(storage.limit as u64 + outside, total - 1);
+                return;
+            }
+            Err(XbergError::Validation {
+                source: Some(source), ..
+            }) => {
+                let storage = source
+                    .downcast_ref::<PictureStorageLimitExceeded>()
+                    .expect("decoder storage limit");
+                let required = storage.required.expect("ordinary picture has a finite charge") as u64;
+                assert_eq!(storage.limit as u64 + outside, total);
+                assert!(required + outside > total);
+                total = required + outside;
+            }
+            Err(error) => panic!("expected a decoder storage refusal: {error}"),
+        }
+    }
+    panic!("expected ordinary AVC storage checkpoints to converge");
+}
+
+#[test]
+fn ordinary_avc_sequences_obey_the_macroblock_work_limit() {
+    let limits = SecurityLimits {
+        max_iterations: 0,
+        ..Default::default()
+    };
+    for source in [GRAYSCALE, SEQUENCE] {
+        let picture = primary_picture(source).expect("read the container").expect("AVC");
+        let full = picture
+            .decode_rgba8(&SecurityLimits::default())
+            .expect("ordinary AVC decode");
+        assert_eq!(full.dimensions(), (900, 300));
+        let error = picture
+            .decode_rgba8(&limits)
+            .expect_err("zero admitted macroblock visits");
+        let XbergError::Security {
+            source: Some(source), ..
+        } = error
+        else {
+            panic!("expected a typed decoder work refusal");
+        };
+        assert!(matches!(
+            source.downcast_ref::<SecurityError>(),
+            Some(SecurityError::TooManyIterations { count, max: 0 }) if *count > 0
+        ));
+    }
 }
 
 #[test]
@@ -196,14 +271,14 @@ fn an_item_holds_exactly_one_picture() {
     slices[0] = first;
     let error = decode_item(&slices).expect_err("too many slices").to_string();
     assert!(error.contains("too many slices"), "{error}");
-    // The same slices are fine in a small picture, and too much to copy in a large one. ~keep
+    // The same continuations fit a small picture but exceed the preflight ceiling on a large one. ~keep
     let slices = item(&slices[..MAX_SLICES]);
     validate_single_picture(&slices, 4, 16).expect("64x64");
     let error = validate_single_picture(&slices, 4, 194 * 194)
         .expect_err("3104x3104")
         .to_string();
     assert!(error.contains("too many slices"), "{error}");
-    validate_single_picture(&item(&[first]), 4, u64::MAX).expect("one slice copies nothing");
+    validate_single_picture(&item(&[first]), 4, u64::MAX).expect("one slice has no continuation work");
     let error = decode_item(&[PQ_WITHOUT_MATRIX, first, second])
         .expect_err("other parameters")
         .to_string();
