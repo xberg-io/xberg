@@ -41,6 +41,8 @@ pub mod db_net;
 #[cfg(feature = "ort")]
 mod fork_safety;
 pub(crate) mod inference;
+#[cfg(all(target_os = "linux", feature = "ort"))]
+mod memory_proof;
 pub mod ocr_error;
 pub mod ocr_lite;
 pub mod ocr_result;

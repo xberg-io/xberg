@@ -221,6 +221,10 @@ impl PaddleOcrEngine {
         if should_stop() {
             return Err(OcrError::Cancelled);
         }
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        let _memory_scope = crate::memory_proof::ReadScope::begin();
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("read_begin");
         let max_side_len = options.max_side_len;
         tracing::debug!(
             width = img_src.width(),
@@ -243,13 +247,18 @@ impl PaddleOcrEngine {
         let padding_src = OcrUtils::make_padding(img_src, options.padding)?;
 
         let scale = ScaleParam::get_scale_param(&padding_src, resize);
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::geometry(scale.dst_width, scale.dst_height);
         tracing::debug!(
             resize_width = scale.dst_width,
             resize_height = scale.dst_height,
             "PaddleOCR: image resized"
         );
 
-        self.detect_once_detailed(&padding_src, &scale, options, should_stop)
+        let result = self.detect_once_detailed(&padding_src, &scale, options, should_stop);
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("read_return");
+        result
     }
 
     /// Sort text boxes in reading order: top-to-bottom, left-to-right.
@@ -376,6 +385,8 @@ impl PaddleOcrEngine {
 
         let (text_boxes, omitted_regions) =
             self.detect_regions(img_src, scale, box_score_thresh, box_thresh, un_clip_ratio)?;
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("after_detector");
 
         // Crops are cut per batch and dropped with it, so a page never holds all of them at once.
         let crop = |index: usize| OcrUtils::get_rotate_crop_image(img_src, &text_boxes[index].points);
@@ -390,6 +401,8 @@ impl PaddleOcrEngine {
             num_regions = text_boxes.len(),
             "PaddleOCR: running CRNN text recognition"
         );
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("before_recognition");
         let text_lines = self.crnn_net.get_detailed_text_lines_batched(
             &crop_sizes,
             &|index| {
@@ -403,6 +416,8 @@ impl PaddleOcrEngine {
             should_stop,
         )?;
 
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("after_recognition");
         let crop_projections = text_boxes
             .iter()
             .zip(&crop_sizes)

@@ -181,7 +181,11 @@ impl ModelBackend for OrtBackend {
         // A panic in a prior `run` poisons the mutex; recover the guard so one bad ~keep
         // call does not permanently brick every later inference on this backend. ~keep
         let mut session = self.session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        #[cfg(target_os = "linux")]
+        crate::memory_proof::detector_session("ort_begin");
         let outputs = session.run(ort::inputs![value])?;
+        #[cfg(target_os = "linux")]
+        crate::memory_proof::detector_session("ort_end");
 
         let output = outputs
             .values()

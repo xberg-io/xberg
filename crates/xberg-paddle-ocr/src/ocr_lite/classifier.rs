@@ -6,6 +6,9 @@ use ort::session::builder::SessionBuilder;
 use super::PaddleOcrEngine;
 use crate::{base_net::BaseNet, ocr_error::OcrError};
 
+#[cfg(feature = "ort")]
+type OrtBuilderHook = fn(SessionBuilder) -> Result<SessionBuilder, ort::Error>;
+
 impl PaddleOcrEngine {
     /// [`Self::init_models_with_dict_on`], loading the textline-orientation classifier only when
     /// `cls_path` is given.
@@ -32,8 +35,8 @@ impl PaddleOcrEngine {
         Ok(())
     }
 
-    /// Load all three models on `ort` with a custom session builder, loading the
-    /// textline-orientation classifier only when `cls_path` is given; see [`Self::init_models_with_optional_classifier_on`].
+    /// Load each model on `ort` with its session builder, loading the textline-orientation
+    /// classifier only when `cls_path` is given; see [`Self::init_models_with_optional_classifier_on`].
     #[cfg(feature = "ort")]
     #[doc(hidden)]
     pub fn init_models_with_optional_classifier_custom(
@@ -43,18 +46,18 @@ impl PaddleOcrEngine {
         rec_path: &str,
         dict_path: &str,
         num_thread: usize,
-        builder_fn: Option<fn(SessionBuilder) -> Result<SessionBuilder, ort::Error>>,
+        [detector_builder, classifier_builder, recognizer_builder]: [Option<OrtBuilderHook>; 3],
     ) -> Result<(), OcrError> {
         self.db_net
-            .init_model_with_ort_builder(det_path, num_thread, builder_fn)?;
+            .init_model_with_ort_builder(det_path, num_thread, detector_builder)?;
         match cls_path {
             Some(cls_path) => self
                 .angle_net
-                .init_model_with_ort_builder(cls_path, num_thread, builder_fn)?,
+                .init_model_with_ort_builder(cls_path, num_thread, classifier_builder)?,
             None => self.angle_net.set_backend(None),
         }
         self.crnn_net
-            .init_model_dict_file_with_ort_builder(rec_path, num_thread, builder_fn, dict_path)?;
+            .init_model_dict_file_with_ort_builder(rec_path, num_thread, recognizer_builder, dict_path)?;
         Ok(())
     }
 

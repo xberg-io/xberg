@@ -205,6 +205,8 @@ impl DbNet {
         box_thresh: f32,
         un_clip_ratio: f32,
     ) -> Result<(Vec<TextBox>, usize), OcrError> {
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("before_resize");
         let src_resize = image::imageops::resize(
             img_src,
             scale.dst_width,
@@ -212,11 +214,21 @@ impl DbNet {
             image::imageops::FilterType::Triangle,
         );
 
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("resize_ready");
         let input_tensor =
             OcrUtils::substract_mean_normalize(&src_resize, &IMAGENET_MEAN_VALUES, &IMAGENET_NORM_VALUES);
 
         let plan = self.plan_for(src_resize.height(), src_resize.width())?;
-        let (pred_shape, pred_data) = inference::run_flat(plan.as_ref(), input_tensor.into_dyn())?;
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("tensor_ready");
+        let (pred_shape, pred_data) = {
+            #[cfg(all(target_os = "linux", feature = "ort"))]
+            let _scope = crate::memory_proof::DetectorScope::begin();
+            inference::run_flat(plan.as_ref(), input_tensor.into_dyn())?
+        };
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("inference_return");
         Self::check_prediction_extent(&pred_shape, pred_data.len(), src_resize.width(), src_resize.height())?;
 
         let mut text_boxes = Self::get_text_boxes_core(
@@ -239,6 +251,8 @@ impl DbNet {
         )?;
 
         let omitted = Self::keep_best_regions(&mut text_boxes, MAX_TEXT_REGIONS);
+        #[cfg(all(target_os = "linux", feature = "ort"))]
+        crate::memory_proof::sample("postprocess_ready");
         Ok((text_boxes, omitted))
     }
 
