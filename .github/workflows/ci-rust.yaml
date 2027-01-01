@@ -79,7 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Reconstruct the exact source tree before running proof
@@ -89,10 +89,17 @@ jobs:
         run: |
           set -euo pipefail
           base=240d6220423874b165d5cf20844456b14da56664
+          previous=c3987c72794c0df868353709a8eee68802c51e98
           workflow=.github/workflows/ci-rust.yaml
-          test "$PROOF_TREE" = 15bed315d661b2b237213f760ccfdc10d1274a2d
-          test "$(git show -s --format=%P HEAD)" = "$base"
+          correction=crates/xberg/src/extractors/pdf/reconcile.rs
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$PROOF_TREE" = 99a472f927ea7ca24dd9a0e786fdb479afa1b728
+          test "$(git show -s --format=%P HEAD)" = "$previous"
+          test "$(git show -s --format=%P "$previous")" = "$base"
+          test "$(git rev-parse "$previous^{tree}")" = fd95b91a2c0db4309f722d85d7d7c36f3feb9b54
           test "$(git rev-parse "$base^{tree}")" = 0c2c7dfb9db8fd4c4029a59965ccc606ecfca7d9
+          test "$(git diff --name-only "$previous" HEAD)" = "$(printf '%s\n' "$workflow" "$correction")"
+          test "$(git rev-parse "HEAD:$correction")" = 86e183028d0c6ce2a1a6df93991d1788ca35924e
           paths=$(cat <<'PATHS'
           .github/workflows/ci-rust.yaml
           crates/xberg/src/extractors/pdf/reconcile.rs
@@ -242,7 +249,13 @@ jobs:
                       malformed += 1
 
               def same(stage_a, stage_b):
-                  return Counter(map(identity, rows[stage_a])) == Counter(map(identity, rows[stage_b]))
+                  if endings[stage_a] != 1 or endings[stage_b] != 1:
+                      return "unobserved"
+                  if not rows[stage_a] and not rows[stage_b]:
+                      return "observed-empty"
+                  if Counter(map(identity, rows[stage_a])) == Counter(map(identity, rows[stage_b])):
+                      return "same"
+                  return "different"
 
               trace_ok = (not malformed and endings == Counter(stage_names)
                           and all(rows[name] for name in (
@@ -262,9 +275,9 @@ jobs:
               codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]", log, re.M)))
               print(f"lane={lane} exit={rc} collection={','.join(collected) or 'none'} "
                     f"exact_result={result_count} parity_red={int(red)} stages={len(endings)} malformed={malformed} "
-                    f"assigned_final={int(assigned_final)} selected_final={int(selected_final)} "
-                    f"ocr_doc_input_selected={int(doc_input_selected)} native_assigned={int(native_assignment)} "
-                    f"ocr_page_input_assigned={int(ocr_assignment)} compiler_codes={','.join(codes) or 'none'} "
+                    f"assigned_final={assigned_final} selected_final={selected_final} "
+                    f"ocr_doc_input_selected={doc_input_selected} native_assigned={native_assignment} "
+                    f"ocr_page_input_assigned={ocr_assignment} compiler_codes={','.join(codes) or 'none'} "
                     f"qualified={int(test_ok and trace_ok)}")
               qualified &= test_ok and trace_ok
           sys.exit(0 if qualified else 1)

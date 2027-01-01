@@ -620,11 +620,7 @@ fn strip_lost_glyphs_and_select_tables(
             table_projection_proof::trace("ocr_page_input", &state.routing.tables);
             table_projection_proof::trace(
                 "ocr_document_input",
-                state
-                    .routing
-                    .internal_doc
-                    .as_ref()
-                    .map_or(&[], |doc| doc.tables.as_slice()),
+                state.routing.internal_doc.iter().flat_map(|doc| &doc.tables),
             );
             number_whole_document_ocr_tables(
                 &state.tables,
