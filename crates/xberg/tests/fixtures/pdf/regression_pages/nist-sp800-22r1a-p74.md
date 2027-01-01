@@ -24,11 +24,7 @@ The corresponding probabilities can be expressed in terms of the confluent hyper
 
 −η
 
-⎛ *u* −1⎞η ηe<sup>−2η</sup> *P* ( *u*)=
-
-∑<sub>⎜</sub>
-
-⎟ = $Φ( U = u +1,2,η)$<sup>.</sup>
+⎛ *u* −1⎞η ηe<sup>−2η</sup> *P* ( *u*)= ∑<sub>⎜</sub> ⎟ = $Φ( U = u +1,2,η)$<sup>.</sup>
 
 *u*
 

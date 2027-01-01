@@ -4,9 +4,7 @@ INTRODUCTION.
 
 A dot is sometimes used for the sign of multiplication. Thus 2 · 3 · 4 · 5 means the same as 2 × 3 × 4 × 5. Either sign is read multiplied by when followed by the multiplier. ?a × b, or ?a · b, is read a dollars multiplied by b.
 
-by.
-
-11. **The Sign of Division,** ÷**.** The sign ÷ is read divided
+11. **The Sign of Division,** ÷**.** The sign ÷ is read divided by.
 
 Thus, 4 ÷ 2, read 4 divided by 2, indicates that the number 4 is to be divided by 2, a ÷ b, read a divided by b, indicates that the number a is to be divided by the number b.
 

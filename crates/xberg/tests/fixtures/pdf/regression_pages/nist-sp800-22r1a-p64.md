@@ -2,8 +2,6 @@
 
 The parameters of this test are *M* and *N*, so that *n* = *MN*, i.e., the original string is partitioned into *N* substrings, each of length *M*. For each of these substrings, the probability of ones is estimated by the observed relative frequency of 1's, π<sub>*i*</sub>, *i* = 1,…,*N*. The sum
 
-*value* is
-
 2 *N*
 
 ⎡ 1⎤
@@ -14,7 +12,7 @@ $$
 i=1
 $$
 
-under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degrees of freedom. The reported *P-*
+under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degrees of freedom. The reported *P-value* is
 
 | ∫ ∞ | 2 − 1 | ∫ ∞ | − 1 |  |  |
 | --- | --- | --- | --- | --- | --- |
@@ -23,7 +21,7 @@ under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degre
 |  | = | 2 Χ | = igamc ( | , | ) . |
 | Γ( N /2)2 N / 2 |  | Γ( N /2) |  | 2 2 |  |
 
-− *u*
+− *u* / 2 − *u*
 
 *u*<sup>*N*</sup>
 
@@ -37,13 +35,13 @@ under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degre
 
 This variant of a classic nonparametric test looks at "runs" defined as substrings of consecutive 1's and consecutive 0's, and considers whether the oscillation among such homogeneous substrings is too fast or too slow.
 
-The specific test used here is based on the distribution of the total number of runs, *V*<sub>*n*</sub>. For the fixed proportion π = ε<sub>*j*</sub> / *n* (which by the Frequency test of Section 3.1 must have been established to be
+The specific test used here is based on the distribution of the total number of runs, *V*<sub>*n*</sub>. For the fixed proportion $π = ∑&#95;{j}$ ε<sub>*j*</sub> / *n* (which by the Frequency test of Section 3.1 must have been established to be
 
-∑
+close to 0.5: π − 1 2 ≤ 2 *n* ).
 
-*j*
-
-close to 0.5: π − 1 2 ≤ 2 *n* ). lim *P* ( *V*<sub>*n*</sub> − 2 *nπ* (1− π)
+$$
+V_{n} − 2 nπ (1− π) lim P ( ≤ z) = Φ( z ). (2)
+$$
 
 $$
 n →∞
@@ -53,16 +51,10 @@ $$
 
 *n* −1
 
-*V*<sub>*n*</sub> = *r*( *k* ) + 1. The *P-value* reported is
+*V*<sub>*n*</sub> = ∑ *r*( *k* ) + 1. The *P-value* reported is
 
-∑<sub>*k*</sub> <sub>=</sub>1
+$$
+k =1
+$$
 
-*V*<sub>*n*</sub>(*obs*) − 2 *nπ* (1− π)
-
-*erfc* ( 2 2 *nπ* (1− π)
-
-≤ *z*) = Φ( *z* ).
-
-).
-
-(2)
+*V*<sub>*n*</sub>(*obs*) − 2 *nπ* (1− π) *erfc* ( ). 2 2 *nπ* (1− π)

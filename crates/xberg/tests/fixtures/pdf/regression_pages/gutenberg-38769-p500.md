@@ -1,12 +1,6 @@
 [IX : 216] THE LOGARITHMIC AND EXPONENTIAL FUNCTIONS 484
 
-Example. Develop the theory of the binomial series
-
-|  |  |  |
-| --- | --- | --- |
-|  | m | m |
-| 1 + | x + | x<sup>2</sup> + · · · = f (m, x) , |
-|  | 1 | 2 |
+Example. Develop the theory of the binomial series ( ) ( )
 
 $$
 1+\frac{m}{1}x+\frac{m}{2}x^{2}+\cdot\cdot\cdot=f(m,x),
@@ -51,14 +45,10 @@ $$
 cannot be rational.]
 
 4. For what values of x are the functions log x, log log x, log log log x, . . . (a) equal to 0 (b) equal to 1 (c) not defined? Consider also the same question for the functions lx, llx, lllx, . . . , where lx = log |x|.
-5. Show that
-
-$$
-\log x-\frac{n}{1}\log(x+1)+\frac{n}{2}\log(x+2)-\cdot\cdot\cdot+(-1)^{n}\log(x+n)
-$$
-
-?
+5. Show that ( ) ( ) $$\log x-\frac{n}{1}\log(x+1)+\frac{n}{2}\log(x+2)-\cdot\cdot\cdot+(-1)^{n}\log(x+n)$$
 
 is negative and increases steadily towards 0 as x increases from 0 towards ∞.
+
+?
 
 A considerable number of these examples are taken from Bromwich's Infinite Series.

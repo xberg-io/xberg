@@ -22,6 +22,7 @@ use super::span_geometry::{
 use crate::pdf::error::Result;
 use crate::pdf::hierarchy::SegmentData;
 
+mod full_width_lines;
 mod reading_order_memo;
 mod repeated_header_columns;
 mod rows;
@@ -423,6 +424,8 @@ fn has_balanced_vertical_support(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PageColumnOrder {
     Row,
+    /// Rows of one column whose lines formulas cut into pieces on both sides of the middle.
+    FullWidthLines,
     Column,
     FlankedMiddle,
 }
@@ -444,18 +447,19 @@ fn select_page_column_order(
         return PageColumnOrder::Row;
     }
     let body: Vec<_> = usable
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|span| span.bbox.width <= content_width * COLUMN_BRIDGE_FRACTION)
         .collect();
     let gutter = detect_gutter_x(&body);
     let gutter_x = gutter.unwrap_or((content_min + content_max) * 0.5);
-    let left = side_support(
+    let mut left = side_support(
         body.iter()
             .copied()
             .filter(|span| span.bbox.right() <= gutter_x)
             .collect(),
     );
-    let right = side_support(body.iter().copied().filter(|span| span.bbox.x >= gutter_x).collect());
+    let mut right = side_support(body.iter().copied().filter(|span| span.bbox.x >= gutter_x).collect());
     if !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y)) {
         return PageColumnOrder::Row;
     }
@@ -474,6 +478,16 @@ fn select_page_column_order(
             tracing::trace!(target: "xberg::pdf::column_split", "middle prose has an independent column on both sides");
             return PageColumnOrder::FlankedMiddle;
         }
+        let lines = full_width_lines::full_width_lines(&usable);
+        full_width_lines::drop_support(&lines, &usable, &mut left, &mut right);
+        // Few full-width lines between many shorter ones, as on a page of large display formulas, do not show
+        // how the rest of the page is set. ~keep
+        if lines.len() > left.len() + right.len()
+            && !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y))
+            && !full_width_lines::blocks_stand_side_by_side(&lines, &usable)
+        {
+            return PageColumnOrder::FullWidthLines;
+        }
     }
     PageColumnOrder::Column
 }
@@ -487,7 +501,7 @@ fn select_reading_order(
     use xberg_native_pdf::document::ReadingOrder;
 
     match select_page_column_order(spans, page_width, page_height) {
-        PageColumnOrder::Row => ReadingOrder::TopToBottom,
+        PageColumnOrder::Row | PageColumnOrder::FullWidthLines => ReadingOrder::TopToBottom,
         PageColumnOrder::Column | PageColumnOrder::FlankedMiddle => ReadingOrder::ColumnAware,
     }
 }
@@ -744,7 +758,11 @@ fn apply_xy_cut_if_column_aware(
     use xberg_native_pdf::pipeline::XYCutStrategy;
 
     let order = select_page_column_order(spans, page_width, page_height);
-    if order == PageColumnOrder::Row {
+    if order == PageColumnOrder::FullWidthLines {
+        full_width_lines::keep_marks_at_their_letter(spans);
+        full_width_lines::keep_wrapped_cells_whole(spans);
+    }
+    if matches!(order, PageColumnOrder::Row | PageColumnOrder::FullWidthLines) {
         return false;
     }
     // The gutter is what lets the XY-cut's heading-run pre-pass tell a heading

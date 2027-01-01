@@ -7,19 +7,13 @@
 
 *Y*<sub>*i*</sub>( *m*) =( ε<sub>*i*</sub>
 
-## 3.12 Approximate Entropy Test
+# 3.12 Approximate Entropy Test
 
-,…,ε<sub>*i*</sub> <sub>+ *m*</sub> <sub>−1</sub>
-
-# ), set
-
-1
+,…,ε<sub>*i*</sub> <sub>+ *m*</sub> <sub>−1</sub>), set 1
 
 *C*<sub>*i*</sub><sup>*m*</sup> = *n* +1− *m* and
 
-Approximate entropy characteristics [1] are based on repeating patterns in the string. If \#{*j* :1≤ $j < n$ − *m*,*Y*<sub>*j*</sub>
-
-( *m* ) = *Y*<sub>*i*</sub>( *m*) }= π<sub>*l*</sub>
+Approximate entropy characteristics [1] are based on repeating patterns in the string. If \#{*j* :1≤ $j < n$ − *m*,*Y*<sub>*j*</sub>( *m* ) = *Y*<sub>*i*</sub>( *m*) }= π<sub>*l*</sub>
 
 *n* +1− *m*
 

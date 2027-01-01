@@ -12,23 +12,23 @@ Pure Quadratic Equations.
 
 We have
 
-Collect the terms,
-
-Divide by 3,
-
-Extract the square root,
-
 $$
 5x^{2}-48=2x^{2}.
 $$
+
+Collect the terms,
 
 $$
 3x^{2}=48.
 $$
 
+Divide by 3,
+
 $$
 x^{2}=16.
 $$
+
+Extract the square root,
 
 $$
 x=\pm4.

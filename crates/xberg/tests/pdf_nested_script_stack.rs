@@ -292,10 +292,19 @@ fn should_restore_the_script_markup_on_algebra_page_1555() {
         "the CMMI ℓ is not \\ell:\n{neighbor}"
     );
     assert!(
-        page(1522)
-            .trim_start()
-            .starts_with("1522\n\nSince $\\gamma_{\\ell}=\\gamma_{k^{-}}^{j^{+}}>$"),
-        "page 1522 does not open on the ℓ-indexed γ"
+        page(1522).trim_start().starts_with(concat!(
+            "1522 CHAPTER 46. THE SIMPLEX ALGORITHM\n\nSince $\\gamma_{\\ell}=\\gamma_{k^{-}}^{j^{+}}>$ 0, ",
+            "the matrix E(γ) is invertible, and it is easy to check that its inverse is given by",
+        )),
+        "page 1522 does not open on its head and the whole sentence of the ℓ-indexed γ"
+    );
+    assert!(
+        page(1522).contains(concat!(
+            "\n\nConsequently, if $A_{K}$ and $A_{K}^{-1}$ are available, then $A_{K^{+}}$ and $A_{K^{+}}^{-1}$ ",
+            "can be computed cheaply in terms of $A_{K}$ and $A_{K}^{-1}$ and matrices of the form E(γ). ",
+            "Then the systems ($&#42;&#95;{\\gamma}$) to find the vectors $\\gamma_{K}^{j}$ can be solved cheaply.\n\n",
+        )),
+        "page 1522 parts the second passage around its formulas"
     );
     assert!(page(1514).contains(
         "A<sup>j</sup> = γ<sup>j+</sup> <sub>k</sub><sup>−</sup>A<sup>k</sup> + γ<sub>k</sub> A<sup>k</sup>,"

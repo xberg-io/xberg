@@ -35,10 +35,10 @@ For example, if $ε = 10100100101110010110$, then $n = 20$. If $N = 2$ and $M = 
 
 Thus, $W_{1} = 2$, and $W_{2} = 1$.
 
-$µ = (M-m+1)/2^{m}$
-
 - (3) Under an assumption of randomness, compute the theoretical mean µ and variance σ<sup>2</sup>:
 
-⎛ 1 2*m* −1⎞
+⎛ 1 2*m* −1⎞ µ *= (M-m+1)/2*<sup>*m*</sup> σ<sup>2</sup> = *M* ⎜ − ⎟.
 
-$σ^{2} = M$ ⎜ − ⎟. *m* ⎝ 2 2<sup>2</sup><sup>*m*</sup> ⎠
+*m*
+
+⎝ 2 2<sup>2</sup><sup>*m*</sup> ⎠

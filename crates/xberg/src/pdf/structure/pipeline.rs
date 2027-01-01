@@ -2577,6 +2577,12 @@ pub(super) const INLINE_STYLE_BASELINE_TOLERANCE: f32 = 0.5;
 pub(crate) const SCRIPT_RUN_BASE_LOOKBACK: usize = 4;
 const INLINE_STYLE_MAX_FORWARD_GAP_FONT_FACTOR: f32 = 1.0;
 const INLINE_FONT_SIZE_MAX_FORWARD_GAP_FONT_FACTOR: f32 = 1.5;
+/// How many runs back the text that a sign stands in is searched.
+const SIGN_LINE_LOOKBACK: usize = 8;
+/// How far the baseline of a sign may stand off the text of its line, in the size of that text.
+const SIGN_LINE_BASELINE_DRIFT_EM: f32 = 0.15;
+/// The widest space before or after a sign. The limits of a sum push the sum away from the sign before it.
+const SIGN_MAX_FORWARD_GAP_EM: f32 = 2.5;
 const INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR: f32 = 0.15;
 
 /// Multiple of font size within which two consecutive lines' right edges must
@@ -3357,6 +3363,7 @@ fn blocks_to_paragraphs_with_column_breaks(
             let font_change = (line.font_size - reference_size).abs() > 1.5
                 && !is_row_script
                 && !returns_to_line_after_marks(&current_lines, line)
+                && !continues_line_through_signs(&current_lines, line)
                 && !is_inline_style_transition(
                     current_is_single_visual_line,
                     prev,
@@ -3389,7 +3396,11 @@ fn blocks_to_paragraphs_with_column_breaks(
                     && (next.upright_baseline() - line.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             });
             let whole_visual_line = visual_line_texts.of_segment(line_idx);
+            // A dash after a lowered mark is back on the baseline of its own line: it is a minus sign. ~keep
+            let is_minus_sign = line.text.trim_start().starts_with(['-', '–', '—'])
+                && returns_to_line_after_marks(&current_lines, line);
             let is_list = starts_new_line
+                && !is_minus_sign
                 && !super::list_marker::opens_middle_dot_ellipsis(whole_visual_line)
                 && (looks_like_list_item(&line.text) || (has_same_line_follower && is_bare_list_marker(&line.text)));
             // A numbered section heading always begins a new element. Without this
@@ -3735,6 +3746,55 @@ fn returns_to_line_after_marks(current_lines: &[&SegmentData], next: &SegmentDat
         && (next.upright_baseline() - base.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
         && gap >= 0.0
         && gap <= next.font_size * INLINE_FONT_SIZE_MAX_FORWARD_GAP_FONT_FACTOR
+}
+
+/// Whether `next` and the run before it stand on one printed line with a sign between them that is set in
+/// another size. MathType draws a bracket of `Φ⁻¹(p)` at 19pt and an equals sign at 10pt in a 12pt line, and
+/// sets them a point off its baseline. The size of a sign says nothing about where a paragraph ends (#5818).
+fn continues_line_through_signs(current_lines: &[&SegmentData], next: &SegmentData) -> bool {
+    let is_sign = |run: &SegmentData| {
+        let mut signs = run
+            .text
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .peekable();
+        signs.peek().is_some() && signs.all(is_formula_sign)
+    };
+    let Some(previous) = current_lines.last() else {
+        return false;
+    };
+    if !is_sign(previous) && !is_sign(next) {
+        return false;
+    }
+    let size = previous.font_size.max(next.font_size);
+    let gap = next.upright_advance_extent().0 - previous.upright_advance_extent().1;
+    if !(-size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR..=size * SIGN_MAX_FORWARD_GAP_EM).contains(&gap) {
+        return false;
+    }
+    current_lines
+        .iter()
+        .rev()
+        .take(SIGN_LINE_LOOKBACK)
+        .filter(|run| !is_sign(run))
+        .any(|run| {
+            run.has_same_frame(next)
+                && run.assigned_role == next.assigned_role
+                && !run.is_monospace
+                && (run.upright_baseline() - next.upright_baseline()).abs()
+                    <= run.font_size * SIGN_LINE_BASELINE_DRIFT_EM
+                && (is_sign(next) || (run.font_size - next.font_size).abs() <= 1.5)
+        })
+}
+
+/// A relation, an operator or a bracket of a formula. A hyphen, a dot and a box can open a list entry or
+/// lead to a page number, so they are left out.
+fn is_formula_sign(character: char) -> bool {
+    match character {
+        '\u{2219}' | '\u{22c5}' => false,
+        '=' | '<' | '>' | '+' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\u{b1}' | '\u{d7}' | '\u{f7}' => true,
+        '\u{2200}'..='\u{22ff}' | '\u{239b}'..='\u{23b3}' => true,
+        _ => false,
+    }
 }
 
 /// Whether `next` starts where `previous` ends on its baseline, continuing the word `previous`
