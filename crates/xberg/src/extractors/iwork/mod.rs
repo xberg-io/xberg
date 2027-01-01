@@ -24,7 +24,7 @@ use crate::error::XbergError;
 use crate::extraction::package::{Package, optional};
 use crate::security::{SecurityBudget, SecurityError, SecurityLimits, StringGrowthValidator, ZipBombValidator};
 use crate::text::utf8_validation;
-use std::io::Cursor;
+use std::io::{Cursor, Read, Seek};
 
 /// Maximum size for an individual IWA file to guard against decompression bombs.
 const MAX_IWA_DECOMPRESSED_SIZE: usize = 64 * 1024 * 1024;
@@ -96,8 +96,12 @@ pub(crate) type IworkArchive<'a> = Package<Cursor<&'a [u8]>>;
 /// Open the package once, after [`validate_iwork_zip`]; each open parses the whole central
 /// directory.
 pub(crate) fn open_iwork_zip<'a>(content: &'a [u8], limits: &SecurityLimits) -> Result<IworkArchive<'a>> {
-    let archive = zip::ZipArchive::new(Cursor::new(content))
-        .map_err(|e| XbergError::parsing(format!("Failed to open iWork ZIP: {e}")))?;
+    open_iwork_package(Cursor::new(content), limits)
+}
+
+fn open_iwork_package<R: Read + Seek>(reader: R, limits: &SecurityLimits) -> Result<Package<R>> {
+    let archive =
+        zip::ZipArchive::new(reader).map_err(|e| XbergError::parsing(format!("Failed to open iWork ZIP: {e}")))?;
     Ok(Package::validated(archive, limits))
 }
 
@@ -141,8 +145,8 @@ pub(crate) fn collect_iwa_paths(content: &[u8]) -> Result<Vec<String>> {
 /// - type `0x01`: Uncompressed block → use payload as-is
 ///
 /// Multiple blocks are concatenated to form the decompressed IWA stream.
-pub(crate) fn read_iwa_file(
-    package: &mut IworkArchive<'_>,
+pub(crate) fn read_iwa_file<R: Read + Seek>(
+    package: &mut Package<R>,
     path: &str,
     expansion: &mut IwaExpansionBudget,
 ) -> Result<Vec<u8>> {

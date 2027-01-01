@@ -10,19 +10,24 @@
 //! of another type leaves open whether the earlier one still counts, so a placement that depends on
 //! either is left out with a warning. ~keep
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use std::io::{Cursor, Read, Seek};
+
 use crate::Result;
+use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::ExtractionConfig;
 use crate::core::diagnostics::push_warning;
 use crate::error::XbergError;
+use crate::extraction::package::Package;
 use crate::extractors::iwork::keynote::natural_path_order;
 use crate::extractors::iwork::numbers::{
     checked_end, field_bytes, field_references, field_varint, iwa_message_references, parse_iwa_segment_header,
     parse_proto_fields,
 };
 use crate::extractors::iwork::{
-    IWORK_WARNING_SOURCE, IwaExpansionBudget, IworkArchive, open_iwork_zip, push_member_parse_warning, read_iwa_file,
+    IWORK_WARNING_SOURCE, IwaExpansionBudget, open_iwork_package, push_member_parse_warning, read_iwa_file,
 };
 use crate::security::{ArchiveBudget, SecurityBudget, SecurityLimits, charge_child_output, is_cancelled};
 use crate::types::internal::InternalDocument;
@@ -106,11 +111,10 @@ pub(super) async fn attach_children(
     }
     let limits = config.security_limits.clone().unwrap_or_default();
     let warnings = &mut doc.processing_warnings;
-    let found = open_iwork_zip(content, &limits).and_then(|mut archive| {
-        let paths = referenced_files(&mut archive, app, &limits, config, warnings)?;
-        Ok((archive, paths))
-    });
-    let (mut archive, mut paths) = match found {
+    let found = discover_attachments(content, app, &limits, config.runtime.cancel_token.as_ref(), warnings).await?;
+    let DiscoveredAttachments {
+        mut archive, mut paths, ..
+    } = match found {
         Ok(found) => found,
         Err(XbergError::Cancelled) => return Err(XbergError::Cancelled),
         Err(error) => {
@@ -174,12 +178,66 @@ pub(super) async fn attach_children(
     Ok(())
 }
 
-/// The package members that media objects placed in the document name, each once, in member order.
-fn referenced_files(
-    archive: &mut IworkArchive<'_>,
+struct DiscoveredAttachments<'a> {
+    archive: Package<Cursor<Cow<'a, [u8]>>>,
+    paths: Vec<String>,
+    #[cfg(all(test, async_native))]
+    scan_thread: std::thread::ThreadId,
+}
+
+async fn discover_attachments<'a>(
+    content: &'a [u8],
     app: IworkApp,
     limits: &SecurityLimits,
-    config: &ExtractionConfig,
+    cancel: Option<&CancellationToken>,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> Result<Result<DiscoveredAttachments<'a>>> {
+    check_cancelled(cancel)?;
+    // ZIP validation bounds expanded members; it does not bound a copy of the raw input.
+    #[cfg(async_native)]
+    if content.len() <= limits.max_content_size
+        && !crate::core::runtime::is_in_blocking_work()
+        && let Some(runtime) = crate::core::runtime::current_global_runtime()
+    {
+        let owned = content.to_vec();
+        let limits = limits.clone();
+        let (found, scan_warnings) = crate::core::runtime::run_blocking(&runtime, cancel, move |cancel| {
+            let mut scan_warnings = Vec::new();
+            let found = scan_package(Cow::Owned(owned), app, &limits, cancel, &mut scan_warnings);
+            Ok((found, scan_warnings))
+        })
+        .await?;
+        for warning in scan_warnings {
+            crate::core::diagnostics::push_warning_deduped(warnings, warning);
+        }
+        return Ok(found);
+    }
+    Ok(scan_package(Cow::Borrowed(content), app, limits, cancel, warnings))
+}
+
+fn scan_package<'a>(
+    content: Cow<'a, [u8]>,
+    app: IworkApp,
+    limits: &SecurityLimits,
+    cancel: Option<&CancellationToken>,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> Result<DiscoveredAttachments<'a>> {
+    let mut archive = open_iwork_package(Cursor::new(content), limits)?;
+    let paths = referenced_files(&mut archive, app, limits, cancel, warnings)?;
+    Ok(DiscoveredAttachments {
+        archive,
+        paths,
+        #[cfg(all(test, async_native))]
+        scan_thread: std::thread::current().id(),
+    })
+}
+
+/// The package members that media objects placed in the document name, each once, in member order.
+fn referenced_files<R: Read + Seek>(
+    archive: &mut Package<R>,
+    app: IworkApp,
+    limits: &SecurityLimits,
+    cancel: Option<&CancellationToken>,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<Vec<String>> {
     let names: Vec<String> = archive
@@ -195,7 +253,7 @@ fn referenced_files(
     let data_folder = format!("{root}Data/");
 
     // This is a second pass over members the text was read from, so it has budgets of its own. ~keep
-    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(config.runtime.cancel_token.as_ref());
+    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(cancel);
     let mut expansion = IwaExpansionBudget::from_limits(limits);
     let files = if listed.is_some() {
         let metadata = read_iwa_file(archive, &format!("{root}{METADATA_MEMBER}"), &mut expansion)?;
@@ -474,10 +532,10 @@ fn holds_content(member: &str) -> bool {
 }
 
 /// The files listed in the package metadata, by data identifier.
-fn package_files(
+fn package_files<R: Read + Seek>(
     metadata: &[u8],
     data_folder: &str,
-    archive: &IworkArchive<'_>,
+    archive: &Package<R>,
     budget: &mut SecurityBudget,
 ) -> Result<HashMap<u64, DataFile>> {
     let mut files = HashMap::new();
@@ -557,8 +615,8 @@ fn for_each_record(
 
 /// Read one file and tell its type. `None` for a picture, and, with a warning, for a file that is
 /// empty, over a limit or of no known type.
-fn read_file(
-    archive: &mut IworkArchive<'_>,
+fn read_file<R: Read + Seek>(
+    archive: &mut Package<R>,
     path: &str,
     limits: &SecurityLimits,
     child_config: &ExtractionConfig,
@@ -611,3 +669,63 @@ fn read_file(
 
 #[cfg(all(test, feature = "tokio-runtime"))]
 mod tests;
+
+#[cfg(all(test, async_native))]
+mod offload_tests {
+    use super::*;
+
+    #[test]
+    fn attachment_discovery_on_shared_runtime_returns_the_charged_package() {
+        let content = include_bytes!("../../../tests/fixtures/iwork/embedded.pages");
+        let DiscoveredAttachments {
+            mut archive,
+            paths,
+            scan_thread,
+        } = crate::core::runtime::block_on_shared_runtime(async {
+            let limits = SecurityLimits::default();
+            let mut warnings = Vec::new();
+            assert!(crate::core::runtime::current_global_runtime().is_some());
+            assert!(!crate::core::runtime::is_in_blocking_work());
+            discover_attachments(content, IworkApp::Pages, &limits, None, &mut warnings)
+                .await
+                .expect("discovery worker completed")
+                .expect("fixture attachments were discovered")
+        })
+        .expect("shared runtime");
+        assert_ne!(scan_thread, std::thread::current().id());
+        assert_eq!(paths, ["Data/Pages attachment-1.pdf"]);
+        let discovery_bytes = archive.decompressed();
+        assert!(discovery_bytes > 0);
+        let member = archive
+            .read_member_within(&paths[0], SecurityLimits::default().max_content_size as u64)
+            .expect("same package can read the referenced child")
+            .expect("child exists");
+        assert!(member.starts_with(b"%PDF-"));
+        assert_eq!(archive.decompressed(), discovery_bytes + member.len() as u64);
+    }
+
+    #[test]
+    fn attachment_discovery_reuses_the_current_blocking_worker() {
+        use crate::core::runtime::{block_on_shared_runtime, current_global_runtime, run_blocking};
+
+        let content = include_bytes!("../../../tests/fixtures/iwork/embedded.pages");
+        block_on_shared_runtime(async {
+            let runtime = current_global_runtime().expect("shared runtime");
+            let handle = runtime.clone();
+            run_blocking(&runtime, None, move |cancel| {
+                handle.block_on(async {
+                    let limits = SecurityLimits::default();
+                    let mut warnings = Vec::new();
+                    let found =
+                        discover_attachments(content, IworkApp::Pages, &limits, cancel, &mut warnings).await??;
+                    assert_eq!(found.scan_thread, std::thread::current().id());
+                    assert_eq!(found.paths, ["Data/Pages attachment-1.pdf"]);
+                    Ok(())
+                })
+            })
+            .await
+            .expect("registry-style blocking work");
+        })
+        .expect("shared runtime");
+    }
+}
