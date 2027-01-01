@@ -274,7 +274,13 @@ impl<'doc> TextExtractor<'doc> {
                             buffer.glyph_widths.push(glyph_per_char);
                         }
                     }
-                    buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
+                    buffer.record_glyph_tracking(
+                        char_space,
+                        font_size,
+                        cs_hs,
+                        chars_added.max(1),
+                        two_letter_show && byte_index == 0,
+                    );
                 }
                 buffer.record_decode(run_start, || text.len() == 1);
                 w_sum
@@ -543,7 +549,13 @@ impl<'doc> TextExtractor<'doc> {
                             buffer.glyph_widths.push(glyph_per_char);
                         }
                     }
-                    buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
+                    buffer.record_glyph_tracking(
+                        char_space,
+                        font_size,
+                        cs_hs,
+                        chars_added.max(1),
+                        two_letter_show && byte_index == 0,
+                    );
                 }
                 buffer.record_decode(run_start, || text.len() == 1);
                 w_sum
@@ -1019,14 +1031,17 @@ impl<'doc> TextExtractor<'doc> {
     /// restates holds none. ~keep
     pub(super) fn restate_run_under_stretched_tm(buffer: &mut TjBuffer, a: f32, e: f32) {
         let ratio = buffer.start_matrix.a / a;
-        for width in &mut buffer.char_widths {
+        for width in buffer.char_widths.iter_mut().chain(&mut buffer.glyph_widths) {
             *width *= ratio;
         }
         buffer.user_h_scale /= ratio;
         buffer.start_matrix.a = a;
         let pen = Self::text_space_advance(buffer.start_matrix, 0, e, buffer.start_matrix.f);
         buffer.restate_width_under_stretched_tm(ratio, pen);
-        if let Some(tracking) = &mut buffer.last_glyph_tracking {
+        for tracking in [&mut buffer.last_glyph_tracking, &mut buffer.taken_back_tracking]
+            .into_iter()
+            .flatten()
+        {
             tracking.advance *= ratio;
         }
         // A new matrix sets the pen again: the pull-back after a ligature no longer refers to the
@@ -1058,6 +1073,8 @@ impl<'doc> TextExtractor<'doc> {
         if let Some(mut buffer) = self.tj_span_buffer.take()
             && !buffer.is_empty()
         {
+            buffer.restore_taken_back_tracking();
+            self.tracking_seam = buffer.tracking_seam(self.span_sequence_counter);
             // A run that a continuing `Tm` moved past its last glyph, with no glyph or width change
             // after it, ends at that glyph, not at the `Tm`'s pen. A `Tm` set back into the run and a
             // word-gap lead in the next `TJ` keep the pen width (`ends_at_continuing_tm`). ~keep
