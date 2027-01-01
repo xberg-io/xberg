@@ -21,6 +21,8 @@ const MAX_ACCENTED_LETTERS: usize = 2;
 const COLUMN_EDGE_TOLERANCE_PTS: f32 = 0.5;
 /// How far a cell's second line may start from the place where its first line starts, in points.
 const CELL_START_TOLERANCE_PTS: f32 = 1.0;
+/// Space between two cells, in the print size. A justified heading can hold word spaces as wide as a narrow gutter.
+const MIN_CELL_GAP_EM: f32 = 1.5;
 /// Names of variables and functions in formulas are mostly shorter than this.
 const MIN_WORD_LETTERS: usize = 4;
 
@@ -185,8 +187,9 @@ pub(super) fn keep_wrapped_cells_whole(spans: &mut Vec<TextSpan>) {
     let wrapped: Vec<(Vec<usize>, usize)> = rows
         .windows(2)
         .filter_map(|rows| {
-            let (_, right) = gutter_in_row(&rows[0])?;
-            if !wraps_beside(&rows[0], &rows[1], right) {
+            let (left, right) = gutter_in_row(&rows[0])?;
+            let is_wide = right - left >= rows[0][0].font_size * MIN_CELL_GAP_EM;
+            if !is_wide || !wraps_beside(&rows[0], &rows[1], right) {
                 return None;
             }
             let beside = rows[0].iter().filter(|piece| piece.bbox.x >= right);
@@ -682,6 +685,20 @@ mod tests {
                 "pressure is force per unit area",
             ]
         );
+    }
+
+    /// A numbered heading of two justified lines, as in the algebra book on page 1113.
+    #[test]
+    fn a_wrapped_heading_with_wide_word_spaces_keeps_its_order() {
+        let mut spans = vec![
+            span("33.1", 72.0, 500.0, 30.0, 17.0),
+            span("Linear Algebra Preliminaries:", 120.0, 500.0, 240.0, 17.0),
+            span("Dual Spaces and", 370.0, 500.0, 130.0, 17.0),
+            span("Pairings", 120.0, 480.0, 70.0, 17.0),
+        ];
+        let before = spans.clone();
+        keep_wrapped_cells_whole(&mut spans);
+        assert_eq!(texts(&spans), texts(&before));
     }
 
     /// The second row holds two cells of its own before the cell beside the first row.
