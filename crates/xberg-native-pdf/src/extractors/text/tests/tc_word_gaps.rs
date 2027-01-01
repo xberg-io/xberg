@@ -431,3 +431,90 @@ fn should_keep_the_room_for_a_sign_inside_a_formula_of_a_symbol_font() {
         assert_eq!(text, expected, "{base_font}");
     }
 }
+
+/// An offset at the start of the array moves the next glyph from the place of the `Tm`. Back at the pen
+/// that the spacing left, it shows that the page has the gap, so the run keeps its width. A kern leaves the
+/// glyph at the end of the run's last glyph.
+#[test]
+fn should_keep_a_spacing_that_the_first_offset_of_an_array_moves_over() {
+    for (matrix, next, width) in [
+        ("10 0 0 10", "[-360 (ank)] TJ", 37.2),
+        ("10 0 0 10", "[-180 () -180 (ank)] TJ", 37.2),
+        ("10 0 0 10", "[-360] TJ (ank) Tj", 37.2),
+        ("10 0 0 10", "[-20 (ank)] TJ", 33.6),
+        ("7.6 0 0 10", "[-473.7 (ank)] TJ", 37.2),
+        ("7.6 0 0 10", "[20 (ank)] TJ", 33.6),
+    ] {
+        let run = "0 Tc (rive) Tj 0.36 Tc (rb) Tj";
+        let [spans, _] = spans_at_the_end_of(run, 105.6, matrix, &format!("0 Tc {next}"));
+        let span = spans.iter().find(|span| span.text.starts_with("river b"));
+        let span = span.unwrap_or_else(|| panic!("{matrix} {next}: {spans:?}"));
+        let widths: f32 = span.char_widths[..7].iter().sum();
+        assert!((widths - width).abs() < 0.05, "{matrix} {next}: {span:?}");
+        // `ank` joins the span or is a span of its own; either way the whole line is as wide as it is drawn. ~keep
+        let end = spans
+            .iter()
+            .map(|span| span.bbox.x + span.bbox.width)
+            .fold(0.0, f32::max);
+        let scale: f32 = matrix.split(' ').next().unwrap().parse().unwrap();
+        assert!(
+            (end - 72.0 - width - 1.5 * scale).abs() < 0.3,
+            "{matrix} {next}: {spans:?}"
+        );
+    }
+}
+
+/// Text that an array draws elsewhere ends the word before it.
+#[test]
+fn should_keep_a_two_letter_word_whole_after_an_array_drawn_elsewhere() {
+    let mut font = create_test_font();
+    font.widths = Some(vec![500.0; 95]);
+    font.first_char = Some(32);
+    font.last_char = Some(126);
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), font);
+    let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm 0 Tc (rive) Tj ET \
+                  BT 1 0 0 1 200 650 Tm [(xyz)] TJ ET \
+                  BT 1 0 0 1 92 700 Tm 3.6 Tc (of) Tj ET";
+    let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+    let text: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    let text = text.join("|");
+    assert!(text.contains("of") && !text.contains("o f"), "{text}");
+}
+
+/// The letters of one glyph share its spacing, so taking it back and putting it back changes them alike:
+/// their widths add up to the width of the run.
+#[test]
+fn should_take_back_the_spacing_of_a_glyph_that_stands_for_three_letters() {
+    let run = "BT /F1 1 Tf 10 0 0 10 72 700 Tm 0 Tc (rive) Tj 0.36 Tc (A) Tj";
+    for (next, letters, expected) in [
+        ("10 0 0 10 97 700 Tm 0 Tc (ank) Tj ET", "riveffi", 25.0),
+        (
+            "10 0 0 10 97 700 Tm ET BT /F1 1 Tf 8 0 0 10 97 700 Tm 0 Tc (ank) Tj ET",
+            "riveffi",
+            25.0,
+        ),
+        (
+            "10 0 0 10 97 700 Tm 0 10 -10 0 97 700 Tm 0 Tc (ank) Tj ET",
+            "riveffi",
+            28.6,
+        ),
+    ] {
+        let mut font = super::ligature_glyph::simple_font_decoding_a_to("006600660069");
+        font.encoding = create_test_font().encoding;
+        font.widths = Some(vec![500.0; 95]);
+        font.first_char = Some(32);
+        font.last_char = Some(126);
+        let mut extractor = TextExtractor::new();
+        extractor.add_font("F1".to_string(), font);
+        let spans = extractor
+            .extract_text_spans(format!("{run} {next}").as_bytes())
+            .unwrap();
+        let span = spans.iter().find(|span| span.text.starts_with(letters));
+        let span = span.unwrap_or_else(|| panic!("{next}: {spans:?}"));
+        let width: f32 = span.char_widths[..letters.len()].iter().sum();
+        assert!((width - expected).abs() < 0.05, "{next}: {span:?}");
+        let (second, third) = (span.char_widths[5], span.char_widths[6]);
+        assert!((second - third).abs() < 0.01, "{next}: {:?}", span.char_widths);
+    }
+}

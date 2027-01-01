@@ -29,6 +29,11 @@ enum PrimaryGap {
     LeadsWord,
 }
 
+/// Whether an element of a `TJ` array is a string that draws something.
+pub(super) fn is_shown_string(element: &TextElement) -> bool {
+    matches!(element, TextElement::String(text) if !text.is_empty())
+}
+
 impl<'doc> TextExtractor<'doc> {
     /// Get the current artifact type from the marked content stack.
     pub(super) fn current_artifact_type(&self) -> Option<ArtifactType> {
@@ -220,14 +225,7 @@ impl<'doc> TextExtractor<'doc> {
         continues_pen: bool,
         negates_equals: bool,
     ) -> Result<bool> {
-        // A string of this array starts where the last `Tm` put it, as the next `Tj` would. ~keep
-        if array
-            .iter()
-            .any(|element| matches!(element, TextElement::String(text) if !text.is_empty()))
-            && let Some(run) = self.tj_span_buffer.as_mut()
-        {
-            run.taken_back_tracking = None;
-        }
+        self.settle_taken_back_tracking_before(array);
         // A bare `Tj` immediately before this array leaves `self.tj_span_buffer` open: `Tj`
         // buffers into that field, while `TJ` runs through its own local buffer below and never
         // reads or clears it. Every other run-closing boundary -- Td, TD, T*, a non-continuing
@@ -259,6 +257,30 @@ impl<'doc> TextExtractor<'doc> {
                 Ok(false)
             }
         }
+    }
+
+    /// Settle a spacing that the last `Tm` took back at the first glyph of `array`, past the offsets before
+    /// it (#6194). An array with no glyph settles nothing. ~keep
+    fn settle_taken_back_tracking_before(&mut self, array: &[TextElement]) {
+        let Some(first) = array.iter().position(is_shown_string) else {
+            return;
+        };
+        let Some(mut run) = self.tj_span_buffer.take_if(|run| run.taken_back_tracking.is_some()) else {
+            return;
+        };
+        let lead: f32 = array[..first]
+            .iter()
+            .map(|element| match element {
+                TextElement::Offset(offset) => self.tj_offset_advance(*offset),
+                _ => 0.0,
+            })
+            .sum();
+        let mut pen = self.state_stack.current().text_matrix;
+        pen.e += lead * pen.a;
+        pen.f += lead * pen.b;
+        let (along, _, scale) = self.baseline_reach(run.start_matrix, pen);
+        run.settle_taken_back_tracking(along / scale);
+        self.tj_span_buffer = Some(run);
     }
 
     fn prepare_tj_lead(&mut self, array: &[TextElement]) {
@@ -892,7 +914,7 @@ impl<'doc> TextExtractor<'doc> {
             return;
         };
         let width = seam.unshown * scale;
-        super::placed_paint::trim_after_last_glyph(span, width, width);
+        super::placed_paint::trim_after_last_glyph(span, width, width, seam.letters);
         // Recording the ink again drops the font of a digit that ends the span. ~keep
         if let Some(font) = &self.cached_current_font {
             span.set_terminal_digit_base_font(&font.base_font);

@@ -683,6 +683,7 @@ impl<'doc> TextExtractor<'doc> {
         // advance only) cases. ~keep
         let (current_at, already_emitted) = self.peek_current_actual_text();
         if let Some(actual_text) = current_at {
+            self.tracking_seam = None;
             let measure_replacement = !actual_text.trim().is_empty();
             if already_emitted {
                 // Subsequent show-text inside the same MC scope:
@@ -804,6 +805,10 @@ impl<'doc> TextExtractor<'doc> {
             }
         } else {
             self.show_tj_array_chars(&array, paint_restarts)?;
+        }
+        // The run before the array is no longer what the page drew last. ~keep
+        if array.iter().any(super::tj_arrays::is_shown_string) {
+            self.tracking_seam = None;
         }
         self.note_show_end(adaptive_spacing::tj_ends_with_glyph(&array));
 

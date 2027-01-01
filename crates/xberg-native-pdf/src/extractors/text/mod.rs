@@ -1958,6 +1958,8 @@ struct TjBuffer {
 struct GlyphTracking {
     em: f32,
     advance: f32,
+    /// The letters that the glyph stands for, each with an equal share of its width and of `advance`.
+    letters: usize,
     two_letter_show_start: bool,
 }
 
@@ -1967,6 +1969,7 @@ impl GlyphTracking {
         Self {
             em,
             advance: 0.0,
+            letters: 1,
             two_letter_show_start: false,
         }
     }
@@ -1989,6 +1992,8 @@ struct TrackingSeam {
     /// The word-gap-wide spacing after the last glyph in text-space units, else 0. A run that starts at
     /// `ink_end` shows that the page has no gap there.
     unshown: f32,
+    /// The letters that the last glyph stands for.
+    letters: usize,
     /// The sequence of the span the run flushed to.
     sequence: usize,
     font_name: Option<String>,
@@ -2101,6 +2106,13 @@ fn tracking_em(char_space: f32, font_size: f32) -> Option<f32> {
     }
     let em = char_space / font_size;
     em.is_finite().then_some(em)
+}
+
+/// Widen the last glyph by `advance`, which the `letters` it stands for share. ~keep
+fn widen_last_glyph(char_widths: &mut [f32], advance: f32, letters: usize) {
+    for width in char_widths.iter_mut().rev().take(letters) {
+        *width = (*width + advance / letters as f32).max(0.0);
+    }
 }
 
 const SNAP_RUN_ROTATION_TOL_DEG: f32 = 5.0;
@@ -2589,7 +2601,14 @@ impl TjBuffer {
     /// Record the character spacing after the glyph just appended, in text-space `advance` units.
     /// `two_letter_show_start` marks the first glyph of a two-letter show, which can carry a word
     /// gap inside the string when it starts after differently tracked text (#4004). ~keep
-    fn record_glyph_tracking(&mut self, char_space: f32, font_size: f32, advance: f32, two_letter_show_start: bool) {
+    fn record_glyph_tracking(
+        &mut self,
+        char_space: f32,
+        font_size: f32,
+        advance: f32,
+        letters: usize,
+        two_letter_show_start: bool,
+    ) {
         let Some(em) = tracking_em(char_space, font_size) else {
             self.last_glyph_tracking = None;
             return;
@@ -2600,6 +2619,7 @@ impl TjBuffer {
         self.last_glyph_tracking = Some(GlyphTracking {
             em,
             advance,
+            letters,
             two_letter_show_start: two_letter_show_start && starts_after_change,
         });
     }
@@ -2657,17 +2677,16 @@ impl TjBuffer {
     /// gap there, so the run ends at the glyph and its spacing counts as zero (#6194). Spacing too narrow
     /// for a word gap is left alone. ~keep
     fn take_back_unshown_tracking(&mut self, pen: f32) {
-        let Some((gap, ink_end)) = self.word_gap_after_last_glyph() else {
+        let (Some((gap, ink_end)), Some(tracking)) = (self.word_gap_after_last_glyph(), self.last_glyph_tracking)
+        else {
             return;
         };
         if (pen - ink_end).abs() >= 0.5 * gap {
             return;
         }
-        if let Some(width) = self.char_widths.last_mut() {
-            *width -= gap.min(*width);
-        }
+        widen_last_glyph(&mut self.char_widths, -gap, tracking.letters);
         self.accumulated_width = ink_end;
-        self.taken_back_tracking = self.last_glyph_tracking;
+        self.taken_back_tracking = Some(tracking);
         self.last_glyph_tracking = Some(GlyphTracking::untracked(self.tracking_em_once_taken_back()));
     }
 
@@ -2677,12 +2696,25 @@ impl TjBuffer {
         let (Some(tracking), Some((_, ink_end))) = (self.taken_back_tracking.take(), self.last_ink) else {
             return;
         };
-        if let Some(width) = self.char_widths.last_mut() {
-            *width += tracking.advance;
-        }
+        widen_last_glyph(&mut self.char_widths, tracking.advance, tracking.letters);
         self.accumulated_width = ink_end + tracking.advance;
         self.tm_extension = None;
         self.last_glyph_tracking = Some(tracking);
+    }
+
+    /// Settle a spacing that a `Tm` took back, now that a show draws its first glyph `pen` from the run's
+    /// start: an offset before that glyph can move it back to the pen that the spacing left, and then the
+    /// page does have the gap. ~keep
+    fn settle_taken_back_tracking(&mut self, pen: f32) {
+        let shown_at_the_glyph = self
+            .taken_back_tracking
+            .zip(self.last_ink)
+            .is_some_and(|(tracking, (_, ink_end))| (pen - ink_end).abs() < 0.5 * tracking.advance);
+        if shown_at_the_glyph {
+            self.taken_back_tracking = None;
+        } else {
+            self.restore_taken_back_tracking();
+        }
     }
 
     /// The character spacing after the last glyph, when it is as wide as a word gap and the run's pen
@@ -2723,6 +2755,7 @@ impl TjBuffer {
             tracking_em: unshown.map_or(tracking.em, |_| self.tracking_em_once_taken_back()),
             text_rise: self.text_rise,
             unshown: unshown.unwrap_or(0.0),
+            letters: tracking.letters,
             sequence,
             font_name: self.font_name.clone(),
         })

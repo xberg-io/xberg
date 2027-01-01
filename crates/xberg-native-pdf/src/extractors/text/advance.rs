@@ -274,7 +274,13 @@ impl<'doc> TextExtractor<'doc> {
                             buffer.glyph_widths.push(glyph_per_char);
                         }
                     }
-                    buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
+                    buffer.record_glyph_tracking(
+                        char_space,
+                        font_size,
+                        cs_hs,
+                        chars_added.max(1),
+                        two_letter_show && byte_index == 0,
+                    );
                 }
                 buffer.record_decode(run_start, || text.len() == 1);
                 w_sum
@@ -543,7 +549,13 @@ impl<'doc> TextExtractor<'doc> {
                             buffer.glyph_widths.push(glyph_per_char);
                         }
                     }
-                    buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
+                    buffer.record_glyph_tracking(
+                        char_space,
+                        font_size,
+                        cs_hs,
+                        chars_added.max(1),
+                        two_letter_show && byte_index == 0,
+                    );
                 }
                 buffer.record_decode(run_start, || text.len() == 1);
                 w_sum

@@ -974,19 +974,17 @@ impl<'doc> TextExtractor<'doc> {
         if !self.judges_placed_text() {
             return;
         }
-        trim_after_last_glyph(span, advance, width);
+        trim_after_last_glyph(span, advance, width, 1);
     }
 }
 
-/// Take `advance` off the end of the span's box and `width` off its last character.
-pub(super) fn trim_after_last_glyph(span: &mut TextSpan, advance: f32, width: f32) {
+/// Take `advance` off the end of the span's box and `width` off its last glyph, which stands for `letters`.
+pub(super) fn trim_after_last_glyph(span: &mut TextSpan, advance: f32, width: f32, letters: usize) {
     // The glyph widths and the rooms are recorded for one box: record them again for the trimmed one. ~keep
     let rooms = span.ink_rooms().to_vec();
     let (ink, glyphs) = (span.ink_x_range(), span.glyph_widths().map(<[f32]>::to_vec));
     span.bbox.width = (span.bbox.width - advance).max(0.0);
-    if let Some(last) = span.char_widths.last_mut() {
-        *last = (*last - width).max(0.0);
-    }
+    super::widen_last_glyph(&mut span.char_widths, -width, letters);
     if let Some(glyphs) = glyphs {
         span.set_ink_and_glyph_widths(ink, glyphs);
     }
