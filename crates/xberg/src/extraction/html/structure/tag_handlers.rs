@@ -5,7 +5,7 @@ use super::*;
 
 impl HtmlWalker<'_, '_> {
     pub(super) fn handle_open_tag(&mut self, tag: &str, attrs_str: &str, is_self_closing: bool, tag_start: usize) {
-        self.end_caption(tag);
+        self.end_caption(tag, tag_start);
         self.separate_cell_blocks(tag);
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
@@ -31,7 +31,7 @@ impl HtmlWalker<'_, '_> {
             "ol" => self.handle_open_ol(attrs_str),
             "li" => self.handle_open_li(),
             "table" => self.handle_open_table(),
-            "caption" if !is_self_closing => self.handle_open_caption(tag_start),
+            "caption" if !is_self_closing => self.handle_open_caption(),
             "tr" | "thead" | "tbody" | "tfoot" => self.handle_open_row_group(tag),
             "th" | "td" if self.nested_table_depth > 0 => self.handle_open_nested_cell(),
             "th" | "td" => self.handle_open_cell(tag, attrs_str),
@@ -242,54 +242,67 @@ impl HtmlWalker<'_, '_> {
             self.write_leading_table_item();
             self.table = Some(TableAccumulator::new());
             self.table_resume = self.pos;
-            self.open_table_skips.clear();
+            self.late_captions.clear();
         }
     }
 
     /// A nested table is text of the cell it stands in, and so is its caption.
-    fn handle_open_caption(&mut self, tag_start: usize) {
+    fn handle_open_caption(&mut self) {
         if self.nested_table_depth == 0
             && let Some(ref mut table) = self.table
         {
             table.open_caption();
-            self.caption_start = tag_start;
         }
     }
 
-    /// Write the caption that `tag` ends. HTML may omit its end tag before a row or a cell.
-    fn end_caption(&mut self, tag: &str) {
+    /// Write the caption that `tag` ends. HTML may omit its end tag before a row or a cell; the
+    /// caption then ends where that tag starts, not after it (`tag_start`).
+    fn end_caption(&mut self, tag: &str, tag_start: usize) {
         if self.nested_table_depth == 0 && matches!(tag, "caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td") {
-            self.write_caption();
+            let end = if tag == "caption" { self.pos } else { tag_start };
+            self.write_caption_until(end);
         }
     }
 
     /// Write the open caption, if any, as an italic paragraph before its table, as the HTML
     /// conversion does.
     pub(super) fn write_caption(&mut self) {
-        self.write_caption_text(true);
+        self.write_caption_until(self.pos);
+    }
+
+    fn write_caption_until(&mut self, end: usize) {
+        self.write_caption_text(true, end);
     }
 
     /// Write the caption text read so far; `close` ends the caption, otherwise a picture of it
     /// follows and the rest is written after the picture.
-    pub(super) fn write_caption_text(&mut self, close: bool) {
+    pub(super) fn write_caption_text(&mut self, close: bool, end: usize) {
         let Some((text, mut annotations)) = self.table.as_mut().and_then(|table| table.take_caption(close)) else {
             return;
         };
-        // Past the whole caption, also when its last part is a picture with no text after it.
-        // A caption after a row cannot move the offset past that row, which no node holds: the
-        // caption is left out of the tail by its range instead.
-        if close {
-            if self.table.as_ref().is_some_and(TableAccumulator::has_cells) {
-                self.open_table_skips.push(self.caption_start..self.pos);
-            } else {
-                self.table_resume = self.pos;
+        annotations.retain(|annotation| !matches!(annotation.kind, AnnotationKind::Italic));
+        annotations.push(builder::italic(0, text.len() as u32));
+        // A caption after a row cannot move the resume offset past that row, which no node
+        // holds. It waits for its table instead: written just before it when the table closes,
+        // and otherwise left to the tail recovery, which reads it between the rows it stood
+        // between (a node would come out ahead of them).
+        if close && self.table.as_ref().is_some_and(TableAccumulator::has_cells) {
+            if !text.is_empty() {
+                self.late_captions.push((text, annotations));
             }
+            return;
         }
+        // Past the whole caption, also when its last part is a picture with no text after it.
+        if close {
+            self.table_resume = end;
+        }
+        self.push_caption_paragraph(text, annotations);
+    }
+
+    fn push_caption_paragraph(&mut self, text: String, annotations: Vec<TextAnnotation>) {
         if text.is_empty() {
             return;
         }
-        annotations.retain(|annotation| !matches!(annotation.kind, AnnotationKind::Italic));
-        annotations.push(builder::italic(0, text.len() as u32));
         let caption = self.builder.push_paragraph(&text, annotations, None, None);
         self.keep_in_open_item(caption);
     }
@@ -514,7 +527,7 @@ impl HtmlWalker<'_, '_> {
             // its place in the caption instead of landing before all of it.
             let in_caption = self.nested_table_depth == 0 && self.table.as_ref().is_some_and(|table| table.in_caption);
             if in_caption {
-                self.write_caption_text(false);
+                self.write_caption_text(false, self.pos);
             }
             let formula = self.builder.push_formula(&latex, None);
             self.formula_spans.push(tag_start..self.pos);
@@ -621,8 +634,8 @@ impl HtmlWalker<'_, '_> {
         }
     }
 
-    pub(super) fn handle_close_tag(&mut self, tag: &str, _tag_start: usize) {
-        self.end_caption(tag);
+    pub(super) fn handle_close_tag(&mut self, tag: &str, tag_start: usize) {
+        self.end_caption(tag, tag_start);
         self.separate_cell_blocks(tag);
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => self.handle_close_heading(tag),
@@ -746,6 +759,9 @@ impl HtmlWalker<'_, '_> {
 
     fn handle_close_table(&mut self) {
         self.write_caption();
+        for (text, annotations) in std::mem::take(&mut self.late_captions) {
+            self.push_caption_paragraph(text, annotations);
+        }
         if let Some(mut table) = self.table.take() {
             table.close_cell();
             table.close_row();

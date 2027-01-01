@@ -308,7 +308,7 @@ impl HtmlWalker<'_, '_> {
             // place in the caption instead of landing before all of it.
             let in_caption = self.nested_table_depth == 0 && self.table.as_ref().is_some_and(|table| table.in_caption);
             if in_caption {
-                self.write_caption_text(false);
+                self.write_caption_text(false, self.pos);
             }
             let picture = self.push_image_node(image);
             if in_caption {

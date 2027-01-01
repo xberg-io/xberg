@@ -684,19 +684,54 @@ async fn should_space_an_entity_encoded_punctuation_like_the_literal_one_at_a_cu
 }
 
 // Review of #6094: rows stand before a caption that comes late in a table that never closes. The
-// rows are not nodes, so the tail is read from before them; the caption is a node and is left out.
+// rows are not nodes, so the caption waits for its table; left unwritten, it is read from the
+// tail between the rows it stood between, once each and in source order.
+async fn assert_in_source_order(body: &str, texts: &[&str]) {
+    for output_format in [OutputFormat::Markdown, OutputFormat::Html, OutputFormat::Plain] {
+        let content = rendered(body, output_format.clone()).await;
+
+        for text in texts {
+            assert_eq!(content.matches(text).count(), 1, "{output_format:?} {text}: {content}");
+        }
+        let places: Vec<_> = texts.iter().map(|text| content.find(text)).collect();
+        assert!(places.is_sorted(), "{output_format:?} {places:?}: {content}");
+    }
+}
+
 #[tokio::test]
 async fn should_keep_the_rows_before_a_late_caption_of_an_unclosed_table() {
     let body = "<body><p>Intro text</p><table><tr><td>First</td></tr><caption>Stock</caption>\
                 <tr><td>Last</td></tr><p>More text</p></body>";
 
-    for output_format in [OutputFormat::Markdown, OutputFormat::Html, OutputFormat::Plain] {
-        let content = rendered(body, output_format.clone()).await;
+    assert_in_source_order(body, &["Intro text", "First", "Stock", "Last", "More text"]).await;
+}
 
-        for text in ["Intro text", "First", "Stock", "Last", "More text"] {
-            assert_eq!(content.matches(text).count(), 1, "{output_format:?} {text}: {content}");
-        }
-    }
+#[tokio::test]
+async fn should_keep_a_late_caption_without_an_end_tag_before_a_row_in_source_order() {
+    let body = "<body><p>Intro text</p><table><tr><td>First</td></tr><caption>Stock<tr><td>Last</td></tr>\
+                <p>More text</p></body>";
+
+    assert_in_source_order(body, &["Intro text", "First", "Stock", "Last", "More text"]).await;
+}
+
+#[tokio::test]
+async fn should_keep_a_late_caption_without_an_end_tag_before_a_cell_in_source_order() {
+    let body = "<body><p>Intro text</p><table><tr><td>First</td></tr><caption>Stock<td>Last</td>\
+                <p>More text</p></body>";
+
+    assert_in_source_order(body, &["Intro text", "First", "Stock", "Last", "More text"]).await;
+}
+
+// The caption of a table that does close still comes before it, as the HTML conversion writes it.
+#[tokio::test]
+async fn should_write_a_late_caption_of_a_closed_table_before_the_table() {
+    let body = "<body><table><tr><td>First</td></tr><caption>Stock<tr><td>Last</td></tr></table>\
+                <p>After</p></body>";
+
+    let content = rendered(body, OutputFormat::Plain).await;
+
+    let places = ["Stock", "First", "After"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
 }
 
 // Review of #6094: a script or style body is dropped by the recovery, so it decides nothing at a
@@ -735,4 +770,69 @@ fn should_read_references_and_hidden_bodies_in_the_cut_scanners() {
     assert_eq!(advance_prev(None, "a&lpar;"), Some('('));
     assert_eq!(advance_prev(None, "a<script> </script>"), Some('a'));
     assert_eq!(advance_prev(None, "a<STYLE>b</STYLE>"), Some('a'));
+}
+
+// Review of #6094: the cut scanners and `strip_html_tags` read one rule for where a script or
+// style element ends: the tag name is matched without case, `<script/>` opens a body that
+// nothing closes, `<scripts>` is not one, a `<` in a body is text, and either end tag (with
+// or without spaces before its `>`) closes either element. Each element is put between two
+// letters, so the extent, the stripped text and both scanners are read on the same input.
+#[test]
+fn should_read_the_same_hidden_body_extents_in_the_scanners_and_the_tag_stripper() {
+    use super::super::content::{hidden_extent_at, strip_html_tags};
+
+    // (element, whether it ends, text left by the stripper in `a{element}b`)
+    let cases = [
+        ("<script>x</script>", true, "ab"),
+        ("<SCRIPT>x</SCRIPT>", true, "ab"),
+        ("<Script type=\"t\">x</sCript >", true, "ab"),
+        ("<style>a < b { }</style>", true, "ab"),
+        ("<style>,</script>", true, "ab"),
+        ("<script>a<b>c</script>", true, "ab"),
+        ("<script src=x/>", false, "a"),
+        ("<script>never ends", false, "a"),
+        ("<style>", false, "a"),
+    ];
+    for (element, ends, stripped) in cases {
+        let page = format!("{element}b");
+        let extent = if ends { element.len() } else { page.len() };
+        assert_eq!(hidden_extent_at(&page), Some(extent), "{element}");
+        assert_eq!(strip_html_tags(&format!("a{element}b")), stripped, "{element}");
+        assert_eq!(advance_prev(None, &format!("a{element}")), Some('a'), "{element}");
+        let expected = if ends { Some('b') } else { None };
+        assert_eq!(next_visible(&page, 0, &[], &mut None), expected, "{element}");
+    }
+
+    for tag in [
+        "<scripts>x</scripts>",
+        "<styled>x</styled>",
+        "< script>x</ script>",
+        "</script>",
+        "<b>x</b>",
+    ] {
+        assert_eq!(hidden_extent_at(tag), None, "{tag}");
+    }
+    assert_eq!(strip_html_tags("a<scripts>x</scripts>b"), "axb");
+}
+
+// A long suffix of tags that are not scripts, and of `<script` starts that never end in `>`, is
+// read in one forward pass by each path: the guard fails by timing out, not by a number.
+#[test]
+fn should_scan_a_long_suffix_of_tags_in_linear_time_for_hidden_bodies() {
+    use super::super::content::{hidden_extent_at, strip_html_tags};
+
+    let many_tags = "<b>x</b>".repeat(30_000);
+    let many_starts = "<script".repeat(30_000);
+    let unclosed = format!("<script>{many_tags}{many_starts}");
+
+    let started = std::time::Instant::now();
+    assert_eq!(hidden_extent_at(&unclosed), Some(unclosed.len()));
+    assert_eq!(strip_html_tags(&format!("a{unclosed}")), "a");
+    assert_eq!(advance_prev(None, &format!("{many_tags}{many_starts}")), Some('t'));
+    assert_eq!(next_visible(&many_starts, 0, &[], &mut None), None);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
 }

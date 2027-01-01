@@ -1046,45 +1046,56 @@ pub(super) fn last_char_decoded(text: &str) -> Option<char> {
     text.chars().next_back()
 }
 
-/// Whether the tag (its text between `<` and `>`) opens a `<script>` or `<style>`, whose body
-/// `strip_html_tags` drops. Any such start tag counts, as it does there.
-pub(super) fn opens_hidden_body(tag: &str) -> Option<&'static str> {
-    if tag.starts_with('/') {
+/// A `<script>` or `<style>` tag at the start of `src`, which starts with `<`: whether it is an
+/// end tag, and its length up to and including `>`. The name is compared first, ASCII case
+/// insensitive and ended by whitespace or `/`, and only a match looks for the `>`; that search
+/// stops at the next `<`, which starts a new tag. So a tag that is not one of these costs a name
+/// and a scan over a long suffix stays linear. `<script/>` is a start tag, `<scripts>` is not one.
+fn hidden_tag_at(src: &str) -> Option<(bool, usize)> {
+    let bytes = src.as_bytes();
+    let closing = bytes.get(1) == Some(&b'/');
+    let name_start = 1 + bytes[1..].iter().take_while(|&&b| b == b'/').count();
+    let name_len = bytes[name_start..]
+        .iter()
+        .position(|&b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | b'<'))
+        .unwrap_or(bytes.len() - name_start);
+    let name = &src[name_start..name_start + name_len];
+    if !(name.eq_ignore_ascii_case("script") || name.eq_ignore_ascii_case("style")) {
         return None;
     }
-    let name = tag
-        .split(|c: char| c.is_ascii_whitespace() || c == '/')
-        .next()
-        .unwrap_or("");
-    ["script", "style"]
-        .into_iter()
-        .find(|hidden| name.eq_ignore_ascii_case(hidden))
+    let end = bytes[name_start + name_len..]
+        .iter()
+        .position(|&b| matches!(b, b'>' | b'<'))?;
+    let at = name_start + name_len + end;
+    (bytes[at] == b'>').then_some((closing, at + 1))
 }
 
-/// Where the body opened by a `<script>` or `<style>` start tag ends in `rest` (the source after
-/// that tag): the length up to and including the end tag, or `None` when it never ends.
-pub(super) fn hidden_body_len(rest: &str, name: &str) -> Option<usize> {
+/// Where the body of a `<script>` or `<style>` start tag ends in `rest` (the source after that
+/// tag): the length up to and including the end tag, or `None` when it never ends. One forward
+/// scan; it is the rule of `strip_html_tags` and of the cut scanners alike, where any such end
+/// tag closes either element.
+pub(super) fn hidden_body_len(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
     let mut from = 0;
     while let Some(at) = bytes[from..].iter().position(|&b| b == b'<') {
         let start = from + at;
-        let after = start + 1;
-        // Only a closing tag ends the body; strip_html_tags toggles on any script tag, and a
-        // closing one is what turns it off.
-        if bytes.get(after) == Some(&b'/') {
-            // No `>` left: no tag after this one can end it either.
-            let end = rest[start..].find('>')?;
-            let tag_name = rest[after + 1..start + end]
-                .split(|c: char| c.is_ascii_whitespace() || c == '/')
-                .next()
-                .unwrap_or("");
-            if tag_name.eq_ignore_ascii_case(name) {
-                return Some(start + end + 1);
-            }
+        match hidden_tag_at(&rest[start..]) {
+            Some((true, len)) => return Some(start + len),
+            Some((false, len)) => from = start + len,
+            None => from = start + 1,
         }
-        from = after;
     }
     None
+}
+
+/// The length of the `<script>` or `<style>` element at the start of `src` (which starts with
+/// `<`), start tag and body: the rest of `src` when it never ends. `None` when `src` does not
+/// open one.
+pub(super) fn hidden_extent_at(src: &str) -> Option<usize> {
+    let (false, open) = hidden_tag_at(src)? else {
+        return None;
+    };
+    Some(open + hidden_body_len(&src[open..]).unwrap_or(src.len() - open))
 }
 
 /// Fallback for chapters that are not well-formed XML: strip tags, skip
@@ -1092,14 +1103,23 @@ pub(super) fn hidden_body_len(rest: &str, name: &str) -> Option<usize> {
 pub(super) fn strip_html_tags(html: &str) -> String {
     let mut text = String::new();
     let mut in_tag = false;
-    let mut in_script_style = false;
+    // Where a script or style element that the scan has skipped over ends.
+    let mut skip_to = 0;
     let mut tag_name = String::new();
     // Removing `</td><td>` must not glue `left` to `right`, but the gap follows the same
     // punctuation rule as an equation cut (`words_fuse`), so `, after` gets no space before it.
     let mut block_break = false;
 
     for (at, ch) in html.char_indices() {
+        if at < skip_to {
+            continue;
+        }
         if ch == '<' {
+            if let Some(len) = hidden_extent_at(&html[at..]) {
+                skip_to = at + len;
+                in_tag = false;
+                continue;
+            }
             in_tag = true;
             tag_name.clear();
             continue;
@@ -1108,26 +1128,12 @@ pub(super) fn strip_html_tags(html: &str) -> String {
         if ch == '>' {
             in_tag = false;
 
-            let is_closing = tag_name.starts_with('/');
-            let name = tag_name
-                .trim_start_matches('/')
-                .split(|c: char| c.is_ascii_whitespace() || c == '/')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if name == "script" || name == "style" {
-                in_script_style = !is_closing;
-            }
             block_break |= is_block_tag(&tag_name);
             continue;
         }
 
         if in_tag {
             tag_name.push(ch);
-            continue;
-        }
-
-        if in_script_style {
             continue;
         }
 
