@@ -1,59 +1,115 @@
-name: CI Rust
+name: Locate distinct hidden-line ownership
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed diagnostic and workflow tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  repeated-hidden-lines:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5750-hidden-line-trace' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        route: [stock, layout]
+    env:
+      BASE: 77f2e089e2a4cb9b400c8362f98b574024783372
+      TRACE_TREE: 27fd403c666adf7801aea0821dbdf8959dad1943
+      SOURCE_TREE: 98fd081734a0b320e94bbe56aa2fb575afa5a83d
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      HF_HUB_OFFLINE: "1"
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require signed main and the exact diagnostic overlay
+        shell: bash
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          workflow=.github/workflows/ci-rust.yaml
+          source=crates/xberg/src/pdf/structure/assembly/ocr_table_lines.rs
+          first=scripts/ci/rust/proof-5750-hidden-twice.py
+          second=scripts/ci/rust/prove-5750-hidden-lines.py
+          diff -u <(printf '%s\n' "$workflow" "$source" "$first" "$second") <(git diff --name-only "$BASE" HEAD)
+          idx="$RUNNER_TEMP/5750-source.index"
+          GIT_INDEX_FILE="$idx" git read-tree HEAD
+          blob=$(git rev-parse "$BASE:$workflow")
+          GIT_INDEX_FILE="$idx" git update-index --cacheinfo "100644,$blob,$workflow"
+          test "$(GIT_INDEX_FILE="$idx" git write-tree)" = "$SOURCE_TREE"
+          GIT_INDEX_FILE="$idx" git update-index --force-remove -- "$first" "$second"
+          test "$(GIT_INDEX_FILE="$idx" git write-tree)" = "$TRACE_TREE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5750-hidden-lines
+          use-sccache: "true"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "true"
+          install-args: python uv
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        if: matrix.route == 'layout'
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+        if: matrix.route == 'layout'
+
+      - name: Verify the two pinned models for the layout leg
+        if: matrix.route == 'layout'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          echo 'verified_layout_models=2'
+
+      - name: Run both native/OCR rendering formats and disabled controls
+        shell: bash
+        env:
+          XBERG_PROOF_5750_TRACE: "1"
+          ROUTE: ${{ matrix.route }}
+        run: |
+          set -euo pipefail
+          umask 077
+          font=crates/xberg-native-pdf/src/fonts/assets/DejaVuSans.ttf
+          printf '%s  %s\n' abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322 "$font" | sha256sum --check
+          features=ocr,xberg/bundle-tessdata-eng
+          if [[ "$ROUTE" == layout ]]; then features+=,layout-detection,ort-dynamic; fi
+          log="$(mktemp "$RUNNER_TEMP/5750-build.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          status=0
+          cargo build --locked -p xberg-cli --no-default-features --features "$features" --bin xberg \
+            > "$log" 2>&1 || status=$?
+          printf 'route=%s build_exit=%d\n' "$ROUTE" "$status"
+          if [[ "$status" != 0 ]]; then
+            sed -nE 's/^error\[(E[0-9]{4})\]:.*/compiler_code=\1/p' "$log" | sort -u
+            exit "$status"
+          fi
+          mise exec -- uv run --no-project --python "$(mise which python)" --with pillow==13.0.0 \
+            python scripts/ci/rust/prove-5750-hidden-lines.py target/debug/xberg "$font" --route "$ROUTE"

@@ -50,6 +50,7 @@ pub(super) fn without_printed_lines(
             paragraph_line_texts(paragraph, &text, hyphen_witnesses)
         })
         .collect();
+    trace_hidden_line_ownership("input", paragraphs, &texts, gone, &HashSet::new());
     // A caption prints below the paragraph it belongs to, so both keep their lines. A paragraph with a
     // line that ends hard prints as several elements, and the lines left are in them already. ~keep
     let captioned: HashSet<usize> = paragraphs.iter().filter_map(|p| p.caption_for).collect();
@@ -82,6 +83,7 @@ pub(super) fn without_printed_lines(
             }
         }
     }
+    trace_hidden_line_ownership("whole-paragraph-removal", paragraphs, &texts, gone, &HashSet::new());
     let blocks_left = gone.len() > gone_before;
     let mut open: Vec<PageLine> = Vec::new();
     for index in (0..paragraphs.len()).filter(|index| !gone.contains(index)) {
@@ -119,6 +121,7 @@ pub(super) fn without_printed_lines(
         open.retain(|line| !taken.contains(&(line.paragraph, line.line)));
         printed.extend(taken);
     }
+    trace_hidden_line_ownership("stock-line-removal", paragraphs, &texts, gone, &printed);
     let layout_printed = layout_ownership::printed_lines(paragraphs, tables, &texts, |(paragraph, line)| {
         is_fixed(paragraph) || gone.contains(&paragraph) || printed.contains(&(paragraph, line))
     });
@@ -127,7 +130,9 @@ pub(super) fn without_printed_lines(
         printed.insert((paragraph, line));
         layout_owners.entry(paragraph).or_default().insert(table);
     }
+    trace_hidden_line_ownership("layout-line-removal", paragraphs, &texts, gone, &printed);
     if printed.is_empty() && !blocks_left {
+        trace_hidden_line_ownership("unchanged-return", paragraphs, &texts, gone, &printed);
         return None;
     }
     let mut kept_paragraphs = paragraphs.to_vec();
@@ -141,10 +146,137 @@ pub(super) fn without_printed_lines(
             keep_lines(paragraph, &texts[index], &kept);
         }
     }
+    trace_hidden_line_ownership("final-kept-paragraphs", paragraphs, &texts, gone, &printed);
     Some(WithoutPrintedLines {
         paragraphs: kept_paragraphs,
         layout_owners,
     })
+}
+
+fn trace_hidden_line_ownership(
+    stage: &str,
+    paragraphs: &[PdfParagraph],
+    texts: &[Vec<String>],
+    gone: &HashSet<usize>,
+    printed: &HashSet<(usize, usize)>,
+) {
+    if std::env::var_os("XBERG_PROOF_5750_TRACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return;
+    }
+
+    let mut trace = HiddenLineTrace::default();
+    for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
+        for (line_index, line) in paragraph.lines.iter().enumerate() {
+            let id = format!("{paragraph_index}:{line_index}");
+            let target = texts
+                .get(paragraph_index)
+                .and_then(|lines| lines.get(line_index))
+                .is_some_and(|text| is_normalized_north_gate(text));
+            let rect = positioned_line_rect(line).map(|(_, bottom, _, top)| (bottom, top));
+            trace.record(
+                id,
+                rect,
+                target,
+                gone.contains(&paragraph_index),
+                printed.contains(&(paragraph_index, line_index)),
+            );
+        }
+    }
+    trace.emit(stage);
+}
+
+#[derive(Default)]
+struct HiddenLineTrace {
+    total: usize,
+    upper: Vec<String>,
+    lower: Vec<String>,
+    gone_upper: Vec<String>,
+    gone_lower: Vec<String>,
+    printed_upper: Vec<String>,
+    printed_lower: Vec<String>,
+    kept_upper: Vec<String>,
+    kept_lower: Vec<String>,
+    target: Vec<String>,
+    target_upper: Vec<String>,
+    target_lower: Vec<String>,
+    target_gone: Vec<String>,
+    target_printed: Vec<String>,
+    target_kept: Vec<String>,
+}
+
+impl HiddenLineTrace {
+    fn record(&mut self, id: String, rect: Option<(f32, f32)>, target: bool, gone: bool, printed: bool) {
+        self.total += 1;
+        if target {
+            self.target.push(id.clone());
+            match (gone, printed) {
+                (true, _) => self.target_gone.push(id.clone()),
+                (false, true) => self.target_printed.push(id.clone()),
+                (false, false) => self.target_kept.push(id.clone()),
+            }
+        }
+        let Some((bottom, top)) = rect else {
+            return;
+        };
+        if top > 700.0 {
+            self.upper.push(id.clone());
+            if target {
+                self.target_upper.push(id.clone());
+            }
+            self.record_status(&id, gone, printed, true);
+        }
+        if bottom < 60.0 {
+            self.lower.push(id.clone());
+            if target {
+                self.target_lower.push(id.clone());
+            }
+            self.record_status(&id, gone, printed, false);
+        }
+    }
+
+    fn record_status(&mut self, id: &str, gone: bool, printed: bool, upper: bool) {
+        let (gone_ids, printed_ids, kept_ids) = if upper {
+            (&mut self.gone_upper, &mut self.printed_upper, &mut self.kept_upper)
+        } else {
+            (&mut self.gone_lower, &mut self.printed_lower, &mut self.kept_lower)
+        };
+        if gone {
+            gone_ids.push(id.to_string());
+        }
+        if printed {
+            printed_ids.push(id.to_string());
+        } else if !gone {
+            kept_ids.push(id.to_string());
+        }
+    }
+
+    fn emit(self, stage: &str) {
+        eprintln!(
+            "XBERG5750_TRACE stage={stage} lines={} upper={} lower={} gone_upper={} gone_lower={} printed_upper={} printed_lower={} kept_upper={} kept_lower={} target={} target_upper={} target_lower={} target_gone={} target_printed={} target_kept={}",
+            self.total,
+            self.upper.join(","),
+            self.lower.join(","),
+            self.gone_upper.join(","),
+            self.gone_lower.join(","),
+            self.printed_upper.join(","),
+            self.printed_lower.join(","),
+            self.kept_upper.join(","),
+            self.kept_lower.join(","),
+            self.target.join(","),
+            self.target_upper.join(","),
+            self.target_lower.join(","),
+            self.target_gone.join(","),
+            self.target_printed.join(","),
+            self.target_kept.join(","),
+        );
+    }
+}
+
+fn is_normalized_north_gate(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    words.next().is_some_and(|word| word.eq_ignore_ascii_case("north"))
+        && words.next().is_some_and(|word| word.eq_ignore_ascii_case("gate"))
+        && words.next().is_none()
 }
 
 /// The words, the numbers with their signs and the lone signs of `text`, in order.
