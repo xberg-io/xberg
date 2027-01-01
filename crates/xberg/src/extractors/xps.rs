@@ -131,16 +131,24 @@ fn parse_xml<'a>(xml: &'a str, root: (&str, &str), budget: &mut SecurityBudget) 
     let mut reader = Reader::from_str(xml);
     loop {
         budget.step()?;
-        match reader
+        let event = reader
             .read_event()
-            .map_err(|error| XbergError::parsing(format!("Invalid XPS XML: {error}")))?
-        {
-            Event::Start(_) => budget.enter()?,
-            Event::End(_) => budget.leave(),
-            Event::Empty(_) => {
+            .map_err(|error| XbergError::parsing(format!("Invalid XPS XML: {error}")))?;
+        match event {
+            Event::Start(ref element) | Event::Empty(ref element) => {
                 budget.enter()?;
-                budget.leave();
+                for attribute in element.attributes() {
+                    let attribute =
+                        attribute.map_err(|error| XbergError::parsing(format!("Invalid XPS attribute: {error}")))?;
+                    let key = std::borrow::Cow::Borrowed(attribute.key.as_ref());
+                    let value = std::borrow::Cow::Borrowed(attribute.value.as_ref());
+                    budget.check_attr(&key, &value)?;
+                }
+                if matches!(event, Event::Empty(_)) {
+                    budget.leave();
+                }
             }
+            Event::End(_) => budget.leave(),
             Event::DocType(_) => return Err(XbergError::parsing("XPS XML cannot contain a DTD".to_string())),
             Event::Eof => break,
             _ => {}
@@ -344,6 +352,24 @@ mod tests {
             let error = extract(&bytes, XPS_MIME_TYPE, &ExtractionConfig::default()).unwrap_err();
             assert!(error.to_string().contains(error_message), "{error}");
         }
+    }
+
+    #[test]
+    fn checks_xml_attribute_limits_for_start_and_empty_elements() {
+        let limits = SecurityLimits {
+            max_entity_length: 8,
+            ..Default::default()
+        };
+        for xml in [
+            r#"<root xmlns="urn:v" label="ShortName"/>"#,
+            r#"<root xmlns="urn:v" label="ShortName"></root>"#,
+        ] {
+            let mut budget = SecurityBudget::from_limits(&limits);
+            let error = parse_xml(xml, ("urn:v", "root"), &mut budget).unwrap_err();
+            assert!(matches!(error, XbergError::Security { .. }));
+        }
+        let mut budget = SecurityBudget::from_limits(&limits);
+        assert!(parse_xml(r#"<root xmlns="urn:v" label="Short"/>"#, ("urn:v", "root"), &mut budget).is_ok());
     }
 
     #[test]
