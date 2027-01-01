@@ -634,13 +634,14 @@ impl EpubExtractor {
                     let mut from = resume;
                     let mut prev = None;
                     let mut scan = None;
-                    for span in coalesce_spans_from(formula_spans, resume) {
+                    let spans = coalesce_spans_from(formula_spans, resume);
+                    for (index, span) in spans.iter().enumerate() {
                         let segment = &sanitized[from..span.start];
                         kept.push_str(segment);
                         prev = advance_prev(prev, segment);
                         // A gap only where the cut would fuse two words (`Before<math/>after`); the
                         // original spacing stays where punctuation or a block edge meets the cut.
-                        if cut_fuses_words(prev, sanitized, span.end, &mut scan) {
+                        if cut_fuses_words(prev, sanitized, span.end, &spans[index + 1..], &mut scan) {
                             kept.push(' ');
                             prev = Some(' ');
                         }
@@ -696,20 +697,34 @@ fn advance_prev(mut prev: Option<char>, segment: &str) -> Option<char> {
 }
 
 /// What a cut sees on its right, read from `at` in the source, inline tags looked through. The
-/// last scan is kept as `(from, stop, result)`: a later cut that starts inside the run of tags it
-/// crossed gets the same answer, so tags-only stretches between cuts are crossed once.
+/// equations still to be cut (`later`, coalesced and sorted) count as absent: the scan jumps over
+/// each one it meets, so the text inside the next removed equation never decides the spacing. The
+/// last scan is kept as `(from, stop, result)`: a later cut that starts inside the stretch it
+/// crossed gets the same answer, so tags-only stretches and the equations between them are
+/// crossed once.
 #[cfg(feature = "office")]
 type NextScan = Option<(usize, usize, Option<char>)>;
 
 #[cfg(feature = "office")]
-fn next_visible(src: &str, at: usize, scan: &mut NextScan) -> Option<char> {
+fn next_visible(src: &str, at: usize, later: &[std::ops::Range<usize>], scan: &mut NextScan) -> Option<char> {
     if let Some((from, stop, result)) = *scan
         && (from..=stop).contains(&at)
     {
         return result;
     }
     let mut pos = at;
+    let mut cursor = 0;
     let result = loop {
+        // A span ends strictly after `pos` or is behind it for good; `pos` only moves forward.
+        while later.get(cursor).is_some_and(|span| span.end <= pos) {
+            cursor += 1;
+        }
+        if let Some(span) = later.get(cursor)
+            && span.start <= pos
+        {
+            pos = span.end;
+            continue;
+        }
         let tail = &src[pos..];
         let Some(c) = tail.chars().next() else { break None };
         if c == '<' {
@@ -727,11 +742,17 @@ fn next_visible(src: &str, at: usize, scan: &mut NextScan) -> Option<char> {
 }
 
 /// Whether removing an equation between the text kept so far (`prev`, see `advance_prev`) and
-/// the source from `at` would glue a word to the next one. `spans` are coalesced, so no equation
-/// starts where another ends and the text after `at` is never itself a cut.
+/// the source from `at` would glue a word to the next one. `later` are the equations still to
+/// be cut; they are coalesced, so none starts where another ends.
 #[cfg(feature = "office")]
-fn cut_fuses_words(prev: Option<char>, src: &str, at: usize, scan: &mut NextScan) -> bool {
-    match (prev, next_visible(src, at, scan)) {
+fn cut_fuses_words(
+    prev: Option<char>,
+    src: &str,
+    at: usize,
+    later: &[std::ops::Range<usize>],
+    scan: &mut NextScan,
+) -> bool {
+    match (prev, next_visible(src, at, later, scan)) {
         (Some(p), Some(n)) => content::words_fuse(p, n),
         _ => false,
     }

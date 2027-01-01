@@ -569,6 +569,60 @@ async fn should_cut_many_equations_separated_only_by_inline_tags_from_the_tail_o
     assert_eq!(content.matches("More text").count(), 1);
 }
 
+// Two equations separated only by inline tags before a comma (review of #6094): the lookahead of
+// the first cut must treat the second equation as absent, or the `b` inside it decides the
+// spacing and the comma gets a space. Controls: a separating gap is kept where a word follows,
+// and none is added before the final full stop.
+#[tokio::test]
+async fn should_not_let_the_next_removed_equation_decide_the_spacing_before_punctuation() {
+    let body = format!(
+        "<body><table><caption>Rates</caption><tr><td>Before{MATH_ZQ}<b></b>{MATH_ZQ}, after</td>\
+         <td>Gap{MATH_ZQ}<i/>{MATH_ZQ} word</td><td>Stop{MATH_ZQ}<b/>{MATH_ZQ}.</td></tr><p>More text</p></body>"
+    );
+
+    for output_format in [OutputFormat::Html, OutputFormat::Djot] {
+        let content = rendered(&body, output_format.clone()).await;
+
+        for spaced in ["Before ,", "Stop ."] {
+            assert!(!content.contains(spaced), "{output_format:?} {spaced:?}: {content}");
+        }
+        assert!(content.contains("Before, after"), "{output_format:?}: {content}");
+        assert!(content.contains("Stop."), "{output_format:?}: {content}");
+        assert!(!content.contains("Gapword"), "{output_format:?}: {content}");
+        assert_eq!(content.matches("Zq").count(), 6, "{output_format:?}: {content}");
+    }
+}
+
+// The same through thousands of tag-separated equations that end on punctuation: the long case
+// above ends with a word and cannot see this spacing. Also a size guard for the skipping scan.
+#[tokio::test]
+async fn should_keep_no_space_before_punctuation_after_many_tag_separated_equations() {
+    const CUTS: usize = 30_000;
+    let run = format!("{MATH_ZQ}<b></b><i></i>").repeat(CUTS);
+    let body = format!("<body><table><caption>Rates</caption><tr><td>Start{run}, end</td></tr><p>More text</p></body>");
+
+    let content = rendered(&body, OutputFormat::Html).await;
+
+    assert_eq!(content.matches("Zq").count(), CUTS);
+    assert!(!content.contains("Start ,"), "space before the comma");
+    assert!(content.contains("Start, end"), "comma detached");
+}
+
+// The right side skips the equations still to be cut, and the cached scan stays right across them.
+#[test]
+fn should_skip_later_cut_spans_when_looking_right() {
+    let src = "<math>a</math><b></b><math>b</math>, x";
+    let first_end = "<math>a</math>".len();
+    let second = "<math>a</math><b></b>".len().."<math>a</math><b></b><math>b</math>".len();
+    let later = [second.clone()];
+    let mut scan = None;
+    assert_eq!(next_visible(src, first_end, &later, &mut scan), Some(','));
+    // the next cut starts where the first scan already crossed the span
+    assert_eq!(next_visible(src, second.end, &[], &mut scan), Some(','));
+    // without the skip the text inside the second equation is what the lookahead finds
+    assert_eq!(next_visible(src, first_end, &[], &mut None), Some('b'));
+}
+
 // The carried left side: the last visible character, reset by a block tag, unchanged by inline
 // tags and by a segment with no text.
 #[test]
@@ -587,14 +641,14 @@ fn should_carry_the_last_visible_character_through_inline_tags() {
 fn should_reuse_the_scan_over_a_run_of_tags_for_a_later_cut() {
     let src = "<b></b><i></i>text<b></b>";
     let mut scan = None;
-    assert_eq!(next_visible(src, 0, &mut scan), Some('t'));
+    assert_eq!(next_visible(src, 0, &[], &mut scan), Some('t'));
     for at in [3, 7, 14] {
-        assert_eq!(next_visible(src, at, &mut scan), Some('t'), "at {at}");
-        assert_eq!(next_visible(src, at, &mut None), Some('t'), "fresh at {at}");
+        assert_eq!(next_visible(src, at, &[], &mut scan), Some('t'), "at {at}");
+        assert_eq!(next_visible(src, at, &[], &mut None), Some('t'), "fresh at {at}");
     }
     // past the cached stop, a new scan runs and reaches the end of the source
-    assert_eq!(next_visible(src, 18, &mut scan), None);
-    assert_eq!(next_visible("a</p>b", 1, &mut None), None);
+    assert_eq!(next_visible(src, 18, &[], &mut scan), None);
+    assert_eq!(next_visible("a</p>b", 1, &[], &mut None), None);
 }
 
 // Spans recorded out of order, touching or overlapping merge into ordered disjoint ranges, and
