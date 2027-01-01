@@ -4503,9 +4503,23 @@ pub(crate) fn merge_structured_ocr_pages_into_internal_document(
     ocr_results: &ahash::AHashMap<u32, String>,
     structured_pages: &ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
 ) {
+    merge_ocr_page_documents(doc, ocr_results, structured_pages, false);
+}
+
+#[cfg(feature = "ocr-pipeline")]
+fn merge_ocr_page_documents(
+    doc: &mut crate::types::internal::InternalDocument,
+    ocr_results: &ahash::AHashMap<u32, String>,
+    structured_pages: &ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
+    keep_structured_without_text: bool,
+) {
     let replacements: std::collections::BTreeMap<u32, &str> = ocr_results
         .iter()
-        .filter_map(|(&page, text)| (!text.trim().is_empty()).then_some((page, text.as_str())))
+        .filter_map(|(&page, text)| {
+            (!text.trim().is_empty()
+                || (keep_structured_without_text && structured_pages.get(&page).is_some_and(usable_ocr_page)))
+            .then_some((page, text.as_str()))
+        })
         .collect();
     if replacements.is_empty() {
         return;
@@ -4684,14 +4698,7 @@ pub(super) fn append_ocr_replacements(
     for &(page, text) in replacements.into_iter().flatten() {
         // Usability is decided before re-indexing so a rejected page never leaks its
         // tables/images into `assets`.
-        let structured_page = structured_pages.get(&page).filter(|doc| {
-            !doc.tables.is_empty()
-                || !doc.images.is_empty()
-                || doc
-                    .elements
-                    .iter()
-                    .any(|element| !matches!(element.kind, ElementKind::PageBreak) && !element.text.trim().is_empty())
-        });
+        let structured_page = structured_pages.get(&page).filter(|doc| usable_ocr_page(doc));
         if let Some(structured_page) = structured_page {
             let (elements, local_to_new) = reindex_structured_ocr_page(structured_page, page, assets);
             {
@@ -4734,6 +4741,18 @@ pub(super) fn append_ocr_replacements(
         }
     }
 }
+#[cfg(feature = "ocr-pipeline")]
+fn usable_ocr_page(doc: &crate::types::internal::InternalDocument) -> bool {
+    use crate::types::internal::ElementKind;
+
+    !doc.tables.is_empty()
+        || !doc.images.is_empty()
+        || doc
+            .elements
+            .iter()
+            .any(|element| !matches!(element.kind, ElementKind::PageBreak) && !element.text.trim().is_empty())
+}
+
 /// Move an OCR'd page's tables, images and OCR elements into the parent document's
 /// collections and rewrite the page's element references to the new parent indices.
 ///
@@ -4777,6 +4796,8 @@ pub(super) fn reindex_structured_ocr_page(
     let mut referenced_images = vec![false; page_doc.images.len()];
     let mut elements = Vec::with_capacity(page_doc.elements.len());
     let mut local_to_new = vec![None; page_doc.elements.len()];
+    #[cfg(feature = "pdf")]
+    let mut rebased_layout_owners = ahash::AHashMap::new();
     for (local_index, element) in page_doc.elements.iter().enumerate() {
         if matches!(element.kind, ElementKind::PageBreak) {
             continue;
@@ -4803,6 +4824,21 @@ pub(super) fn reindex_structured_ocr_page(
                 };
             }
             _ => {}
+        }
+        #[cfg(feature = "pdf")]
+        if let Some(note) = element.without_table_lines.as_mut() {
+            for owner in &mut note.layout_tables {
+                if owner.page_number != page {
+                    *owner = rebased_layout_owners
+                        .entry(std::sync::Arc::as_ptr(owner))
+                        .or_insert_with(|| {
+                            let mut table = (**owner).clone();
+                            table.page_number = page;
+                            std::sync::Arc::new(table)
+                        })
+                        .clone();
+                }
+            }
         }
         element.page = Some(page);
         local_to_new[local_index] = Some(elements.len() as u32);
@@ -5728,6 +5764,15 @@ pub(super) fn ocr_paragraphs_already_structured(paragraphs: &[crate::pdf::struct
         .any(|paragraph| paragraph.heading_level.is_some() || paragraph.is_list_item)
 }
 
+#[cfg(feature = "ocr-pipeline")]
+pub(super) fn ocr_page_has_layout_formula(paragraphs: &[crate::pdf::structure::types::PdfParagraph]) -> bool {
+    use crate::pdf::structure::types::LayoutHintClass;
+
+    paragraphs
+        .iter()
+        .any(|paragraph| paragraph.is_formula && paragraph.layout_class == Some(LayoutHintClass::Formula))
+}
+
 /// Run the document-global heading/list heuristic
 /// (`pdf::structure::extract_document_structure_from_segments`, the same font-clustering
 /// pass the native xberg_native_pdf path uses) over already-built OCR paragraphs.
@@ -5744,8 +5789,7 @@ pub(super) fn ocr_paragraphs_already_structured(paragraphs: &[crate::pdf::struct
 ///   byte-identical to before this heuristic existed. The heuristic only ever changes
 ///   `heading_level` / `is_list_item`, which downstream assembly turns into different
 ///   `ElementKind`s -- never touched for `Plain`.
-/// - Any paragraph already carries a `heading_level` or `is_list_item` set by ML
-///   layout detection (`ocr_doc_to_layout_paragraphs`). That path already recovers
+/// - A paragraph already carries a heading or list item from layout detection (`ocr_doc_to_layout_paragraphs`). That path already recovers
 ///   structure (measured 13/12/13 headings on the reference fixture); re-deriving
 ///   structure from bare segments would discard that classification, not add to it.
 /// - The heuristic itself returns no elements, or errors (logged, not propagated: the
@@ -5785,7 +5829,13 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
         return None;
     }
     let filter = config.content_filter.clone().unwrap_or_default();
-    if pages.iter().any(|page| ocr_paragraphs_already_structured(page)) {
+    let keep_all = pages.iter().any(|page| ocr_paragraphs_already_structured(page))
+        || (pages.iter().any(|page| ocr_page_has_layout_formula(page))
+            && pages
+                .iter()
+                .filter(|page| !page.is_empty())
+                .all(|page| ocr_page_has_layout_formula(page)));
+    if keep_all {
         // A structured page keeps its classification; only an explicit strip makes this
         // pass the one that assembles it. The caller's fallback strips by default.
         if !config
@@ -5820,6 +5870,42 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
         stripped_pages.as_slice()
     } else {
         pages
+    };
+
+    // Keep classified formula pages in their original geometry and order. The
+    // reconstruction still sees all unclassified pages at their original indices.
+    let mut remaining_pages;
+    let mut retained_pages = ahash::AHashMap::new();
+    let mut retained_text = ahash::AHashMap::new();
+    let mut remaining_tables;
+    let (pages, collected_tables) = if pages.iter().any(|page| ocr_page_has_layout_formula(page)) {
+        remaining_pages = pages.to_vec();
+        let mut tables_by_page = ahash::AHashMap::<_, Vec<_>>::new();
+        remaining_tables = Vec::new();
+        for table in collected_tables {
+            if pages
+                .get(table.page_number.saturating_sub(1) as usize)
+                .is_some_and(|page| table.page_number != 0 && ocr_page_has_layout_formula(page))
+            {
+                tables_by_page.entry(table.page_number).or_default().push(table.clone());
+            } else {
+                remaining_tables.push(table.clone());
+            }
+        }
+        for (page_number, paragraphs) in (1u32..).zip(&mut remaining_pages) {
+            if ocr_page_has_layout_formula(paragraphs) {
+                apply_ocr_text_list_fallback(paragraphs);
+                let tables = tables_by_page.remove(&page_number).unwrap_or_default();
+                let doc =
+                    crate::pdf::structure::assemble_single_page_document(std::mem::take(paragraphs), &tables, None);
+                let text = crate::rendering::render_plain(&doc);
+                retained_text.insert(page_number, text);
+                retained_pages.insert(page_number, doc);
+            }
+        }
+        (remaining_pages.as_slice(), remaining_tables.as_slice())
+    } else {
+        (pages, collected_tables)
     };
 
     let all_page_segments = crate::pdf::structure::adapters::segments_from_ocr_pages(pages);
@@ -5879,6 +5965,7 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
         {
             promote_isolated_title_lines(&mut doc);
             promote_lone_numbered_titles(&mut doc);
+            merge_ocr_page_documents(&mut doc, &retained_text, &retained_pages, true);
             Some(doc)
         }
         Ok(_) => None,
@@ -6369,6 +6456,86 @@ mod public_ocr_handoff_tests {
         ElementKind, InternalDocument, InternalElement, Relationship, RelationshipKind, RelationshipTarget,
     };
     use crate::types::{BoundingBox, ExtractedDocument, ExtractedImage, PageBoundary, Table};
+
+    #[cfg(all(pdf_ocr, feature = "layout-detection"))]
+    #[test]
+    fn retained_formula_page_rebases_deferred_table_owners_without_plain_text() {
+        use crate::types::internal::WithoutTableLines;
+        use crate::types::internal_builder::InternalDocumentBuilder;
+
+        let table = Table {
+            page_number: 1,
+            cells: vec![vec!["Sample".into(), "Amount".into()]],
+            bounding_box: Some(BoundingBox {
+                x0: 10.0,
+                y0: 20.0,
+                x1: 40.0,
+                y1: 60.0,
+            }),
+            ocr_read: crate::types::TableOcrRead::recognized_layout(Vec::new()),
+            ..Default::default()
+        };
+        let mut original = InternalDocumentBuilder::new("pdf");
+        original.push_table(table.clone(), Some(1), None);
+
+        let mut page = InternalDocumentBuilder::new("pdf");
+        page.push_formula("x^2 + y^2", Some(1), None);
+        page.push_table(table.clone(), Some(1), None);
+        let owner = std::sync::Arc::new(table.clone());
+        for text in ["Sample Amount", "Second owned line"] {
+            let paragraph = page.push_paragraph(text, Vec::new(), Some(1), None);
+            page.note_without_table_lines(paragraph, |element| WithoutTableLines {
+                with_lines: element.text.clone(),
+                rest: None,
+                tables: vec![table.cells.clone()],
+                layout_tables: vec![std::sync::Arc::clone(&owner)],
+            });
+        }
+        let mut doc = original.build();
+        merge_ocr_page_documents(
+            &mut doc,
+            &ahash::AHashMap::from([(2, String::new())]),
+            &ahash::AHashMap::from([(2, page.build())]),
+            true,
+        );
+        assert_eq!(
+            doc.tables.iter().map(|table| table.page_number).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert!(
+            doc.elements
+                .iter()
+                .any(|element| matches!(element.kind, ElementKind::Formula) && element.page == Some(2))
+        );
+        let owners: Vec<_> = doc
+            .elements
+            .iter()
+            .filter_map(|element| element.without_table_lines.as_ref().map(|note| &note.layout_tables[0]))
+            .collect();
+        assert_eq!(owners.len(), 2);
+        assert!(owners.iter().all(|owner| owner.page_number == 2));
+        assert!(std::sync::Arc::ptr_eq(owners[0], owners[1]));
+
+        let mut page_one_only = doc.clone();
+        page_one_only
+            .elements
+            .retain(|element| !(element.page == Some(2) && matches!(element.kind, ElementKind::Table { .. })));
+        crate::extraction::derive::take_out_table_lines(&mut page_one_only);
+        assert!(
+            page_one_only
+                .elements
+                .iter()
+                .any(|element| element.text == "Sample Amount"),
+            "an identical positioned page-one table cannot own the second page's words"
+        );
+
+        crate::extraction::derive::take_out_table_lines(&mut doc);
+        assert!(
+            doc.elements
+                .iter()
+                .all(|element| element.text != "Sample Amount" && element.text != "Second owned line")
+        );
+    }
 
     const TABLE: &str =
         "<table><tr><td rowspan=\"2\">A</td><td colspan=\"2\">B</td></tr><tr><td>C</td><td>D</td></tr></table>";

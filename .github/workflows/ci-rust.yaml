@@ -1,59 +1,206 @@
-name: CI Rust
+name: Qualify page-local OCR display formulas
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof commit tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  display-math-green:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6078-d7-formula' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+      XBERG_OFFLINE: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      OMP_THREAD_LIMIT: "1"
+      CARGO_BUILD_JOBS: "2"
+      DISPATCH_TREE: ${{ inputs.proof_tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact signed regression and corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=d7aeae83f4c65cf4f889edb5ae85add3c69cf4c2
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$DISPATCH_TREE"
+          diff -u <(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/extractors/pdf/ocr/document.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/finish.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/finish_tests.rs
+          crates/xberg/src/extractors/pdf/ocr/tests/tests/page_hints_and_bboxes.rs
+          crates/xberg/tests/pdf_ocr_display_math_6067.rs
+          PATHS
+          ) <(git diff --name-only "$BASE" HEAD)
+          test "$(git rev-parse HEAD:test_documents)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git rev-parse HEAD:crates/xberg/src/extractors/pdf/ocr/document.rs)" = d1d412c98b1b2be042c6a3bf4be97a7a738d722b
+          test "$(git rev-parse HEAD:crates/xberg/src/extractors/pdf/ocr/pipeline.rs)" = 7284f7eb62b9d5a16c71ac82c688f9ff69ac12c0
+          test "$(git rev-parse HEAD:crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/finish.rs)" = 8db13b64703bec63761faa01ac2871f339455b02
+          test "$(git rev-parse HEAD:crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/finish_tests.rs)" = eda165845d87bf17c9a746652547c0e956266a13
+          test "$(git rev-parse HEAD:crates/xberg/src/extractors/pdf/ocr/tests/tests/page_hints_and_bboxes.rs)" = 5e6f0e817fdfb725772cd2c79524f59fb5182af5
+          test "$(git rev-parse HEAD:crates/xberg/tests/pdf_ocr_display_math_6067.rs)" = 04964b17fbb41bb0353549667457b2626f08c4ec
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-display-math-d7
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/regression_pages/gutenberg-38769-p74.pdf
+
+      - name: Verify the fixture and stage pinned model data
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 8843c419ae6e36aa019af4b6a1155bf798fd589463df572b188f88bc402f6b77 \
+            test_documents/pdf/regression_pages/gutenberg-38769-p74.pdf | sha256sum --check
+          tessdata="$RUNNER_TEMP/xberg-focused-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Prove exact RED and GREEN, independent page control and Hardy display count
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          proof_dir="$(mktemp -d "$RUNNER_TEMP/6078-formula.XXXXXX")"
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          printf '%s  %s\n' 8843c419ae6e36aa019af4b6a1155bf798fd589463df572b188f88bc402f6b77 \
+            test_documents/pdf/regression_pages/gutenberg-38769-p74.pdf | sha256sum --check
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$TESSDATA_PREFIX/eng.traineddata" | sha256sum --check
+          pipeline=crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+          red=6234c9dc3a7398a23245ed415b329e31b4e429b3
+          green=7284f7eb62b9d5a16c71ac82c688f9ff69ac12c0
+          test "$(git hash-object "$pipeline")" = "$green"
+
+          restore() {
+            local current
+            current="$(git hash-object "$pipeline")" || return 1
+            if [[ "$current" == "$red" ]]; then
+              git show "$GITHUB_SHA:$pipeline" >"$pipeline"
+            elif [[ "$current" != "$green" ]]; then
+              printf 'unexpected proof file content; restoration refused\n' >&2
+              return 1
+            fi
+            test "$(git hash-object "$pipeline")" = "$green"
+          }
+          trap 'restore || exit 1' EXIT
+
+          flags=pdf,ocr,layout-detection,tokio-runtime,bundle-tessdata-eng,ort-dynamic
+          name=final_assembly_recovers_heading_beside_ordered_formula_page
+          control=heuristically_restructured_ocr_pages_keep_formulas_and_other_page_headings
+          hardy=forced_ocr_markdown_preserves_five_display_equations_from_layout
+          run_case() {
+            local lane=$1 selector=$2 rc=0
+            shift 2
+            cargo test --locked -p xberg --features "$flags" "$@" -- \
+              "$selector" --show-output --test-threads=1 >"$proof_dir/$lane.log" 2>&1 || rc=$?
+            printf '%s\n' "$rc" >"$proof_dir/$lane.exit"
+          }
+          python3 - "$pipeline" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          new = """    super::document::ocr_paragraphs_already_structured(paragraphs)
+          }
+
+          #[cfg(feature = "ocr-pipeline")]
+          """
+          old = new.replace("paragraphs)\n", "paragraphs)\n        || super::document::ocr_page_has_layout_formula(paragraphs)\n")
+          assert s.count(new) == 1
+          p.write_text(s.replace(new, old))
+          PY
+          test "$(git hash-object "$pipeline")" = "$red"
+          run_case red "$name" --lib
+          restore
+          git diff --exit-code -- "$pipeline"
+          run_case green "$name" --lib
+          run_case control "$control" --lib
+          run_case hardy "$hardy" --test pdf_ocr_display_math_6067
+          python3 - "$proof_dir" "$name" "$control" "$hardy" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+          folder = Path(sys.argv[1])
+          cases = (
+              ("red", sys.argv[2], 101),
+              ("green", sys.argv[2], 0),
+              ("control", sys.argv[3], 0),
+              ("hardy", sys.argv[4], 0),
+          )
+          qualified = True
+          for lane, selector, expected in cases:
+              log = (folder / f"{lane}.log").read_text(errors="replace")
+              rc = int((folder / f"{lane}.exit").read_text())
+              lines = log.splitlines()
+              status = "FAILED" if expected else "ok"
+              named = re.findall(rf"^test (?:[A-Za-z0-9_]+::)*{re.escape(selector)} \.\.\. {status}$", log, re.M)
+              collected = lines.count("running 1 test")
+              summary = any(
+                  line.startswith(
+                      "test result: FAILED. 0 passed; 1 failed; 0 ignored;"
+                      if expected else "test result: ok. 1 passed; 0 failed; 0 ignored;"
+                  )
+                  for line in lines
+              )
+              codes = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", log, re.M)))
+              heading_red = "ElementKind::Heading" in log and "finish_tests.rs" in log
+              math = re.findall(r"^proof6078_hardy forced=1 blocks=([0-9]{1,3}) unclosed=([01])$", log, re.M)
+              good = rc == expected and not codes and collected == 1 and len(named) == 1 and summary
+              good &= not expected or heading_red
+              good &= lane != "hardy" or math == [("5", "0")]
+              print(
+                  f"lane={lane} exit={rc} collected={collected} named={len(named)} "
+                  f"heading_assertion={int(heading_red)} forced_receipts={len(math)} "
+                  f"blocks={math[0][0] if math else 'none'} unclosed={math[0][1] if math else 'none'} "
+                  f"compiler_codes={','.join(codes) or 'none'} qualified={int(good)}"
+              )
+              qualified &= good
+          if not qualified:
+              sys.exit(1)
+          PY

@@ -1695,3 +1695,13 @@ fn publish_ocr_document(input: PublishOcrDocument<'_, '_>) -> Option<crate::type
     }
     ocr_doc
 }
+
+#[cfg(all(
+    test,
+    feature = "ocr",
+    feature = "layout-detection",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+#[path = "finish_tests.rs"]
+mod ordered_formula_page_tests;
