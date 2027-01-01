@@ -48,6 +48,20 @@ def test_passing_peer_does_not_hide_missing_or_skipped_required_case(
     assert require_pass(report, "python") == 2
 
 
+def test_python_accepts_repository_root_junit_classname_once(tmp_path: Path) -> None:
+    report = tmp_path / "report.xml"
+    uri_case = '<testcase classname="e2e.python.tests.test_contract" name="test_api_extract_uri"/>'
+    report.write_text(f"<testsuite>{uri_case}</testsuite>", encoding="utf-8")
+    assert require_pass(report, "python") == 1
+
+    duplicate = uri_case.replace("e2e.python.tests.", "tests.")
+    wrong_suite = uri_case.replace("e2e.python.tests.", "packages.python.tests.")
+    for cases in (uri_case + duplicate, wrong_suite):
+        report.write_text(f"<testsuite>{cases}</testsuite>", encoding="utf-8")
+        with pytest.raises(ValueError, match="expected exactly one passing"):
+            require_pass(report, "python")
+
+
 def test_surefire_single_suite_requires_exact_case(tmp_path: Path) -> None:
     report = tmp_path / "report.xml"
     report.write_text(

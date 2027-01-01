@@ -55,15 +55,10 @@ def require_junit_pass(report: Path, framework: str) -> int:
     classname, name = JUNIT_CASES[framework]
     root = ET.parse(report).getroot()  # noqa: S314 -- local runner output
     cases = list(root.iter("testcase"))
-    matches = [
-        case
-        for case in cases
-        if case.get("name") == name
-        and (
-            case.get("classname") == classname
-            or (framework == "python" and case.get("classname") == f"tests.{classname}")
-        )
-    ]
+    classnames = {classname}
+    if framework == "python":
+        classnames.update((f"tests.{classname}", f"e2e.python.tests.{classname}"))
+    matches = [case for case in cases if case.get("name") == name and case.get("classname") in classnames]
     nonpassing = {"failure", "error", "skipped"}
     if len(matches) != 1 or any(child.tag in nonpassing for child in matches[0]):
         raise ValueError(f"{framework}: expected exactly one passing {classname}.{name}")
