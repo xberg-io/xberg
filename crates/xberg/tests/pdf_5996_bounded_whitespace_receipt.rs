@@ -406,7 +406,7 @@ fn gutenberg_38769_p281() {
 }
 
 #[test]
-fn irs_p946__2024_p4() {
+fn irs_p946_2024_p4() {
     candidate_receipt(verified_candidate_output(CANDIDATES[4].0));
 }
 

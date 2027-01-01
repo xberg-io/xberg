@@ -75,13 +75,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
 
       - name: Check the dispatched proof projection
         shell: bash
         env:
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
-          EXPECTED_PARENT: b60b88988076a3d75095f308592c7ff8e203498a
+          EXPECTED_PARENT: 7a6599d67876940f8524b3c9bd63a2506f362707
           EXPECTED_PRODUCT_BASE: fb4e102798d3bcd753f7f81101c3433d630aa8d0
         run: |
           set -euo pipefail
@@ -94,7 +94,7 @@ jobs:
             echo "proof commit does not extend the reviewed proof" >&2
             exit 1
           }
-          test "$(git rev-parse HEAD~3)" = "$EXPECTED_PRODUCT_BASE"
+          test "$(git rev-parse HEAD~4)" = "$EXPECTED_PRODUCT_BASE"
           diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml crates/xberg/tests/pdf_5996_bounded_whitespace_receipt.rs) \
             <(git diff --name-only HEAD^ HEAD)
 
@@ -159,17 +159,17 @@ jobs:
           set -euo pipefail
           features=pdf,ocr,layout-detection,bundle-tessdata-eng
           args=(test --locked -p xberg --features "$features" --test pdf_5996_bounded_whitespace_receipt)
-          test_names=(
-            nasa_naca_report_1135_p25
-            usgs_ofr20221090_p26
-            gsa_sf1449_p2
-            gutenberg_38769_p281
-            irs_p946__2024_p4
+          cases=(
+            'nasa_naca_report_1135_p25 nasa-naca-report-1135-p25'
+            'usgs_ofr20221090_p26 usgs-ofr20221090-p26'
+            'gsa_sf1449_p2 gsa-sf1449-p2'
+            'gutenberg_38769_p281 gutenberg-38769-p281'
+            'irs_p946_2024_p4 irs-p946--2024-p4'
           )
           passed=0
           failures=0
-          for test_name in "${test_names[@]}"; do
-            page="${test_name//_/-}"
+          for entry in "${cases[@]}"; do
+            read -r test_name page <<< "$entry"
             list_log="$RUNNER_TEMP/5996-${test_name}-list.log"
             run_log="$RUNNER_TEMP/5996-${test_name}-run.log"
             if ! cargo "${args[@]}" -- --exact "$test_name" --list --color never 2>&1 | tee "$list_log"; then
@@ -182,7 +182,7 @@ jobs:
               failures=$((failures + 1))
               continue
             fi
-            if ! cargo "${args[@]}" -- --exact "$test_name" --color never --nocapture 2>&1 | tee "$run_log"; then
+            if ! cargo "${args[@]}" -- --exact "$test_name" --color never --show-output 2>&1 | tee "$run_log"; then
               echo "page proof failed: $page" >&2
               failures=$((failures + 1))
               continue
