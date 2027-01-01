@@ -32,7 +32,11 @@ impl<'doc> TextExtractor<'doc> {
     /// Advance text position for a string (used in TJ array processing).
     /// Advance the text matrix position by the width of a text string.
     /// Returns the computed width so callers can accumulate it.
-    pub(super) fn advance_position_for_string(&mut self, text: &[u8], repair_zero_widths: bool) -> Result<f32> {
+    pub(super) fn advance_position_for_string(
+        &mut self,
+        text: &[u8],
+        repair_zero_widths: bool,
+    ) -> Result<f32> {
         let state = self.state_stack.current();
         let font_size = state.font_size;
         let horizontal_scaling = state.horizontal_scaling;
@@ -57,8 +61,11 @@ impl<'doc> TextExtractor<'doc> {
         let total_width = if let Some(font) = font {
             if font.subtype != "Type0" {
                 // Fast path: use precomputed 256-entry width table (simple fonts) ~keep
-                let width_table =
-                    Self::simple_widths(self.cached_extraction_widths.as_deref(), font, repair_zero_widths);
+                let width_table = Self::simple_widths(
+                    self.cached_extraction_widths.as_deref(),
+                    font,
+                    repair_zero_widths,
+                );
                 let mut w_sum = 0.0f32;
                 for &byte in text {
                     let mut w = width_table[byte as usize] * fs_factor * hs_factor;
@@ -135,7 +142,9 @@ impl<'doc> TextExtractor<'doc> {
         // Update text matrix position per ISO 32000-1:2008 §9.4.4. The
         // axis-swap (horizontal vs vertical) is encapsulated in
         // GraphicsState::advance_text_matrix so this site does not branch. ~keep
-        self.state_stack.current_mut().advance_text_matrix(total_width);
+        self.state_stack
+            .current_mut()
+            .advance_text_matrix(total_width);
 
         Ok(total_width)
     }
@@ -146,7 +155,9 @@ impl<'doc> TextExtractor<'doc> {
     pub(super) fn append_and_advance(&mut self, text: &[u8]) -> Result<()> {
         if !text.is_empty()
             && self.tj_span_buffer.as_ref().is_some_and(|buffer| {
-                buffer.is_empty() && buffer.char_widths.is_empty() && buffer.accumulated_width != 0.0
+                buffer.is_empty()
+                    && buffer.char_widths.is_empty()
+                    && buffer.accumulated_width != 0.0
             })
         {
             let mut buffer = self
@@ -198,7 +209,11 @@ impl<'doc> TextExtractor<'doc> {
                         && let Ok(decoded) = std::str::from_utf8(text)
                         && decoded.chars().any(|c| c as u32 > 0xFF)
                     {
-                        let width_table = Self::simple_widths(self.cached_extraction_widths.as_deref(), font, true);
+                        let width_table = Self::simple_widths(
+                            self.cached_extraction_widths.as_deref(),
+                            font,
+                            true,
+                        );
                         let mut w_sum = 0.0f32;
                         let mut glyph_sum = 0.0f32;
                         for &byte in text {
@@ -234,7 +249,8 @@ impl<'doc> TextExtractor<'doc> {
                 }
 
                 let char_table = font.get_byte_to_char_table();
-                let width_table = Self::simple_widths(self.cached_extraction_widths.as_deref(), font, true);
+                let width_table =
+                    Self::simple_widths(self.cached_extraction_widths.as_deref(), font, true);
                 let mut w_sum = 0.0f32;
                 buffer.note_cmsy_slot(text);
                 let run_start = buffer.unicode.len();
@@ -248,10 +264,18 @@ impl<'doc> TextExtractor<'doc> {
                         buffer.unicode.push(c);
                     } else {
                         // Rare: multi-char mapping or unmapped byte ~keep
-                        push_unmapped_simple_glyph(&mut buffer.unicode, font, byte as u32, buffer.unmapped_type3);
+                        push_unmapped_simple_glyph(
+                            &mut buffer.unicode,
+                            font,
+                            byte as u32,
+                            buffer.unmapped_type3,
+                        );
                     }
                     let glyph_w = width_table[byte as usize] * fs_factor * hs_factor;
-                    if buffer.unicode[len_before..].chars().any(|c| !c.is_whitespace()) {
+                    if buffer.unicode[len_before..]
+                        .chars()
+                        .any(|c| !c.is_whitespace())
+                    {
                         let pen = buffer.accumulated_width + w_sum;
                         buffer.note_ink(pen, glyph_w);
                     }
@@ -274,7 +298,12 @@ impl<'doc> TextExtractor<'doc> {
                             buffer.glyph_widths.push(glyph_per_char);
                         }
                     }
-                    buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
+                    buffer.record_glyph_tracking(
+                        char_space,
+                        font_size,
+                        cs_hs,
+                        two_letter_show && byte_index == 0,
+                    );
                 }
                 buffer.record_decode(run_start, || text.len() == 1);
                 w_sum
@@ -296,8 +325,9 @@ impl<'doc> TextExtractor<'doc> {
                     if nbytes == 1 && code == 32 {
                         w += ws_hs;
                     }
-                    let (ink, letter_count) =
-                        font.with_char_to_unicode(code, |letters| (shows_ink(letters), count_letters(letters)));
+                    let (ink, letter_count) = font.with_char_to_unicode(code, |letters| {
+                        (shows_ink(letters), count_letters(letters))
+                    });
                     if ink {
                         let pen = buffer.accumulated_width + w_sum;
                         buffer.note_ink(pen, glyph_w);
@@ -361,7 +391,9 @@ impl<'doc> TextExtractor<'doc> {
 
         // Update text matrix position per ISO 32000-1:2008 §9.4.4. The
         // axis-swap (H vs V) is encapsulated in advance_text_matrix. ~keep
-        self.state_stack.current_mut().advance_text_matrix(total_width);
+        self.state_stack
+            .current_mut()
+            .advance_text_matrix(total_width);
 
         Ok(())
     }
@@ -369,7 +401,11 @@ impl<'doc> TextExtractor<'doc> {
     /// A glyph with no text leaves the buffer empty of text but records its advance. When a string
     /// with text follows in the same buffer, start the run at the pen that string is drawn at (#4977). ~keep
     fn anchor_textless_buffer(&self, buffer: &mut TjBuffer, text: &[u8]) {
-        if text.is_empty() || !buffer.is_empty() || !buffer.char_widths.is_empty() || buffer.accumulated_width == 0.0 {
+        if text.is_empty()
+            || !buffer.is_empty()
+            || !buffer.char_widths.is_empty()
+            || buffer.accumulated_width == 0.0
+        {
             return;
         }
         let pen_continuation = buffer.pen_continuation;
@@ -444,7 +480,8 @@ impl<'doc> TextExtractor<'doc> {
                                 let mut w_sum = 0.0f32;
                                 let mut glyph_sum = 0.0f32;
                                 for &byte in text {
-                                    let glyph_w = width_table[byte as usize] * fs_factor * hs_factor;
+                                    let glyph_w =
+                                        width_table[byte as usize] * fs_factor * hs_factor;
                                     glyph_sum += glyph_w;
                                     let mut w = glyph_w;
                                     w += cs_hs;
@@ -492,8 +529,11 @@ impl<'doc> TextExtractor<'doc> {
                 }
 
                 let char_table = font.get_byte_to_char_table();
-                let width_table =
-                    Self::simple_widths(self.cached_extraction_widths.as_deref(), font, repair_zero_widths);
+                let width_table = Self::simple_widths(
+                    self.cached_extraction_widths.as_deref(),
+                    font,
+                    repair_zero_widths,
+                );
                 let mut w_sum = 0.0f32;
                 buffer.note_cmsy_slot(text);
                 let run_start = buffer.unicode.len();
@@ -501,7 +541,8 @@ impl<'doc> TextExtractor<'doc> {
                 for (byte_index, &byte) in text.iter().enumerate() {
                     let c = char_table[byte as usize];
                     if c == ' ' {
-                        let mut space_w = width_table[byte as usize] * fs_factor * hs_factor + cs_hs;
+                        let mut space_w =
+                            width_table[byte as usize] * fs_factor * hs_factor + cs_hs;
                         if byte == 0x20 {
                             space_w += ws_hs;
                         }
@@ -517,10 +558,18 @@ impl<'doc> TextExtractor<'doc> {
                     if c != '\0' {
                         buffer.unicode.push(c);
                     } else {
-                        push_unmapped_simple_glyph(&mut buffer.unicode, font, byte as u32, buffer.unmapped_type3);
+                        push_unmapped_simple_glyph(
+                            &mut buffer.unicode,
+                            font,
+                            byte as u32,
+                            buffer.unmapped_type3,
+                        );
                     }
                     let glyph_w = width_table[byte as usize] * fs_factor * hs_factor;
-                    if buffer.unicode[len_before..].chars().any(|c| !c.is_whitespace()) {
+                    if buffer.unicode[len_before..]
+                        .chars()
+                        .any(|c| !c.is_whitespace())
+                    {
                         let pen = buffer.accumulated_width + w_sum;
                         buffer.note_ink(pen, glyph_w);
                     }
@@ -543,7 +592,12 @@ impl<'doc> TextExtractor<'doc> {
                             buffer.glyph_widths.push(glyph_per_char);
                         }
                     }
-                    buffer.record_glyph_tracking(char_space, font_size, cs_hs, two_letter_show && byte_index == 0);
+                    buffer.record_glyph_tracking(
+                        char_space,
+                        font_size,
+                        cs_hs,
+                        two_letter_show && byte_index == 0,
+                    );
                 }
                 buffer.record_decode(run_start, || text.len() == 1);
                 w_sum
@@ -567,9 +621,14 @@ impl<'doc> TextExtractor<'doc> {
                     if nbytes == 1 && code == 32 {
                         w += ws_hs;
                     }
-                    let (is_space, ink, letter_count) = font.with_char_to_unicode(code, |letters| {
-                        (letters == Some(" "), shows_ink(letters), count_letters(letters))
-                    });
+                    let (is_space, ink, letter_count) =
+                        font.with_char_to_unicode(code, |letters| {
+                            (
+                                letters == Some(" "),
+                                shows_ink(letters),
+                                count_letters(letters),
+                            )
+                        });
                     if is_space && buffer.absorb_roomless_space(w) {
                         buffer.append(&text[kept_from..offset])?;
                         kept_from = offset + nbytes;
@@ -637,7 +696,9 @@ impl<'doc> TextExtractor<'doc> {
 
         buffer.add_width(total_width);
 
-        self.state_stack.current_mut().advance_text_matrix(total_width);
+        self.state_stack
+            .current_mut()
+            .advance_text_matrix(total_width);
 
         Ok(())
     }
@@ -686,8 +747,14 @@ impl<'doc> TextExtractor<'doc> {
             user_pos.y
         );
 
-        let font_name_space = state.font_name.clone().unwrap_or_else(|| "Unknown".to_string());
-        let space_font = state.font_name.as_ref().and_then(|name| self.fonts.get(name));
+        let font_name_space = state
+            .font_name
+            .clone()
+            .unwrap_or_else(|| "Unknown".to_string());
+        let space_font = state
+            .font_name
+            .as_ref()
+            .and_then(|name| self.fonts.get(name));
         let is_italic_space = space_font.is_some_and(|font| font.is_italic());
         // After a left-to-right run the space carries the weight of its font, as a glyph run's buffer
         // does: span merging joins only same-weight spans, so a regular space between two bold words
@@ -724,7 +791,11 @@ impl<'doc> TextExtractor<'doc> {
             font_name: font_name_space.into(),
             font_size: effective_font_size,
             font_weight: space_weight,
-            color: Color::new(state.fill_color_rgb.0, state.fill_color_rgb.1, state.fill_color_rgb.2),
+            color: Color::new(
+                state.fill_color_rgb.0,
+                state.fill_color_rgb.1,
+                state.fill_color_rgb.2,
+            ),
             mcid: self.current_mcid,
             mcid_scope: Some(mcid_scope),
             sequence: self.span_sequence_counter,
@@ -744,7 +815,11 @@ impl<'doc> TextExtractor<'doc> {
             // bbox extent along x; vertical widths are the signed downward
             // advance matching `space_height`, so `to_chars_vertical` rebuilds
             // the same vertical box instead of a full-em glyph. ~keep
-            char_widths: vec![if wmode == 0 { space_width } else { -space_height }],
+            char_widths: vec![if wmode == 0 {
+                space_width
+            } else {
+                -space_height
+            }],
             char_x_offsets: Vec::new(),
             heading_level: None,
             rotation_degrees: snap_run_rotation(&state.text_matrix.multiply(&state.ctm)),
@@ -764,7 +839,11 @@ impl<'doc> TextExtractor<'doc> {
             style: self.read_styles.then(|| {
                 crate::layout::TextStyles::new(
                     crate::layout::TextStyle::of_fill(
-                        Color::new(state.fill_color_rgb.0, state.fill_color_rgb.1, state.fill_color_rgb.2),
+                        Color::new(
+                            state.fill_color_rgb.0,
+                            state.fill_color_rgb.1,
+                            state.fill_color_rgb.2,
+                        ),
                         state.fills_default_black(),
                     ),
                     1,
@@ -856,7 +935,13 @@ impl<'doc> TextExtractor<'doc> {
     /// WMode 1 is exempt: vertical text advances along `(c, d)` instead, the
     /// branch [`GraphicsState::advance_text_matrix`] already makes, and reading
     /// its advance as a perpendicular offset splits a column glyph by glyph.
-    pub(super) fn advances_along_writing_axis(start: Matrix, wmode: u8, e: f32, f: f32, font_size: f32) -> bool {
+    pub(super) fn advances_along_writing_axis(
+        start: Matrix,
+        wmode: u8,
+        e: f32,
+        f: f32,
+        font_size: f32,
+    ) -> bool {
         if wmode != 0 {
             return true;
         }
@@ -939,15 +1024,27 @@ impl<'doc> TextExtractor<'doc> {
     /// the rounding error of the coordinate allowed above zero, and forward of the run's start, as
     /// the continuation under an unchanged matrix requires. The caller has checked that `b`, `c`,
     /// `d` and the line are unchanged. ~keep
-    pub(super) fn stretched_tm_starts_at_the_pen(buffer: &TjBuffer, a: f32, e: f32, severe_overlap_pt: f32) -> bool {
+    pub(super) fn stretched_tm_starts_at_the_pen(
+        buffer: &TjBuffer,
+        a: f32,
+        e: f32,
+        severe_overlap_pt: f32,
+    ) -> bool {
         let start = buffer.start_matrix;
-        if buffer.is_empty() || buffer.wmode != 0 || start.b != 0.0 || start.a <= 0.0 || a <= 0.0 || a == start.a {
+        if buffer.is_empty()
+            || buffer.wmode != 0
+            || start.b != 0.0
+            || start.a <= 0.0
+            || a <= 0.0
+            || a == start.a
+        {
             return false;
         }
         if e < start.e {
             return false;
         }
-        let gap = (Self::text_space_advance(start, 0, e, start.f) - buffer.accumulated_width) * buffer.user_h_scale;
+        let gap = (Self::text_space_advance(start, 0, e, start.f) - buffer.accumulated_width)
+            * buffer.user_h_scale;
         gap >= severe_overlap_pt && gap <= edge_rounding_error(e)
     }
 
@@ -960,7 +1057,9 @@ impl<'doc> TextExtractor<'doc> {
         if buffer.render_mode != 3 || buffer.wmode != 0 || start.b != 0.0 || start.a <= 0.0 {
             return false;
         }
-        let end = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
+        let end = buffer
+            .ends_at_continuing_tm()
+            .unwrap_or(buffer.accumulated_width);
         let gap = (Self::text_space_advance(start, 0, e, start.f) - end) * buffer.user_h_scale;
         gap >= super::span_merging::OCR_LAYER_MIN_WORD_GAP_EM * buffer.effective_font_size
     }
@@ -1061,7 +1160,9 @@ impl<'doc> TextExtractor<'doc> {
             // A run that a continuing `Tm` moved past its last glyph, with no glyph or width change
             // after it, ends at that glyph, not at the `Tm`'s pen. A `Tm` set back into the run and a
             // word-gap lead in the next `TJ` keep the pen width (`ends_at_continuing_tm`). ~keep
-            let width = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
+            let width = buffer
+                .ends_at_continuing_tm()
+                .unwrap_or(buffer.accumulated_width);
             // A word drawn a second time on itself (faux bold) goes before the span is built. ~keep
             let redrawn = buffer.drop_redrawn_draws();
 
@@ -1077,7 +1178,10 @@ impl<'doc> TextExtractor<'doc> {
                 .is_some()
                 .then(|| buffer.font_name.clone())
                 .flatten();
-            let font_name_buf = buffer.font_name.take().unwrap_or_else(|| "Unknown".to_string());
+            let font_name_buf = buffer
+                .font_name
+                .take()
+                .unwrap_or_else(|| "Unknown".to_string());
 
             // RTL visual-order detection for the Tj-span
             // path, via the shared `apply_rtl_verdict` decision point
@@ -1089,17 +1193,22 @@ impl<'doc> TextExtractor<'doc> {
             let mut text = std::mem::take(&mut buffer.unicode);
             let mut inferred_space_offsets = std::mem::take(&mut buffer.inferred_space_offsets);
             if text.len() > 1 {
-                let has_rtl = text.chars().any(|c| crate::text::rtl_detector::is_rtl_text(c as u32));
+                let has_rtl = text
+                    .chars()
+                    .any(|c| crate::text::rtl_detector::is_rtl_text(c as u32));
                 if has_rtl {
                     // char_widths contains text-space relative widths;
                     // reconstruct absolute user-space x by accumulating,
                     // scaling by user_h_scale and offsetting by user_pos_x. ~keep
                     let chars: Vec<char> = text.chars().collect();
-                    let verdict = if chars.len() == buffer.char_widths.len() && !buffer.char_widths.is_empty() {
+                    let verdict = if chars.len() == buffer.char_widths.len()
+                        && !buffer.char_widths.is_empty()
+                    {
                         let mut chars_with_x: Vec<(char, f32)> = Vec::with_capacity(chars.len());
                         let mut cursor_text_space = 0.0_f32;
                         for (i, c) in chars.iter().enumerate() {
-                            let user_x = buffer.user_pos_x + cursor_text_space * buffer.user_h_scale;
+                            let user_x =
+                                buffer.user_pos_x + cursor_text_space * buffer.user_h_scale;
                             chars_with_x.push((*c, user_x));
                             cursor_text_space += buffer.char_widths[i];
                         }
@@ -1133,10 +1242,14 @@ impl<'doc> TextExtractor<'doc> {
                 self.word_spaced_spans.insert(self.span_sequence_counter);
             }
             if let Some(stretch) = buffer.stretch() {
-                self.stretched_spans.insert(self.span_sequence_counter, stretch);
+                self.stretched_spans
+                    .insert(self.span_sequence_counter, stretch);
             }
             let offset = buffer.offset_after_last_glyph();
-            let (offset_in_box, offset_in_widths) = (offset * buffer.user_h_scale, offset * buffer.advance_scale());
+            let (offset_in_box, offset_in_widths) = (
+                offset * buffer.user_h_scale,
+                offset * buffer.advance_scale(),
+            );
             let advance_scale = buffer.advance_scale();
             let mut char_widths = std::mem::take(&mut buffer.char_widths);
             let mut glyph_widths = std::mem::take(&mut buffer.glyph_widths);
@@ -1209,7 +1322,13 @@ impl<'doc> TextExtractor<'doc> {
                     && span.text.len() == source.len
                     && span.char_widths.len() == source.len
             });
-            self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering, source);
+            self.push_span(
+                span,
+                buffer.render_mode,
+                buffer.invisible,
+                &buffer.rendering,
+                source,
+            );
         }
         Ok(())
     }
@@ -1232,12 +1351,17 @@ impl<'doc> TextExtractor<'doc> {
         let font = self.cached_current_font.as_deref();
         let unmapped_type3 = self.cached_current_font.as_ref().is_some_and(|font| {
             font.subtype == "Type3"
-                && self.font_provenance_cache.resolve(font) == crate::fonts::MappingProvenance::Fallback
+                && self.font_provenance_cache.resolve(font)
+                    == crate::fonts::MappingProvenance::Fallback
         });
 
-        let simple_widths = font
-            .filter(|font| font.subtype != "Type0")
-            .map(|font| Self::simple_widths(self.cached_extraction_widths.as_deref(), font, repair_zero_widths));
+        let simple_widths = font.filter(|font| font.subtype != "Type0").map(|font| {
+            Self::simple_widths(
+                self.cached_extraction_widths.as_deref(),
+                font,
+                repair_zero_widths,
+            )
+        });
 
         for (char_code, nbytes) in shown_codes(text, font) {
             // Get current text matrix (may be updated by previous characters in this string) ~keep
@@ -1288,11 +1412,20 @@ impl<'doc> TextExtractor<'doc> {
             // happens to be 32. ~keep
             let ws_applies = char_code == 32 && nbytes == 1;
             let mut tx = if wmode == 0 {
-                glyph_width_user_space + char_space * hs_factor + if ws_applies { word_space * hs_factor } else { 0.0 }
+                glyph_width_user_space
+                    + char_space * hs_factor
+                    + if ws_applies {
+                        word_space * hs_factor
+                    } else {
+                        0.0
+                    }
             } else {
                 // GH #1631: translate to a CID before the /W2 lookup. ~keep
                 let w1y = font
-                    .map(|f| f.get_vertical_metrics(f.code_to_cid_if_type0(char_code)).w1y)
+                    .map(|f| {
+                        f.get_vertical_metrics(f.code_to_cid_if_type0(char_code))
+                            .w1y
+                    })
                     .unwrap_or(crate::fonts::VerticalMetrics::SPEC_DEFAULT.w1y);
                 w1y * fs_factor + char_space + if ws_applies { word_space } else { 0.0 }
             };
@@ -1372,7 +1505,12 @@ impl<'doc> TextExtractor<'doc> {
 
                     let text_char = TextChar {
                         char: unicode_char,
-                        bbox: Rect::new(char_origin_x, char_origin_y, char_width_device, height_device_space),
+                        bbox: Rect::new(
+                            char_origin_x,
+                            char_origin_y,
+                            char_width_device,
+                            height_device_space,
+                        ),
                         font_name: self.glyph_font_name.clone(),
                         font_size: effective_font_size,
                         font_weight,
@@ -1397,13 +1535,39 @@ impl<'doc> TextExtractor<'doc> {
                         ]),
                     };
 
-                    let unpainted_white = drop_regions
-                        .as_ref()
-                        .is_some_and(|painted| !painted.iter().any(|region| region.intersects(&text_char.bbox)));
+                    let unpainted_white = drop_regions.as_ref().is_some_and(|painted| {
+                        !painted
+                            .iter()
+                            .any(|region| region.intersects(&text_char.bbox))
+                    });
                     if let Some(hold) = self.emit_hold()
                         && !unpainted_white
                     {
-                        super::marked_content::push_held(&mut self.chars, &mut self.char_holds, text_char, hold);
+                        if let Some(font) = font
+                            && font.subtype == "Type1"
+                            && let Ok(code) = u8::try_from(char_code)
+                            && let Some(data) = font.embedded_font_data.as_deref()
+                            && let Some(
+                                name
+                                @ ("radicalbig" | "radicalbigg" | "radicalBig" | "radicalBigg"),
+                            ) = crate::fonts::type1_encoding::explicit_glyph_name(data, code)
+                        {
+                            let mapping = match unicode_char {
+                                '\u{221a}' => "radical",
+                                '\u{fffd}' => "replacement",
+                                '\u{fffe}' => "unresolved",
+                                _ => "other",
+                            };
+                            eprintln!(
+                                "radical_slot name={name} code={code} mapping={mapping} x={char_origin_x:.3} y={char_origin_y:.3}"
+                            );
+                        }
+                        super::marked_content::push_held(
+                            &mut self.chars,
+                            &mut self.char_holds,
+                            text_char,
+                            hold,
+                        );
                     }
                 }
             }
@@ -1449,7 +1613,11 @@ impl GlyphText {
         match font {
             Some(font) => font.with_char_to_unicode(char_code, |mapped| match mapped {
                 Some(text) => Self::from_str(text),
-                None => with_fallback_extraction_char_to_unicode(unmapped_type3, char_code, Self::from_str),
+                None => with_fallback_extraction_char_to_unicode(
+                    unmapped_type3,
+                    char_code,
+                    Self::from_str,
+                ),
             }),
             None if char_code < 256 && (char_code as u8).is_ascii() => {
                 Self::from_str(char::from(char_code as u8).encode_utf8(&mut [0u8; 4]))
@@ -1479,9 +1647,9 @@ fn letter_count_of(font: &FontInfo, code: u32) -> usize {
 /// are not `TextCharIter`'s fixed grouping. ~keep
 pub(super) fn shown_codes<'a>(text: &'a [u8], font: Option<&FontInfo>) -> ShownCodes<'a> {
     match font {
-        Some(font) if crate::fonts::unicode_decode::font_has_utf8_cmap(font) => {
-            ShownCodes::Utf8(crate::fonts::unicode_decode::char_codes_with_len(text, font).into_iter())
-        }
+        Some(font) if crate::fonts::unicode_decode::font_has_utf8_cmap(font) => ShownCodes::Utf8(
+            crate::fonts::unicode_decode::char_codes_with_len(text, font).into_iter(),
+        ),
         _ => ShownCodes::Fixed(TextCharIter::new(text, font)),
     }
 }

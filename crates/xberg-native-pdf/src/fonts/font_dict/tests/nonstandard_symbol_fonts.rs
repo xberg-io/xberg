@@ -224,6 +224,34 @@ fn tex_tall_radical_uses_the_named_glyph_when_tounicode_omits_its_slot() {
 }
 
 #[test]
+fn tex_sized_radicals_keep_case_distinct_names_without_overriding_tounicode() {
+    let program = type1_program(&[
+        (0x41, "radicalBig"),
+        (0x42, "radicalBigg"),
+        (0x50, "radicalbig"),
+        (0x51, "radicalbigg"),
+        (0x52, "Lscript"),
+        (0x53, "lscript"),
+        (0x54, "RadicalBig"),
+    ]);
+    let font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    assert_codes(
+        &font,
+        &[(0x50, "√"), (0x51, "√"), (0x52, "�"), (0x53, "ℓ"), (0x54, "�")],
+    );
+
+    let mut explicit_map = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    explicit_map.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+    assert_codes(&explicit_map, &[(0x41, "Z")]);
+
+    assert_eq!(
+        [0x41, 0x42].map(|code| font.char_to_unicode(code)),
+        [Some("√".to_owned()), Some("√".to_owned())],
+        "radicalBig and radicalBigg must each decode by their exact Type 1 glyph name"
+    );
+}
+
+#[test]
 fn tex_text_summation_uses_the_glyph_name_unless_tounicode_maps_the_code() {
     let program = type1_program(&[(0x41, "summationtext"), (0x50, "summationtext")]);
     let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
