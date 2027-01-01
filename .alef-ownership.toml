@@ -770,6 +770,7 @@ owned_paths = [
   "docs-site/src/snippets-generated/rust/format_specific/format_tar_xz.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_tar_zst.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_vcf.md",
+  "docs-site/src/snippets-generated/rust/format_specific/format_vsdx.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_works2000.md",
   "docs-site/src/snippets-generated/rust/language-detection/language_detection_config.md",
   "docs-site/src/snippets-generated/rust/language-detection/language_detection_multilingual.md",
