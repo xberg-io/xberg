@@ -38,6 +38,11 @@ on:
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      proof_tree:
+        description: Exact #5987 staged diagnostic source tree without the workflow overlay
+        required: false
+        type: string
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -57,3 +62,208 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  forced-table-body:
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5987-forced-numeric-table-body' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      NASA_PDF_SHA256: 1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0
+      ENGLISH_SHA256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact base, source tree and public fixture
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          base=240d6220423874b165d5cf20844456b14da56664
+          workflow=.github/workflows/ci-rust.yaml
+          corpus=282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          fixture=crates/xberg/tests/fixtures/pdf_read_page_tables/nasa-naca-report-1135-p25.pdf.gz
+          test "$PROOF_TREE" = 87d807409096635e9cce39d469fbae80d2542c59
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = 0c2c7dfb9db8fd4c4029a59965ccc606ecfca7d9
+          paths=$(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/extraction/derive/mod.rs
+          crates/xberg/src/pdf/structure/assembly.rs
+          crates/xberg/src/pdf/structure/assembly/ocr_table_lines.rs
+          crates/xberg/src/pdf/structure/mod.rs
+          crates/xberg/src/pdf/structure/numeric_body_proof.rs
+          crates/xberg/tests/pdf_read_page_tables.rs
+          PATHS
+          )
+          test "$(git diff --name-only "$base" HEAD)" = "$paths"
+          scratch="$(mktemp -d "$RUNNER_TEMP/5987-tree.XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          export GIT_INDEX_FILE="$scratch/index"
+          git read-tree HEAD
+          IFS=$' \t' read -r mode type blob name < <(git ls-tree "$base" -- "$workflow")
+          test "$type" = blob
+          test "$name" = "$workflow"
+          git update-index --cacheinfo "$mode,$blob,$workflow"
+          test "$(git write-tree)" = "$PROOF_TREE"
+          test "$(git rev-parse "HEAD:$fixture")" = 7bb6bfd1f19ed0ec1fd5a8095fee5deda827b840
+          test "$(gzip -dc "$fixture" | sha256sum | cut -d' ' -f1)" = "$NASA_PDF_SHA256"
+          test "$(git rev-parse HEAD:test_documents)" = "$corpus"
+          test "$(git -C test_documents rev-parse HEAD)" = "$corpus"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5987-forced-table-body
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the layout models in the effective cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          echo 'verified_layout_models=2'
+
+      - name: Attribute the Force Markdown body without publishing OCR text
+        shell: bash
+        env:
+          XBERG_PROOF_5987_BODY: "1"
+        run: |
+          set -euo pipefail
+          unset TESSDATA_PREFIX
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/5987-body.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          selector=nasa_p25_no_paddle_table_loose_value_receipt
+          status=0
+          cargo test --locked -p xberg --no-default-features \
+            --features quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,api \
+            --test pdf_read_page_tables -- --exact "$selector" --ignored --show-output --test-threads=1 \
+            > "$log" 2>&1 || status=$?
+          python3 - "$log" "$status" "$selector" <<'PY'
+          import ast
+          import os
+          import re
+          import sys
+          from collections import Counter
+          from pathlib import Path
+
+          path, raw_status, selector = sys.argv[1:]
+          log = Path(path).read_text(errors="replace")
+          status = int(raw_status)
+          count = r"[0-9]{1,10}"
+          positive = r"[1-9][0-9]{0,9}"
+          vector = rf"\[{count}(?:, {count}){{6}}\]"
+          flag = "(?:true|false)"
+          shape = rf'\(1, {positive}, {positive}, true, "[0-9a-f]{{64}}"\)'
+          route = re.compile(
+              rf'proof5987 mode=force-markdown pages=1 method=Some\("ocr"\) ocr_used=true words={positive} '
+              rf"numeric_lines={positive} ocr_warnings={count} native_fingerprint_hits={count} "
+              rf"native_fingerprint_before_table=Some\({count}\) table_dtos=2 grids=\[{shape}, {shape}\]"
+          )
+          values = re.compile(
+              rf"proof5987 mode=force-markdown output={vector} dto_cells=(?P<dto>{vector}) "
+              rf"rendered_inside=Some\((?P<inside>{vector})\) rendered_outside=Some\((?P<outside>{vector})\) "
+              rf"standalone={vector}"
+          )
+          structure = re.compile(
+              rf"proof5987_structure mode=force-markdown parity=true table_nodes=2 body_nodes={positive} "
+              rf"body=(?P<body>{vector}) raw_blocks=(?P<raw>{vector})"
+          )
+          source = {
+              "assembled": rf"tables=(?P<tables>{positive}) backend={count} layout={count} "
+                           rf"body=(?P<body>{vector}) noted={vector} rest={vector}",
+              "before_deferred_filter": rf"tables=(?P<tables>{positive}) backend={count} layout={count} "
+                                        rf"body=(?P<body>{vector}) noted={vector} rest={vector}",
+              "backend_gate": rf"rows={positive} complete={flag} open=(?P<open>{vector}) cells={vector} "
+                              rf"positioned={vector} inside={vector} outside={vector} fixed={vector} "
+                              rf"outside_match={vector} doubtful={vector} lacks_neighbors={vector}",
+              "backend_eligible": rf"eligible={vector}",
+              "backend_paid": rf"paid={vector}",
+              "deferred_rejection": rf"reason=(?:text_changed|backend_table_missing|layout_owner_changed) body={vector}",
+              "deferred_removed": rf"whole_element={vector}",
+          }
+          source = {stage: re.compile(rf"proof5987_body stage={stage} {pattern}") for stage, pattern in source.items()}
+          pins = (f"proof5987 fixture={os.environ['NASA_PDF_SHA256']} "
+                  f"model={os.environ['ENGLISH_SHA256']} backend=tesseract lang=eng paddle=false cache=false")
+          pin_count = 0
+          routes = []
+          measured_values = []
+          structures = []
+          stages = Counter()
+          source_body = Counter()
+          malformed = 0
+          for line in log.splitlines():
+              if line == pins:
+                  pin_count += 1
+              elif route.fullmatch(line):
+                  routes.append(line)
+              elif match := values.fullmatch(line):
+                  measured_values.append(match)
+              elif match := structure.fullmatch(line):
+                  structures.append(match)
+              elif line.startswith("proof5987_body "):
+                  for stage, pattern in source.items():
+                      if match := pattern.fullmatch(line):
+                          stages[stage] += 1
+                          fields = match.groupdict()
+                          tracked = fields.get("body") or fields.get("open")
+                          if tracked and sum(ast.literal_eval(tracked)) > 0:
+                              source_body[stage] += 1
+                          break
+                  else:
+                      malformed += 1
+                      continue
+              else:
+                  continue
+              print(line)
+
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          summary = re.findall(r"^test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored;", log, re.M)
+          exact = len(re.findall(rf"^test {re.escape(selector)} \.\.\. ok$", log, re.M))
+          codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+          expected_grids = [
+              "0fe4df3de4ea4b330235bc28006c4738c466c3043e060bcc033021a00c429395",
+              "6d62a2903883f5b2a8bc5789cbaca56b0c0ad81c1b6e5ae27eab34488d3110a7",
+          ]
+          grids_ok = len(routes) == 1 and re.findall(r'"([0-9a-f]{64})"', routes[0]) == expected_grids
+          public_ok = False
+          if grids_ok and len(measured_values) == len(structures) == 1:
+              values_row, structure_row = measured_values[0], structures[0]
+              public_ok = (values_row["dto"] == values_row["inside"] == "[1, 0, 0, 1, 1, 2, 1]"
+                           and values_row["outside"] == structure_row["body"] == "[0, 0, 1, 1, 1, 2, 1]"
+                           and structure_row["raw"] == "[0, 0, 0, 0, 0, 0, 0]")
+          source_ok = (not malformed and source_body["assembled"] > 0 and source_body["before_deferred_filter"] > 0
+                       and stages["backend_gate"] == stages["backend_eligible"] == stages["backend_paid"])
+          print(f"proof5987 exit={status} collected={','.join(collected) or 'none'} exact={exact} "
+                f"pins={pin_count} force_public={int(public_ok)} auto_measured=0 "
+                f"assembly_with_targets={source_body['assembled']} before_filter_with_targets={source_body['before_deferred_filter']} "
+                f"backend_gate={stages['backend_gate']} backend_with_target_lines={source_body['backend_gate']} "
+                f"backend_bypassed={int(stages['backend_gate'] == 0)} "
+                f"deferred_rejections={stages['deferred_rejection']} malformed={malformed} "
+                f"compiler_codes={','.join(codes) or 'none'}")
+          if status or collected != ["1"] or summary != ["1"] or exact != 1 or pin_count != 1 or not public_ok or not source_ok:
+              raise SystemExit("The exact Force Markdown source attribution did not qualify")
+          PY

@@ -261,6 +261,7 @@ fn assemble_pages_with_inline_math(
 
     let mut doc = builder.build();
     doc.page_numbers = (1..=pages.len() as u32).collect();
+    super::numeric_body_proof::document("assembled", &doc);
     tracing::debug!(
         output_elements = doc.elements.len(),
         "assemble_internal_document complete"

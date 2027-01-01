@@ -449,6 +449,7 @@ fn count_both_forms<'a>(items: impl IntoIterator<Item = &'a String>) -> TokenCou
 /// The lines of an OCR paragraph are spread evenly over its box, so no box on the page is evidence:
 /// neither the box of a line, nor the box of a paragraph that is built again from such lines. The
 /// place of a line comes from the read of the page that found the table. ~keep
+#[expect(clippy::print_stderr, reason = "The opt-in proof emits only scalar receipts")]
 fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> HashSet<(usize, usize)> {
     let Some(read) = table.ocr_read.backend_read().filter(|_| table.bounding_box.is_some()) else {
         return HashSet::new();
@@ -525,6 +526,31 @@ fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> H
         })
         .map(|line| line.tokens.as_slice())
         .collect();
+    let proof = super::super::numeric_body_proof::enabled();
+    use super::super::numeric_body_proof::counts as proof_counts;
+    if proof {
+        let open_counts = proof_counts(open.iter().flat_map(|line| line.items.iter().map(String::as_str)));
+        let hits = |check: &dyn Fn(&PageLine) -> bool| {
+            proof_counts(
+                open.iter()
+                    .filter(|line| check(line))
+                    .flat_map(|line| line.items.iter().map(String::as_str)),
+            )
+        };
+        let printed_cells = proof_counts(table.cells.iter().flatten().map(String::as_str));
+        let position_owned = proof_counts(read.cell_words.iter().map(|word| word.text.as_str()));
+        let in_region_line = proof_counts(read.inside.iter().map(String::as_str));
+        let out_of_region_line = proof_counts(read.outside.iter().map(String::as_str));
+        let fixed = hits(&|line| line.fixed);
+        let outside_match = hits(&|line| outside.contains(&line.tokens) || beside.contains(&line.letters));
+        let doubtful = hits(&|line| in_doubt.contains(line.tokens.as_slice()));
+        let lacks_neighbors = hits(&|line| !beside_the_read(line));
+        eprintln!(
+            "proof5987_body stage=backend_gate rows={} complete={} open={open_counts:?} cells={printed_cells:?} positioned={position_owned:?} inside={in_region_line:?} outside={out_of_region_line:?} fixed={fixed:?} outside_match={outside_match:?} doubtful={doubtful:?} lacks_neighbors={lacks_neighbors:?}",
+            table.cells.len(),
+            read.cell_words_complete
+        );
+    }
     let mut asked: Vec<&PageLine> = open
         .iter()
         .filter(|line| {
@@ -545,11 +571,24 @@ fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> H
             std::cmp::Reverse(line.tokens.len()),
         )
     });
-    asked
+    if proof {
+        let eligible = proof_counts(asked.iter().flat_map(|line| line.items.iter().map(String::as_str)));
+        eprintln!("proof5987_body stage=backend_eligible eligible={eligible:?}");
+    }
+    let paid: HashSet<_> = asked
         .into_iter()
         .filter(|line| take(&line.items, &mut rows))
         .map(|line| (line.paragraph, line.line))
-        .collect()
+        .collect();
+    if proof {
+        let paid_counts = proof_counts(
+            open.iter()
+                .filter(|line| paid.contains(&(line.paragraph, line.line)))
+                .flat_map(|line| line.items.iter().map(String::as_str)),
+        );
+        eprintln!("proof5987_body stage=backend_paid paid={paid_counts:?}");
+    }
+    paid
 }
 
 /// `items` in order of the alphabet, so that two lines with the same items are equal.

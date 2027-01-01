@@ -153,7 +153,13 @@ fn layout_table_position_key(table: &Table) -> Option<(u32, [u64; 4])> {
 /// when it still reads as it did then and the document still holds every table that the assembly
 /// asked. A step that changed the element or a table keeps the lines, so they print twice and are
 /// never lost. An element without a line left goes, and the relationships follow the elements. ~keep
+#[cfg_attr(
+    feature = "pdf",
+    expect(clippy::print_stderr, reason = "The opt-in proof emits only scalar receipts")
+)]
 pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
+    #[cfg(feature = "pdf")]
+    crate::pdf::structure::numeric_body_proof::document("before_deferred_filter", doc);
     if doc.elements.iter().all(|element| element.without_table_lines.is_none()) {
         return;
     }
@@ -191,7 +197,14 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
             continue;
         };
         let holds = |cells: &Vec<Vec<String>>| doc.tables.iter().any(|table| table.cells == *cells);
-        if doc.elements[index].text != note.with_lines || !note.tables.iter().all(holds) {
+        if doc.elements[index].text != note.with_lines {
+            #[cfg(feature = "pdf")]
+            crate::pdf::structure::numeric_body_proof::rejection("text_changed", &doc.elements[index].text);
+            continue;
+        }
+        if !note.tables.iter().all(holds) {
+            #[cfg(feature = "pdf")]
+            crate::pdf::structure::numeric_body_proof::rejection("backend_table_missing", &doc.elements[index].text);
             continue;
         }
         #[cfg(feature = "pdf")]
@@ -209,6 +222,7 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
                     && matching.next().is_none()
             })
         }) {
+            crate::pdf::structure::numeric_body_proof::rejection("layout_owner_changed", &doc.elements[index].text);
             continue;
         }
         let element = &mut doc.elements[index];
@@ -221,6 +235,17 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
             }
             None => gone[index] = true,
         }
+    }
+    #[cfg(feature = "pdf")]
+    if crate::pdf::structure::numeric_body_proof::enabled() {
+        let removed = crate::pdf::structure::numeric_body_proof::counts(
+            doc.elements
+                .iter()
+                .zip(&gone)
+                .filter(|(_, gone)| **gone)
+                .map(|(element, _)| element.text.as_str()),
+        );
+        eprintln!("proof5987_body stage=deferred_removed whole_element={removed:?}");
     }
     if !gone.contains(&true) {
         return;

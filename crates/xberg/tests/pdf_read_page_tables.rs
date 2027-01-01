@@ -49,7 +49,17 @@ fn extract(
     let models = tempfile::tempdir().unwrap();
     let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
     std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
-    let config = ExtractionConfig {
+    let config = extraction_config(models.path(), ocr_mode, output_format, result_format);
+    helpers::extract_bytes_document_blocking(pdf, "application/pdf", &config).unwrap()
+}
+
+fn extraction_config(
+    models: &std::path::Path,
+    ocr_mode: OcrMode,
+    output_format: OutputFormat,
+    result_format: ResultFormat,
+) -> ExtractionConfig {
+    ExtractionConfig {
         use_cache: false,
         ocr_mode,
         output_format,
@@ -57,12 +67,224 @@ fn extract(
         ocr: Some(OcrConfig {
             backend: "tesseract".into(),
             language: vec!["eng".into()],
-            tessdata_path: Some(models.path().to_path_buf()),
+            tessdata_path: Some(models.to_path_buf()),
             ..Default::default()
         }),
         ..Default::default()
+    }
+}
+
+#[cfg(all(
+    feature = "quality",
+    feature = "layout-detection",
+    feature = "api",
+    not(any(feature = "paddle-ocr-ort", feature = "paddle-ocr-tract"))
+))]
+#[test]
+#[ignore = "count-only proof of the no-Paddle NASA p25 read"]
+#[expect(clippy::print_stdout, reason = "The opt-in proof emits only scalar receipts")]
+fn nasa_p25_no_paddle_table_loose_value_receipt() {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    use sha2::{Digest, Sha256};
+    use xberg::types::document_structure::NodeContent;
+
+    const PDF_SHA256: &str = "1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0";
+    const ENG_SHA256: &str = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2";
+    const TRACKED: [&str; 7] = ["3044", "5615", "5615S615", "7226", "8032", "7149", "7982"];
+
+    let mut pdf = Vec::new();
+    GzDecoder::new(PAGE_25)
+        .read_to_end(&mut pdf)
+        .expect("decompress vendored p25");
+    assert_eq!(hex::encode(Sha256::digest(&pdf)), PDF_SHA256);
+    let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
+    assert_eq!(hex::encode(Sha256::digest(english)), ENG_SHA256);
+    let models = tempfile::tempdir().expect("temporary tessdata directory");
+    std::fs::write(models.path().join("eng.traineddata"), english).expect("write pinned English model");
+    println!("proof5987 fixture={PDF_SHA256} model={ENG_SHA256} backend=tesseract lang=eng paddle=false cache=false");
+
+    let modes = [("force-markdown", OcrMode::Force, OutputFormat::Markdown)];
+    let count_tokens = |text: &str| {
+        TRACKED.map(|value| {
+            text.split(|character: char| !character.is_ascii_alphanumeric())
+                .filter(|token| *token == value)
+                .count()
+        })
     };
-    helpers::extract_bytes_document_blocking(pdf, "application/pdf", &config).unwrap()
+    let mut qualified = 0;
+    let mut structured_qualified = 0;
+    for (mode, ocr_mode, format) in modes {
+        let markdown = format == OutputFormat::Markdown;
+        let config = extraction_config(models.path(), ocr_mode, format, ResultFormat::Unified);
+        let Ok(result) = helpers::extract_bytes_document_blocking(&pdf, "application/pdf", &config) else {
+            println!("proof5987 mode={mode} extracted=false");
+            continue;
+        };
+        let content = result.content.as_str();
+        let counts = count_tokens(content);
+        let standalone = TRACKED.map(|value| content.lines().filter(|line| line.trim() == value).count());
+        let numeric_lines = content
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .count();
+        let mut cell_counts = [0; TRACKED.len()];
+        let mut grids = Vec::new();
+        for table in &result.tables {
+            let shape = table.cells.iter().map(Vec::len).max().unwrap_or_default();
+            let ordered = serde_json::to_vec(&table.cells).expect("encode ordered table grid");
+            let sha = hex::encode(Sha256::digest(ordered));
+            grids.push((
+                table.page_number,
+                table.cells.len(),
+                shape,
+                table.bounding_box.is_some(),
+                sha,
+            ));
+            for cell in table.cells.iter().flatten() {
+                for (sum, count) in cell_counts.iter_mut().zip(count_tokens(cell)) {
+                    *sum += count;
+                }
+            }
+        }
+        let table_ranges = if markdown {
+            Some(
+                Parser::new_ext(content, Options::ENABLE_TABLES)
+                    .into_offset_iter()
+                    .filter_map(|(event, range)| matches!(event, Event::Start(Tag::Table(_))).then_some(range))
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            let mut ranges = Vec::new();
+            for table in &result.tables {
+                let rendered = table
+                    .cells
+                    .iter()
+                    .map(|row| row.join(" "))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let rendered = rendered.trim();
+                if rendered.is_empty() || table.cells.len() < 2 {
+                    continue;
+                }
+                let mut matches = std::iter::once(0)
+                    .chain(content.match_indices('\n').map(|(index, _)| index + 1))
+                    .filter_map(|start| {
+                        let tail = content[start..].strip_prefix(rendered)?;
+                        (tail.is_empty() || tail.starts_with('\n')).then_some(start..start + rendered.len())
+                    });
+                if let Some(range) = matches.next()
+                    && matches.next().is_none()
+                    && ranges
+                        .iter()
+                        .all(|other: &std::ops::Range<usize>| other.end <= range.start || range.end <= other.start)
+                {
+                    ranges.push(range);
+                }
+            }
+            // Plain has no table syntax. A DTO counts as printed only when its whole grid has a unique, disjoint span. ~keep
+            (ranges.len() == result.tables.len()).then_some(ranges)
+        };
+        let rendered_table_counts = table_ranges.as_ref().map(|ranges| {
+            let mut totals = [0; TRACKED.len()];
+            for range in ranges {
+                for (total, count) in totals.iter_mut().zip(count_tokens(&content[range.clone()])) {
+                    *total += count;
+                }
+            }
+            totals
+        });
+        let outside_counts: Option<[usize; TRACKED.len()]> =
+            rendered_table_counts.map(|inside| std::array::from_fn(|index| counts[index] - inside[index]));
+        // #5991 identifies this joined decimal fingerprint in the native layer. Count it before the first rendered table too. ~keep
+        let native_fingerprint_hits = |text: &str| {
+            let compact: String = text.chars().filter(|character| !character.is_whitespace()).collect();
+            compact.matches("3.393.403.343.353.363.373.383.253263.273.283.").count()
+        };
+        let inherited_pattern_hits = native_fingerprint_hits(content);
+        let inherited_pattern_before_table = table_ranges
+            .as_ref()
+            .and_then(|ranges| ranges.iter().map(|range| range.start).min())
+            .map(|start| native_fingerprint_hits(&content[..start]));
+        let ocr_warnings = result
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source.starts_with("ocr"))
+            .count();
+        let method = result.extraction_method.map(|method| method.as_str());
+        let has_table = result
+            .tables
+            .iter()
+            .any(|table| table.page_number == 1 && table.cells.iter().flatten().any(|cell| !cell.trim().is_empty()));
+        let active = result.metadata.ocr_used && result.extraction_method.is_some_and(|method| method.used_ocr());
+        qualified += usize::from(result.counts.pages == 1 && active && !content.trim().is_empty() && has_table);
+        println!(
+            "proof5987 mode={mode} pages={} method={method:?} ocr_used={} words={} numeric_lines={numeric_lines} ocr_warnings={ocr_warnings} native_fingerprint_hits={inherited_pattern_hits} native_fingerprint_before_table={inherited_pattern_before_table:?} table_dtos={} grids={grids:?}",
+            result.counts.pages,
+            result.metadata.ocr_used,
+            content.split_whitespace().count(),
+            result.tables.len()
+        );
+        println!(
+            "proof5987 mode={mode} output={counts:?} dto_cells={cell_counts:?} rendered_inside={rendered_table_counts:?} rendered_outside={outside_counts:?} standalone={standalone:?}"
+        );
+
+        if markdown {
+            // Deriving the public tree is a separate read. Count it only if the ordinary output is identical. ~keep
+            let config = ExtractionConfig {
+                include_document_structure: true,
+                ..config
+            };
+            let Ok(with_structure) = helpers::extract_bytes_document_blocking(&pdf, "application/pdf", &config) else {
+                println!("proof5987_structure mode={mode} extracted=false");
+                continue;
+            };
+            let Some(document) = &with_structure.document else {
+                println!("proof5987_structure mode={mode} document=false");
+                continue;
+            };
+            let parity = with_structure.content == result.content
+                && with_structure.tables == result.tables
+                && with_structure.extraction_method == result.extraction_method
+                && with_structure.metadata.ocr_used == result.metadata.ocr_used;
+            let mut table_nodes = 0;
+            let mut body_nodes = 0;
+            let mut body_counts = [0; TRACKED.len()];
+            let mut raw_block_counts = [0; TRACKED.len()];
+            for node in &document.nodes {
+                match &node.content {
+                    NodeContent::Table { .. } => table_nodes += 1,
+                    NodeContent::RawBlock { content, .. } => {
+                        for (total, count) in raw_block_counts.iter_mut().zip(count_tokens(content)) {
+                            *total += count;
+                        }
+                    }
+                    content => {
+                        if let Some(text) = content.text() {
+                            body_nodes += 1;
+                            for (total, count) in body_counts.iter_mut().zip(count_tokens(text)) {
+                                *total += count;
+                            }
+                        }
+                    }
+                }
+            }
+            structured_qualified += usize::from(parity && table_nodes > 0 && body_nodes > 0);
+            println!(
+                "proof5987_structure mode={mode} parity={parity} table_nodes={table_nodes} body_nodes={body_nodes} body={body_counts:?} raw_blocks={raw_block_counts:?}"
+            );
+        }
+    }
+    assert_eq!(
+        qualified, 1,
+        "each mode must produce an active OCR page, content and a real table inventory"
+    );
+    assert_eq!(
+        structured_qualified, 1,
+        "the Force Markdown structured read must preserve the ordinary output and contain table and text nodes"
+    );
 }
 
 fn rows(content: &str) -> Vec<&str> {

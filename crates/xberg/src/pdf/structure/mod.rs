@@ -15,6 +15,7 @@ pub(crate) mod lines;
 mod list_marker;
 mod margin_figures;
 mod math_inline;
+pub(crate) mod numeric_body_proof;
 pub(crate) mod page_number;
 mod paragraphs;
 pub(crate) mod pipeline;
