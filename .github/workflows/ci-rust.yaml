@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           submodules: recursive
 
       - name: Verify the exact proof and corpus provenance
@@ -39,7 +39,9 @@ jobs:
           [[ "$GITHUB_REF" == refs/heads/proof/rust-e2e-renderer-isolation ]]
           [[ "$PRODUCT" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          [[ "$(git show --no-patch --format=%P HEAD)" == "$PRODUCT" ]]
+          [[ "$(git show --no-patch --format=%P HEAD)" == "e085e9956bfc10ae74113f857bf338146173cab8" ]]
+          [[ "$(git rev-parse HEAD~2)" == "$PRODUCT" ]]
+          [[ "$(git diff --name-only HEAD^ HEAD)" == .github/workflows/ci-rust.yaml ]]
           [[ "$(git diff --name-only "$PRODUCT" HEAD)" == .github/workflows/ci-rust.yaml ]]
           corpus_pin=282d40f5128dbb4de5153a3500a878fdba7d9a8f
           [[ "$(git rev-parse "$PRODUCT:test_documents")" == "$corpus_pin" ]]
@@ -96,27 +98,33 @@ jobs:
           raw = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
           output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw)
           output = re.sub(r"(?m)^[ \t]*(?:\[rust\]|\[rust:e2e\])[ \t]*", "", output)
-          sections = re.split(r"(?m)^[ \t]*(?:Running |Doc-tests )", output)
-          contracts = [part for part in sections if part.startswith("tests/contract_test.rs (")]
-          renderers = [part for part in sections if part.startswith("tests/renderer_management_test.rs (")]
+          contract_processes = len(re.findall(r"(?m)^[ \t]*Running tests/contract_test\.rs \(", output))
+          renderer_processes = len(re.findall(r"(?m)^[ \t]*Running tests/renderer_management_test\.rs \(", output))
+          print(f"Rust E2E exit={sys.argv[2]} contract_processes={contract_processes} renderer_processes={renderer_processes}")
 
-          print(f"Rust E2E exit={sys.argv[2]} contract_processes={len(contracts)} renderer_processes={len(renderers)}")
-          if (len(contracts), len(renderers)) != (1, 2):
-              raise SystemExit("Expected one contract process and two renderer processes")
+          if sys.argv[2] != "0" or (contract_processes, renderer_processes) != (1, 2):
+              raise SystemExit("Expected a successful runner with one contract process and two renderer processes")
 
-          def require(section, count, name):
-              collected = re.findall(r"(?m)^running (\d+) tests?$", section)
-              summaries = re.findall(r"(?m)^test result: ok\. (\d+) passed; 0 failed;.*$", section)
-              passes = re.findall(r"(?m)^test (\w+) \.\.\. ok$", section)
-              print(f"{name} collected={collected} passing_rows={len(passes)} named_passes={passes.count(name)}")
-              if collected != [str(count)] or summaries != [str(count)] or len(passes) != count:
-                  raise SystemExit(f"Unexpected collection or passing count for {name}")
-              if passes.count(name) != 1:
-                  raise SystemExit(f"Expected one passing {name} row")
-
-          require(contracts[0], 51, "test_api_extract_uri")
-          require(renderers[0], 1, "test_renderers_list")
-          require(renderers[1], 1, "test_renderers_clear")
-          if sys.argv[2] != "0":
-              raise SystemExit("Rust E2E suite failed")
+          # Cargo prints process headers to stderr. Group libtest stdout from collection
+          # through its corresponding summary so a header cannot cut a receipt in half.
+          blocks = re.split(r"(?m)^\s*running (\d+) tests?[ \t]*$", output)
+          groups = list(zip(blocks[1::2], blocks[2::2], strict=True))
+          expected = [("test_api_extract_uri", 51), ("test_renderers_list", 1), ("test_renderers_clear", 1)]
+          positions = []
+          for name, count in expected:
+              qualified = []
+              for position, (collected, body) in enumerate(groups):
+                  passes = re.findall(r"(?m)^test ([\w:]+) \.\.\. ok[ \t]*$", body)
+                  if name not in passes:
+                      continue
+                  summaries = re.findall(r"(?m)^test result: ok\. (\d+) passed; 0 failed(?:;.*)?$", body)
+                  print(f"{name} collected={collected} passing_rows={len(passes)} summaries={summaries} named_passes={passes.count(name)}")
+                  if collected != str(count) or summaries != [str(count)] or len(set(passes)) != count or len(passes) != count:
+                      raise SystemExit(f"Unexpected collection or passing count for {name}")
+                  qualified.append(position)
+              if len(qualified) != 1:
+                  raise SystemExit(f"Expected one isolated passing group for {name}")
+              positions.extend(qualified)
+          if positions != sorted(set(positions)) or positions[-1] != len(groups) - 1:
+              raise SystemExit("Expected contracts and renderer listing before the final isolated clear")
           PY
