@@ -14,6 +14,41 @@
 		"redaction"
 	],
 	"call": "redact_external",
+	"args": [
+		{
+			"name": "document",
+			"field": "input.document",
+			"type": "json_object",
+			"owned": true,
+			"go_type": "ExtractedDocument",
+			"element_type": "ExtractedDocument"
+		},
+		{
+			"name": "config",
+			"field": "input.config",
+			"type": "json_object",
+			"owned": true,
+			"go_type": "RedactionConfig",
+			"element_type": "RedactionConfig"
+		},
+		{
+			"name": "findings_json",
+			"field": "input.findings_json",
+			"type": "string"
+		},
+		{
+			"name": "offset_encoding",
+			"field": "input.offset_encoding",
+			"type": "string",
+			"optional": true
+		},
+		{
+			"name": "max_findings",
+			"field": "input.max_findings",
+			"type": "u32",
+			"optional": true
+		}
+	],
 	"input": {
 		"document": {
 			"content": "Zarnak signed the form.",

@@ -14,6 +14,20 @@
 		"url"
 	],
 	"call": "map_url",
+	"args": [
+		{
+			"name": "uri",
+			"field": "input.url",
+			"type": "mock_url"
+		},
+		{
+			"name": "config",
+			"field": "config",
+			"type": "json_object",
+			"go_type": "UrlExtractionConfig",
+			"element_type": "UrlExtractionConfig"
+		}
+	],
 	"input": {
 		"mock_responses": [
 			{

@@ -22,6 +22,23 @@
 		"reason": "classify_chunks_owned is excluded from browser bindings; the generated Go test reuses the variable of the argument named result"
 	},
 	"call": "classify_chunks_owned",
+	"args": [
+		{
+			"name": "result",
+			"field": "input.document",
+			"type": "json_object",
+			"owned": true,
+			"go_type": "ExtractedDocument",
+			"element_type": "ExtractedDocument"
+		},
+		{
+			"name": "config",
+			"field": "input.config",
+			"type": "json_object",
+			"go_type": "ChunkClassificationConfig",
+			"element_type": "ChunkClassificationConfig"
+		}
+	],
 	"input": {
 		"mock_responses": [
 			{
