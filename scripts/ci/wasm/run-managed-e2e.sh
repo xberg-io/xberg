@@ -47,13 +47,6 @@ for (const lane of ['normal', 'clear']) {
   counts[lane] = [titles.filter(title => title === 'renderers_clear').length,
     titles.filter(title => title === 'renderers_list').length, titles.length];
   if (lane === 'normal') {
-    if (process.env.XBERG_REQUIRE_WASM_CORPUS_CASE === '1') {
-      const corpus = assertions.filter(test => test.title.split(':', 1)[0] === 'api_extract_uri');
-      if (corpus.length !== 1 || corpus[0].status !== 'passed') {
-        throw new Error('WASM corpus-backed api_extract_uri case did not pass exactly once');
-      }
-      console.log('WASM corpus-backed api_extract_uri case passed');
-    }
     const nativeEmbedding = assertions.filter(test => test.title.split(':', 1)[0] === 'embed_texts');
     if (nativeEmbedding.length !== 1 || !['pending', 'skipped'].includes(nativeEmbedding[0].status)) {
       throw new Error('WASM native embedding fixture was not excluded exactly once');
@@ -66,4 +59,10 @@ if (counts.normal[0] !== 0 || counts.normal[1] !== 1 || counts.normal[2] <= 1 ||
   process.exitCode = 1;
 }
 JS
+if [[ ${XBERG_REQUIRE_WASM_CORPUS_CASE:-} == 1 ]]; then
+  python3 scripts/e2e/require_receipts.py wasm "$reports/normal.json" || {
+    receipt_status=$?
+    ((status != 0)) || status=$receipt_status
+  }
+fi
 exit "$status"

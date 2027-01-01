@@ -504,7 +504,7 @@ jobs:
             report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
             if [[ "$E2E_LANGUAGE" == dart ]]; then
               report="$report_dir/results.jsonl"
-              bash scripts/e2e/run-dart-receipt.sh "$report"
+              XBERG_E2E_TEST_REPORT="$report" mise run dart:e2e
             else
               report="$report_dir/results.log"
               mise run rust:e2e 2>&1 | tee "$report"
@@ -530,7 +530,8 @@ jobs:
             echo "WASM_BINDING_V8_DIR=$coverage" >> "$GITHUB_ENV"
             XBERG_WASM_BINDING_COVERAGE="$coverage" XBERG_REQUIRE_WASM_CORPUS_CASE=1 mise run wasm:e2e
           else
-            mise run ${{ matrix.lang }}:e2e
+            echo "::error::Missing managed E2E receipt adapter for $E2E_LANGUAGE" >&2
+            exit 1
           fi
         shell: bash
         env:

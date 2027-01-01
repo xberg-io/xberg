@@ -57,26 +57,30 @@ def test_surefire_single_suite_requires_exact_case(tmp_path: Path) -> None:
     assert require_pass(report, "java") == 1
 
 
-def test_node_requires_a_unique_passing_case_from_the_contract_suite(
+@pytest.mark.parametrize("framework", ["node", "wasm"])
+def test_vitest_requires_a_unique_passing_case_from_the_contract_suite(
     tmp_path: Path,
+    framework: str,
 ) -> None:
     report = tmp_path / "report.json"
     title = "api_extract_uri: Tests URI extraction API"
-    contract_file = "/checkout/e2e/node/tests/contract.test.ts"
+    suite_root = f"/checkout/e2e/{framework}/tests"
+    contract_file = f"{suite_root}/contract.test.ts"
     case = {"title": title, "status": "passed"}
     for file, cases in (
         (contract_file, []),
         (contract_file, [{**case, "status": "skipped"}]),
+        (contract_file, [{**case, "title": "api_extract_uri: Other case"}]),
         (contract_file, [case, case]),
-        ("/checkout/e2e/node/tests/unrelated.test.ts", [case]),
+        (f"{suite_root}/unrelated.test.ts", [case]),
     ):
         suite = {"name": file, "status": "passed", "assertionResults": cases}
         report.write_text(json.dumps({"testResults": [suite]}), encoding="utf-8")
         with pytest.raises(ValueError, match="expected exactly one passing"):
-            require_pass(report, "node")
+            require_pass(report, framework)
     suite = {"name": contract_file, "status": "passed", "assertionResults": [case]}
     report.write_text(json.dumps({"testResults": [suite]}), encoding="utf-8")
-    assert require_pass(report, "node") == 1
+    assert require_pass(report, framework) == 1
 
 
 def test_go_requires_a_started_and_passing_case_in_the_exact_package(

@@ -70,19 +70,19 @@ def require_junit_pass(report: Path, framework: str) -> int:
     return sum(not any(child.tag in nonpassing for child in case) for case in cases)
 
 
-def require_node_pass(report: Path) -> int:
+def require_vitest_pass(report: Path, framework: str) -> int:
     result = json.loads(report.read_text(encoding="utf-8"))
     suites = result["testResults"]
     title = "api_extract_uri: Tests URI extraction API"
     matches = [
         (suite["status"], case["status"])
         for suite in suites
-        if Path(suite["name"]).parts[-4:] == ("e2e", "node", "tests", "contract.test.ts")
+        if Path(suite["name"]).parts[-4:] == ("e2e", framework, "tests", "contract.test.ts")
         for case in suite["assertionResults"]
         if case["title"] == title
     ]
     if matches != [("passed", "passed")]:
-        raise ValueError(f"node: expected exactly one passing {title} in tests/contract.test.ts")
+        raise ValueError(f"{framework}: expected exactly one passing {title} in tests/contract.test.ts")
     return sum(case["status"] == "passed" for suite in suites for case in suite["assertionResults"])
 
 
@@ -268,6 +268,9 @@ def require_csharp_pass(report: Path) -> int:
 
 
 def require_pass(report: Path, framework: str) -> int:
+    if framework in {"node", "wasm"}:
+        return require_vitest_pass(report, framework)
+
     handlers = {
         "elixir": require_elixir_pass,
         "kotlin-android": require_kotlin_pass,
@@ -277,7 +280,6 @@ def require_pass(report: Path, framework: str) -> int:
         "rust": require_rust_pass,
         "ruby": require_ruby_pass,
         "csharp": require_csharp_pass,
-        "node": require_node_pass,
         "go": require_go_pass,
     }
     if framework in handlers:
@@ -293,6 +295,7 @@ def main() -> None:
             "corpus",
             *JUNIT_CASES,
             "node",
+            "wasm",
             "go",
             "ruby",
             "csharp",
