@@ -31,11 +31,14 @@ use symphonia::core::formats::probe::Hint;
 #[cfg(feature = "transcription")]
 use symphonia::core::formats::well_known::FORMAT_ID_ISOMP4;
 #[cfg(feature = "transcription")]
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, Track, TrackType};
 #[cfg(feature = "transcription")]
 use symphonia::core::io::MediaSourceStream;
 #[cfg(feature = "transcription")]
 use symphonia::core::meta::MetadataOptions;
+
+#[cfg(feature = "transcription")]
+mod quicktime;
 
 /// The canonical PCM format that all transcription engines receive.
 #[cfg_attr(alef, alef(skip))]
@@ -107,7 +110,12 @@ pub(crate) fn decode_audio_to_pcm_bounded(
         .probe(&hint, mss, fmt_opts, meta_opts)
         .map_err(|e| XbergError::transcription(format!("symphonia probe failed: {e}")))?;
 
-    let samples = decode_to_mono_16k(&mut *format, max_duration_ms, cancel)?;
+    let playback_tracks = if format.format_info().format == FORMAT_ID_ISOMP4 {
+        quicktime::playback_track_ids(bytes)
+    } else {
+        None
+    };
+    let samples = decode_to_mono_16k(&mut *format, playback_tracks.as_deref(), max_duration_ms, cancel)?;
 
     let duration_ms = samples.len() as u64 * 1000 / 16_000;
 
@@ -132,11 +140,34 @@ struct AudioTrack {
 }
 
 #[cfg(feature = "transcription")]
-fn open_audio_track(format: &dyn FormatReader) -> Result<AudioTrack> {
+fn open_audio_track(format: &dyn FormatReader, playback_tracks: Option<&[u32]>) -> Result<AudioTrack> {
+    if let Some(ids) = playback_tracks {
+        let mut first_error = None;
+        for track in format
+            .tracks()
+            .iter()
+            .filter(|track| quicktime::is_playback_audio(track, ids))
+        {
+            match open_decoder(format, track) {
+                Ok(track) => return Ok(track),
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+    }
+
     let track = format
         .default_track(TrackType::Audio)
         .ok_or_else(|| XbergError::transcription("no audio track found in input"))?;
+    open_decoder(format, track)
+}
 
+#[cfg(feature = "transcription")]
+fn open_decoder(format: &dyn FormatReader, track: &Track) -> Result<AudioTrack> {
     let params = track
         .codec_params
         .as_ref()
@@ -275,10 +306,11 @@ impl MonoCollector {
 #[cfg(feature = "transcription")]
 fn decode_to_mono_16k(
     format: &mut dyn FormatReader,
+    playback_tracks: Option<&[u32]>,
     max_duration_ms: Option<u64>,
     cancel: Option<&CancellationToken>,
 ) -> Result<Vec<f32>> {
-    let mut track = open_audio_track(format)?;
+    let mut track = open_audio_track(format, playback_tracks)?;
     let mut collector = MonoCollector {
         max_duration_ms,
         ..Default::default()
@@ -296,7 +328,7 @@ fn decode_to_mono_16k(
             }
             // A chained stream starts: its tracks and codec parameters are new.
             Err(SymphoniaError::ResetRequired) => {
-                track = open_audio_track(format)?;
+                track = open_audio_track(format, playback_tracks)?;
                 continue;
             }
             Err(e) => {
