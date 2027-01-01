@@ -35368,7 +35368,6 @@ pub fn embed_multi_vector(
     config: rustler::Term,
     role: EmbedRole,
 ) -> Result<Vec<MultiVectorEmbedding>, AlefNifError> {
-    let texts_refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
     let config_core: Option<xberg::LateInteractionConfig> =
         if rustler::types::atom::nil().eq(&config) {
             None
@@ -35385,12 +35384,8 @@ pub fn embed_multi_vector(
                 format!("failed to deserialize parameter `config` for `embed_multi_vector`: {error}")
             })?)
         };
-    let result = xberg::embed_multi_vector(
-        &texts_refs,
-        config_core.as_ref().unwrap_or(&Default::default()),
-        role.into(),
-    )
-    .map_err(alef_nif_err)?;
+    let result = xberg::embed_multi_vector(&texts, config_core.as_ref().unwrap_or(&Default::default()), role.into())
+        .map_err(alef_nif_err)?;
     Ok(result.into_iter().map(Into::into).collect())
 }
 
@@ -35483,7 +35478,6 @@ pub fn embed_multi_vector_async(
 /// ```
 #[rustler::nif(schedule = "DirtyCpu")]
 pub fn embed_texts(texts: Vec<String>, config: rustler::Term, role: EmbedRole) -> Result<Vec<Vec<f32>>, AlefNifError> {
-    let texts_refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
     let config_core: Option<xberg::EmbeddingConfig> = if rustler::types::atom::nil().eq(&config) {
         None
     } else {
@@ -35501,12 +35495,8 @@ pub fn embed_texts(texts: Vec<String>, config: rustler::Term, role: EmbedRole) -
                 .map_err(|error| format!("failed to deserialize parameter `config` for `embed_texts`: {error}"))?,
         )
     };
-    let result = xberg::embed_texts(
-        &texts_refs,
-        config_core.as_ref().unwrap_or(&Default::default()),
-        role.into(),
-    )
-    .map_err(alef_nif_err)?;
+    let result = xberg::embed_texts(&texts, config_core.as_ref().unwrap_or(&Default::default()), role.into())
+        .map_err(alef_nif_err)?;
     Ok(result)
 }
 
@@ -36430,7 +36420,6 @@ pub fn rerank(
     documents: Vec<String>,
     config: rustler::Term,
 ) -> Result<Vec<RerankedDocument>, AlefNifError> {
-    let documents_refs: Vec<&str> = documents.iter().map(|s| s.as_str()).collect();
     let config_core: Option<xberg::RerankerConfig> = if rustler::types::atom::nil().eq(&config) {
         None
     } else {
@@ -36448,12 +36437,8 @@ pub fn rerank(
                 .map_err(|error| format!("failed to deserialize parameter `config` for `rerank`: {error}"))?,
         )
     };
-    let result = xberg::rerank(
-        query,
-        &documents_refs,
-        config_core.as_ref().unwrap_or(&Default::default()),
-    )
-    .map_err(alef_nif_err)?;
+    let result =
+        xberg::rerank(query, &documents, config_core.as_ref().unwrap_or(&Default::default())).map_err(alef_nif_err)?;
     Ok(result.into_iter().map(Into::into).collect())
 }
 
