@@ -1,12 +1,22 @@
-| And considering (3.22), we have the following estimate |  |  |  | ( | ) |  |
-| --- | --- | --- | --- | --- | --- | --- |
-|  | +1) | ¯ | η a 2 (W<sub>H</sub> ) |  | 1 |  |
-| u<sub>i,h</sub> ¯ − E (ℓ i,h | u<sub>i,h</sub> ¯ | ≤ λ i,h 1 + | ( | ) 1 + | η 2 a (W<sub>H</sub> ) u<sub>i,h</sub> ¯ − E i,h (ℓ) u<sub>i,h</sub> ¯ | . (3.23) |
-|  | a,h |  | (ℓ +1) 2 λ 1 δ λ | λ δ (ℓ) 1 λ |  | a,h |
+And considering (3.22), we have the following estimate ( ) η<sup>2</sup> <sub>a</sub>(W<sub>H</sub>) 1
 
-$u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$
+(ℓ)
 
-The following $\parallel\cdot\parallel_{b}$-error estimate holds ( ) $u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ ${}&#95;{b}\leq1+\frac{1}{\lambda_{1}\delta_{\lambda}^{(\ell+1)}}\eta_{a}(W_{H})u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯
+¯
+
+2
+
+$u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ ≤ λ<sub>i,h</sub> 1 + ( )<sub>2</sub> 1 + η<sub>a</sub>(W<sub>H</sub>) u¯<sub>i,h</sub> − E<sub>i,h</sub>u<sub>i,h</sub> ¯
+
+$$
+{}_{a,h}.
+$$
+
+(3.23)
+
+(ℓ+1) (ℓ) a,h
+
+λ δ λ<sub>1</sub>δ 1 λ <sub>λ</sub> The following $\parallel\cdot\parallel_{b}$-error estimate holds ( ) $u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯ ${}&#95;{b}\leq1+\frac{1}{\lambda_{1}\delta_{\lambda}^{(\ell+1)}}\eta_{a}(W_{H})u_{i,h}-E_{i,h}^{(\ell+1)}u_{i,h}$¯ ¯
 
 $$
 {}_{a,h}.
@@ -43,10 +53,10 @@ where ( ) η<sup>2</sup> ¯ ¯ <sub>a</sub>(W<sub>H</sub>) 1
 2
 
 $$
-γ(λ_{i,h}) = λ_{i,h} 1 + ( ) 1 + η_{a}(W_{H}). (3.27)
+γ(λ_{i,h}) = λ_{i,h} 1 + ( )_{2} 1 + η_{a}(W_{H}). (3.27)
 $$
 
-(ℓ+1) 2 (ℓ)
+(ℓ+1) (ℓ)
 
 λ<sub>1</sub> δ λ<sub>1</sub>δ <sub>λ λ</sub> The error estimate for the eigenvalue approximation $\lambda_{i,h}^{(\ell)}$ can be deduced from Theorem 3.2 and
 

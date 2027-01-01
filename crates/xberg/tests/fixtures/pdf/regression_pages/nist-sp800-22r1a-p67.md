@@ -30,13 +30,13 @@ This test is a specification of one of the tests coming from the DIEHARD [1] bat
 
 (1− 2<sup>*i*</sup><sup>− *Q*</sup> )(<sup>1</sup>− 2<sup>*i*</sup><sup>− *M*</sup> )
 
+.
+
 *r*(*Q* + *M* − *r* )− *MQ*
 
 *p*<sub>*r*</sub> = 2
 
 ∏
-
-.
 
 1− 2<sup>*i*</sup><sup>− *r*</sup>
 

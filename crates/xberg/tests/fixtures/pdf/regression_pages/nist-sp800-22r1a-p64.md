@@ -35,7 +35,7 @@ under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degre
 
 This variant of a classic nonparametric test looks at "runs" defined as substrings of consecutive 1's and consecutive 0's, and considers whether the oscillation among such homogeneous substrings is too fast or too slow.
 
-The specific test used here is based on the distribution of the total number of runs, *V*<sub>*n*</sub>. For the fixed proportion π = ∑ ε<sub>*j*</sub> / *n* (which by the Frequency test of Section 3.1 must have been established to be
+The specific test used here is based on the distribution of the total number of runs, *V*<sub>*n*</sub>. For the fixed proportion $π = ∑ ε / n$ (which by the Frequency test of Section 3.1 must have been established to be <sub>*j*</sub>
 
 *j*
 

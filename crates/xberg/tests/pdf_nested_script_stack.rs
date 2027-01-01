@@ -177,7 +177,10 @@ fn should_keep_the_stack_scripts_of_arxiv_01153_equations_2_and_3_on_their_base(
 
 #[test]
 fn should_keep_the_subscript_of_psi_in_nist_sp800_22_p49() {
-    assert_markup("nist-sp800-22r1a-p49", "- (3) Compute: ψ<sup>*2*</sup><sub>*m*</sub>\n");
+    assert_markup(
+        "nist-sp800-22r1a-p49",
+        "- (3) Compute: ψ<sup>*2*</sup><sub>*m*</sub> = ∑",
+    );
 }
 
 /// The sources set a fraction in each exponent or index: the glyph stream of gutenberg-33283-p84 reads
@@ -297,10 +300,11 @@ fn should_restore_the_script_markup_on_algebra_page_1555() {
     );
     assert!(
         page(1522).contains(concat!(
-            "Consequently, if $A_{K}$ and $A_{K}^{-1}$ are available, then $A_{K^{+}}$ and $A_{K^{+}}^{-1}$ ",
-            "can be computed cheaply in terms of $A_{K}$ and $A_{K}^{-1}$ and matrices of the form E(γ).",
+            "\n\nConsequently, if $A_{K}$ and $A_{K}^{-1}$ are available, then $A_{K^{+}}$ and $A_{K^{+}}^{-1}$ ",
+            "can be computed cheaply in terms of $A_{K}$ and $A_{K}^{-1}$ and matrices of the form E(γ). ",
+            "Then the systems ($&#42;&#95;{\\gamma}$) to find the vectors $\\gamma_{K}^{j}$ can be solved cheaply.\n\n",
         )),
-        "page 1522 parts the sentence around its formulas"
+        "page 1522 parts the second passage around its formulas"
     );
     assert!(page(1514).contains(
         "A<sup>j</sup> = γ<sup>j+</sup> <sub>k</sub><sup>−</sup>A<sup>k</sup> + γ<sub>k</sub> A<sup>k</sup>,"

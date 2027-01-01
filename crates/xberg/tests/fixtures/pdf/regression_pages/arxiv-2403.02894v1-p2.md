@@ -24,11 +24,7 @@ Common RFI can be categorized into narrowband interference, chirp broadband inte
 
 #### (τ) = ( jf 2πτ )
 
-nbi
-
-∑ *n*
-
-$c n n =1$
+nbi ∑ *n c n* <sub>*n*</sub> =1
 
 Where, *f*<sub>*c*</sub> is the carrier frequency, *A*<sub>*n*</sub> is the amplitude, *f*<sub>*n*</sub> is the frequency offset, and *N* is the number of interference signals. The chirp modulation interference can be expressed as:
 
@@ -40,11 +36,7 @@ Where, *f*<sub>*c*</sub> is the carrier frequency, *A*<sub>*n*</sub> is the ampl
 
 # ( j 2πτ )
 
-wbi<sub>cm</sub>
-
-∑ *n*
-
-$n n =1$
+wbi<sub>cm</sub> ∑ *n n* <sub>*n*</sub> =1
 
 Where, *B*<sub>*n*</sub> is the amplitude, and *k*<sub>*n*</sub> is the chirp rate. The sinusoidal modulation interference can be represented as:
 
@@ -58,11 +50,7 @@ Where, *B*<sub>*n*</sub> is the amplitude, and *k*<sub>*n*</sub> is the chirp ra
 
 ( 2π)) (3)
 
-wbi<sub>sm</sub>
-
-∑ *n*
-
-$c n n =1$
+wbi<sub>sm</sub> ∑ *n c n* <sub>*n*</sub> =1
 
 Where, *C*<sub>*n*</sub> is the amplitude, β is the modulation coefficient <sub>*n*</sub> and *f*<sub>*n*</sub> is the modulation frequency. According to the Bessel formula, sinusoidally modulated broadband interference can be expressed as:
 
@@ -78,11 +66,7 @@ exp(*j*
 
 ## ( C )
 
-wbi<sub>sm</sub>
-
-∑ *n*
-
-$c n n =1$
+wbi<sub>sm</sub> ∑ *n c n* <sub>*n*</sub> =1
 
 (4) ⎛ ⎛ *J*<sub>2</sub> <sub>*m*</sub> β<sub>*n*</sub> sin π *f t* + 2π *mf t* ⎞⎞
 
@@ -106,13 +90,9 @@ $∑&#95;{n} =1 ∑&#95;{m}$ =−∞⎜
 
 *mk* +2 *k* ∞
 
-( −1)
+( −1) ⎛⎞β<sub>*n*</sub>
 
-⎛⎞β<sub>*n*</sub> *J*<sub>2</sub> <sub>*m*</sub> Where,
-
-( β<sub>*n*</sub>)=
-
-. According to
+*J*<sub>2</sub> <sub>*m*</sub> Where, ( β<sub>*n*</sub>)= . According to
 
 ∑
 
@@ -122,11 +102,7 @@ $$
 k =0
 $$
 
-*kmk* \!( +
-
-)\!2⎝⎠
-
-(4), sinusoidally modulated broadband interference is composed of a series of narrowband interferences, approximating a specific form of chirp modulated broadband interference. Formulas (1), (2), (4) can be uniformly expressed as:
+*kmk* \!( + )\!2⎝⎠ (4), sinusoidally modulated broadband interference is composed of a series of narrowband interferences, approximating a specific form of chirp modulated broadband interference. Formulas (1), (2), (4) can be uniformly expressed as:
 
 *N*
 
@@ -136,10 +112,6 @@ $$
 
 # ( j 2 )
 
-*RFI*
-
-∑
-
-*c RFI n* =1
+*RFI* ∑ *c RFI* <sub>*n*</sub> =1
 
 Where, *D*<sub>*n*</sub> is the amplitude, *k*<sub>*RFI*</sub>is the tuning rate. When *k*<sub>*RFI*</sub> is small, RFI is a narrowband interference, and when *k*<sub>*RFI*</sub> is large, RFI is a broadband interference. By conducting time-frequency analysis on equation (5), it can be found that: *fk*<sub>*RFI*</sub> = ⋅ *t* (6) From formula (6), it can be seen that the signal holds global characteristics on the time-frequency map, which inspires us to propose a Transformer network. Moreover, from the interference model in Equation (5), it can be seen that the

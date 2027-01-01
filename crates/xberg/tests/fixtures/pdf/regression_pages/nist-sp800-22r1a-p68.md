@@ -19,7 +19,7 @@ To apply the Χ<sup>2</sup>-test, use the classical statistic *F*<sub>*M*</sub>
 
 which, under the null (randomness) hypothesis, has an approximate Χ<sup>2</sup>-distribution with 2 degrees of
 
-freedom. The reported *P-value* is exp{−Χ<sup>2</sup> (*obs*)/2}.
+freedom. The reported *P-value* is exp{−Χ<sup>2</sup>(*obs*)/2}.
 
 Interpretation of this test: large values of Χ<sup>2</sup>(*obs*) indicate that the deviation of the rank distribution from that corresponding to a random sequence is significant. For example, pseudo random matrices produced by a shift-register generator formed by less than *M* successive vectors systematically have rank *R*<sub>*l*</sub> ≡ *M* , while for truly random data, the proportion of such occurrences should be only about 0.29.
 

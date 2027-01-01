@@ -34,21 +34,23 @@ For the example in this section, when $m = 3$, then $(m-1) = 2$, and $(m-2) = 1$
 
 *2 m 2* ⎛ *n* ⎞ *2*<sup>*m*</sup> *2*
 
-- (3) Compute: ψ<sup>*2*</sup><sub>*m*</sub>
+- (3) Compute: ψ<sup>*2*</sup><sub>*m*</sub> = ∑ ⎜ *v*<sub>*i1*</sub>*...i*<sub>*m*</sub> − ⎟ = ∑ *v*<sub>*i1*</sub>
 
-= ∑ ⎜ *v*<sub>*i1*</sub>*...i*<sub>*m*</sub> − ⎟ = ∑ *v*<sub>*i1*</sub> − *n*
+− *n*
 
 ⎜ *m* ⎟ *...i*<sub>*m*</sub> *n n i*<sub>*1*</sub> *...i*<sub>*m*</sub>⎝ *2* ⎠ *i*<sub>*1*</sub> *...i*<sub>*m*</sub> *m* − *1 2 m* − *1 2* ⎛ *n* ⎞ *2*
 
-ψ<sup>*2*</sup><sub>*m*</sub> <sub>− *1*</sub> = ∑ ⎜ *v*<sub>*i1*</sub>*...i*<sub>*m*</sub> <sub>−*1*</sub> − ⎟ = ∑ *v*<sup>*2*</sup> − *n*
+ψ<sup>*2*</sup><sub>*m*</sub> <sub>− *1*</sub> = ∑ ⎜ *v*<sub>*i1*</sub>*...i*<sub>*m*</sub> <sub>−*1*</sub> − ⎟ = ∑ *v*<sup>*2*</sup><sub>*i1*</sub> − *n*
 
-*m* − *1 i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>−*1*</sub> *n* ⎝ *2* ⎠ *n i*<sub>*1*</sub> *...i*<sub>*m*</sub> <sub>−*1*</sub> *i*<sub>*1*</sub> *...i*<sub>*m*</sub> <sub>−*1*</sub> *m* − *2 2 m* − *2 2* ⎛ *n* ⎞ *2*
+*m* − *1 ...i*<sub>*m*</sub> <sub>−*1*</sub>
 
-ψ<sup>*2*</sup><sub>*m*</sub> <sub>− *2*</sub> = ∑ ⎜ *v*<sub>*i1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub> − ⎟ = ∑ *v*<sup>*2*</sup> − *n*
+*n* ⎝ *2* ⎠ *n i*<sub>*1*</sub> *...i*<sub>*m*</sub> <sub>−*1*</sub> *i*<sub>*1*</sub> *...i*<sub>*m*</sub> <sub>−*1*</sub> *m* − *2 2 m* − *2 2* ⎛ *n* ⎞ *2*
 
-*m* − *2 i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub> *n* ⎝ *2* ⎠ *n i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub> *i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub>
+ψ<sup>*2*</sup><sub>*m*</sub> <sub>− *2*</sub> = ∑ ⎜ *v*<sub>*i1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub> − ⎟ = ∑ *v*<sup>*2*</sup><sub>*i1*</sub> − *n*
 
-For the example in this section,
+*m* − *2 ...i*<sub>*m*</sub> <sub>− *2*</sub>
+
+*n* ⎝ *2* ⎠ *n i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub> *i*<sub>*1*</sub>*...i*<sub>*m*</sub> <sub>− *2*</sub> For the example in this section,
 
 *3*
 
@@ -70,8 +72,18 @@ $$
 1 = (16 + 36) −10 = 10.4 −10 = 0.4 10 2 2
 $$
 
-- (4) Compute: ∇ψ<sup>*2*</sup><sub>*m*</sub>
+- (4) Compute: ∇ψ<sup>*2*</sup><sub>*m*</sub> =ψ −ψ<sub>*m*</sub>
 
-=ψ −ψ<sub>*m*</sub> , and *m* − *1 2 2 2 2 2* ∇ $ψ =ψ − 2ψ +ψ$ . *m m m* − *1 m* − *2* For the example in this section,
+, and
+
+*m* − *1 2 2 2 2 2* ∇
+
+$$
+ψ =ψ − 2 ψ +ψ .
+$$
+
+*m m m* − *1 m* − *2*
+
+For the example in this section,
 
 ∇ψ<sup>2</sup><sub>*m*</sub> =ψ<sup>2</sup><sub>*m*</sub> −ψ<sup>2</sup><sub>*m*</sub> <sub>−1</sub>= Ψ<sub>3</sub> <sup>2</sup> − Ψ<sub>2</sub> <sup>2</sup> = 2.8 −1.2 =1.6

@@ -424,6 +424,8 @@ fn has_balanced_vertical_support(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PageColumnOrder {
     Row,
+    /// Rows of one column whose lines formulas cut into pieces on both sides of the middle.
+    FullWidthLines,
     Column,
     FlankedMiddle,
 }
@@ -476,9 +478,12 @@ fn select_page_column_order(
             tracing::trace!(target: "xberg::pdf::column_split", "middle prose has an independent column on both sides");
             return PageColumnOrder::FlankedMiddle;
         }
-        full_width_lines::drop_support_from_full_width_lines(&usable, &mut left, &mut right);
-        if !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y)) {
-            return PageColumnOrder::Row;
+        let lines = full_width_lines::full_width_lines(&usable);
+        full_width_lines::drop_support(&lines, &usable, &mut left, &mut right);
+        if !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y))
+            && !full_width_lines::blocks_stand_side_by_side(&lines, &usable)
+        {
+            return PageColumnOrder::FullWidthLines;
         }
     }
     PageColumnOrder::Column
@@ -493,7 +498,7 @@ fn select_reading_order(
     use xberg_native_pdf::document::ReadingOrder;
 
     match select_page_column_order(spans, page_width, page_height) {
-        PageColumnOrder::Row => ReadingOrder::TopToBottom,
+        PageColumnOrder::Row | PageColumnOrder::FullWidthLines => ReadingOrder::TopToBottom,
         PageColumnOrder::Column | PageColumnOrder::FlankedMiddle => ReadingOrder::ColumnAware,
     }
 }
@@ -750,7 +755,10 @@ fn apply_xy_cut_if_column_aware(
     use xberg_native_pdf::pipeline::XYCutStrategy;
 
     let order = select_page_column_order(spans, page_width, page_height);
-    if order == PageColumnOrder::Row {
+    if order == PageColumnOrder::FullWidthLines {
+        full_width_lines::keep_lowered_marks_in_their_line(spans);
+    }
+    if matches!(order, PageColumnOrder::Row | PageColumnOrder::FullWidthLines) {
         return false;
     }
     // The gutter is what lets the XY-cut's heading-run pre-pass tell a heading

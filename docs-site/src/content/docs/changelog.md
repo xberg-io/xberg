@@ -800,7 +800,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
-- **pdf:** a page of one column whose lines hold many inline formulas is no longer read as two columns. Each sentence keeps its order around its formulas, where the end of a line could print in the middle of a sentence or before it (#5818).
+- **pdf:** a page of one column whose lines hold many inline formulas is no longer read as two columns. Each sentence keeps its order around its formulas, where the end of a line could print in the middle of a sentence or before it. An equals sign, a sum or a bracket in another size no longer ends the paragraph in the middle of its line (#5818).
 - **ocr:** a photo keeps the text that its second, enlarged read finds. In native builds with the `ocr` feature, a few marks misread from the background no longer discard that read when the first one found next to no words, so for example a photographed package or receipt returns its printed words instead of noise (#5204).
 - **pdf:** a page drawn for OCR keeps the characters that the font of the machine does not have. When a PDF names a font without embedding it, a character missing from the substitute font is drawn with the bundled DejaVu Sans; it used to be left blank, so OCR lost it without a warning. (#5998)
 - **pptx:** numeric chart value caches with no point records contribute no separators to slide text. Category slots and blank positions in populated series are preserved.

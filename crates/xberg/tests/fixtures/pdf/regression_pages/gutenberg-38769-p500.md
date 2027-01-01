@@ -28,11 +28,7 @@ $$
 
 1 1 3 π
 
-2. Determine which of ( e) and ( 2)<sup>2</sup> is the greater. [Take logarithms √ √
-
-2
-
-√
+2. Determine which of (<sub>2</sub>e) and ( 2)<sup>2</sup> is the greater. [Take logarithms √ √ √
 
 1 2
 

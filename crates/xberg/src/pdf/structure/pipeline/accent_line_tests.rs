@@ -173,3 +173,35 @@ fn should_not_split_lone_letter_from_formula_on_the_same_row() {
         "a lone letter on the formula's own row must not start a new paragraph"
     );
 }
+
+/// MathType sets an equals sign at 10pt and a bracket at 19pt in a 12pt line, a point off its baseline.
+#[test]
+fn should_keep_a_line_whole_around_signs_in_other_sizes() {
+    let sized = |segment: SegmentData, size: f32| SegmentData {
+        font_size: size,
+        height: size,
+        ..segment
+    };
+    let line = vec![
+        seg("the value", 108.0, 46.0, 375.1),
+        seg("\u{3c8}", 156.0, 8.0, 374.3),
+        sized(seg("=", 166.0, 5.5, 375.1), 9.98),
+        seg("\u{2211}", 193.0, 8.6, 373.8),
+        sized(seg("(", 203.0, 6.0, 374.4), 19.3),
+        seg("p and the rest", 210.0, 70.0, 374.3),
+    ];
+    assert_eq!(texts(&group(line)), ["the value \u{3c8} = \u{2211} ( p and the rest"]);
+}
+
+/// A heading in another size on the next line is no part of the line that ends on a sign.
+#[test]
+fn should_start_a_paragraph_at_a_new_line_after_a_sign() {
+    let mut heading = seg("Results of the test", 108.0, 130.0, 340.0);
+    heading.font_size = 16.0;
+    let line = vec![
+        seg("the value", 108.0, 46.0, 375.1),
+        seg("=", 156.0, 9.0, 375.1),
+        heading,
+    ];
+    assert_eq!(texts(&group(line)), ["the value =", "Results of the test"]);
+}

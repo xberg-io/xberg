@@ -1,92 +1,208 @@
-//! Find the lines that are set across the whole text width, so that their parts do not count as columns.
+//! Keep the lines that are set across the whole text width in one piece when a page is cut into columns.
 
-use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
 
-use super::{COLUMN_BRIDGE_FRACTION, MIN_COLUMN_GUTTER_PTS, ProseLine, content_bounds, group_spans_into_lines};
-use super::{is_unrotated, is_usable_span};
+use super::{COLUMN_BRIDGE_FRACTION, MIN_COLUMN_GUTTER_PTS, MIN_PROSE_LINES_PER_SIDE, ProseLine, content_bounds};
+use super::{group_spans_into_lines, is_unrotated, is_usable_span};
 
 /// Space between two pieces of one line, in the line's print size. A wider opening can be a column gutter.
 const MAX_LINE_PIECE_GAP_EM: f32 = 0.5;
-/// How far the center of a raised or lowered mark may lie outside the box of the text beside it.
-const MAX_MARK_OFFSET_EM: f32 = 0.2;
+/// How far the baselines of two pieces set at the line's size may differ.
+const MAX_BASELINE_DRIFT_EM: f32 = 0.15;
+/// How far a raised or lowered mark may stand off the baseline of its line.
+const MAX_MARK_SHIFT_EM: f32 = 0.55;
+/// A mark is set smaller than this share of the line's size.
+const MAX_MARK_SIZE_RATIO: f32 = 0.8;
+/// Space between a mark and the text it is set at.
+const MAX_MARK_GAP_EM: f32 = 0.15;
+/// How many spans back the text of a mark is searched. A line with formulas has a few dozen spans.
+const MAX_SPANS_BEFORE_MARK: usize = 64;
+/// Names of variables and functions in formulas are mostly shorter than this.
+const MIN_WORD_LETTERS: usize = 4;
 
-/// Drop the prose lines that are only the left or the right part of a full-width line.
+/// Drop the prose lines that start with a piece of a full-width line.
 ///
 /// Inline formulas cut a line into many short spans, so a single-column page shows prose on both sides
 /// of its midpoint. The spans that cross the midpoint are then a small share of all spans, because each
 /// formula adds a dozen. A line that runs unbroken over more than `COLUMN_BRIDGE_FRACTION` of the text
 /// width is wider than a column, so no part of it shows that a column stands there (#5818). ~keep
-pub(super) fn drop_support_from_full_width_lines(
-    usable: &[&TextSpan],
+pub(super) fn drop_support(
+    lines: &[Vec<usize>],
+    spans: &[&TextSpan],
     left: &mut Vec<ProseLine>,
     right: &mut Vec<ProseLine>,
 ) {
-    let areas = full_width_areas(usable);
-    let stands_alone = |line: &ProseLine| {
-        !areas.iter().any(|area| {
-            (area.y..area.y + area.height).contains(&line.y) && line.left < area.right() && line.right > area.left()
-        })
+    let stands_alone = |prose: &ProseLine| {
+        !lines
+            .iter()
+            .flatten()
+            .any(|&piece| spans[piece].reading_order_y() == prose.y && spans[piece].bbox.x == prose.left)
     };
     left.retain(stands_alone);
     right.retain(stands_alone);
 }
 
-/// The areas of the lines of two or more pieces that run unbroken over more than a column's width.
+/// Put each lowered mark that the rows leave behind a piece of the next line back behind the text it is set at.
 ///
-/// Each line is searched from the span that crosses the middle of the text. Two columns with a narrow
-/// gutter have no such span, so their lines are not taken for one line. ~keep
-fn full_width_areas(spans: &[&TextSpan]) -> Vec<Rect> {
-    let mut usable: Vec<&TextSpan> = spans
+/// Rows are read from the top down, so a tall sign of the next line, such as a root, can come before the
+/// denominator of a small fraction. The mark then reads as a part of the next line. ~keep
+pub(super) fn keep_lowered_marks_in_their_line(spans: &mut [TextSpan]) {
+    for index in 1..spans.len() {
+        let mark = &spans[index];
+        let follows_next_line = |span: &TextSpan| span.reading_order_y() < mark.reading_order_y();
+        if !is_usable_span(mark) || !is_unrotated(mark) || mark.wmode != 0 || !follows_next_line(&spans[index - 1]) {
+            continue;
+        }
+        let first = index.saturating_sub(MAX_SPANS_BEFORE_MARK);
+        let base = spans[first..index].iter().rposition(|span| {
+            let size = span.font_size;
+            let drop = span.reading_order_y() - mark.reading_order_y();
+            is_usable_span(span)
+                && is_unrotated(span)
+                && span.wmode == 0
+                && mark.font_size < size * MAX_MARK_SIZE_RATIO
+                && drop > 0.0
+                && drop <= size * MAX_MARK_SHIFT_EM
+                && (mark.bbox.x - span.bbox.right()).abs() <= size * MAX_MARK_GAP_EM
+        });
+        if let Some(base) = base {
+            spans[first + base + 1..=index].rotate_right(1);
+        }
+    }
+}
+
+/// Whether the text outside the full-width lines holds two blocks set side by side.
+///
+/// Two contact blocks at the foot of a flyer are too short in prose to count as columns, but their rows must
+/// not be read across. The blocks share `MIN_PROSE_LINES_PER_SIDE` rows with a clear gutter between them. ~keep
+pub(super) fn blocks_stand_side_by_side(lines: &[Vec<usize>], spans: &[&TextSpan]) -> bool {
+    let mut in_line = vec![false; spans.len()];
+    for &piece in lines.iter().flatten() {
+        in_line[piece] = true;
+    }
+    let rest: Vec<&TextSpan> = spans
         .iter()
-        .copied()
-        .filter(|span| is_usable_span(span) && is_unrotated(span) && span.wmode == 0)
+        .zip(in_line)
+        .filter(|(span, in_line)| !in_line && is_unrotated(span) && span.wmode == 0)
+        .map(|(span, _)| *span)
         .collect();
+    let gaps: Vec<Option<(f32, f32)>> = group_spans_into_lines(&rest)
+        .iter()
+        .map(|row| gutter_in_row(row))
+        .collect();
+    gaps.windows(MIN_PROSE_LINES_PER_SIDE).any(|rows| {
+        rows.iter()
+            .try_fold((f32::NEG_INFINITY, f32::INFINITY), |(start, end), gap| {
+                gap.map(|(left, right)| (start.max(left), end.min(right)))
+            })
+            .is_some_and(|(start, end)| end - start >= MIN_COLUMN_GUTTER_PTS)
+    })
+}
+
+/// The widest gap in `row` that has words on both sides, if it is as wide as a column gutter.
+fn gutter_in_row(row: &[&TextSpan]) -> Option<(f32, f32)> {
+    let mut end = f32::NEG_INFINITY;
+    let mut widest: Option<(f32, f32)> = None;
+    for (index, span) in row.iter().enumerate() {
+        let wider = widest.is_none_or(|(left, right)| span.bbox.x - end > right - left);
+        if span.bbox.x - end >= MIN_COLUMN_GUTTER_PTS && wider && has_word(&row[..index]) && has_word(&row[index..]) {
+            widest = Some((end, span.bbox.x));
+        }
+        end = end.max(span.bbox.right());
+    }
+    widest
+}
+
+fn has_word(spans: &[&TextSpan]) -> bool {
+    spans.iter().any(|span| {
+        span.text
+            .split(|character: char| !character.is_alphabetic())
+            .any(|word| word.chars().count() >= MIN_WORD_LETTERS)
+    })
+}
+
+/// The lines of two or more pieces that run unbroken over more than a column's width, as indices into `spans`.
+///
+/// Each line is searched from a span that crosses the middle of the text. Two columns with a narrow
+/// gutter have no such span, so their lines are not taken for one line. A span belongs to one line. ~keep
+pub(super) fn full_width_lines(spans: &[&TextSpan]) -> Vec<Vec<usize>> {
+    let mut by_y: Vec<usize> = (0..spans.len())
+        .filter(|&index| is_usable_span(spans[index]) && is_unrotated(spans[index]) && spans[index].wmode == 0)
+        .collect();
+    let usable: Vec<&TextSpan> = by_y.iter().map(|&index| spans[index]).collect();
     let Some((left, right)) = content_bounds(&usable) else {
         return Vec::new();
     };
     let (middle, min_width) = ((left + right) * 0.5, (right - left) * COLUMN_BRIDGE_FRACTION);
-    usable.sort_by(|first, second| center_y(first).total_cmp(&center_y(second)));
-    let crossing: Vec<&TextSpan> = usable
+    by_y.sort_by(|&first, &second| {
+        spans[first]
+            .reading_order_y()
+            .total_cmp(&spans[second].reading_order_y())
+    });
+
+    let mut taken = vec![false; spans.len()];
+    let mut lines = Vec::new();
+    for &seed in &by_y {
+        let span = spans[seed];
+        let crosses = span.bbox.x < middle && span.bbox.right() > middle;
+        // A bracket or a sign can be drawn off the baseline of its line; a word or a number stands on it. ~keep
+        if taken[seed] || !crosses || !span.text.chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        let run = unbroken_run(spans, &by_y, &taken, seed);
+        let start = run
+            .iter()
+            .map(|&piece| spans[piece].bbox.x)
+            .fold(f32::INFINITY, f32::min);
+        let end = run
+            .iter()
+            .map(|&piece| spans[piece].bbox.right())
+            .fold(f32::NEG_INFINITY, f32::max);
+        if run.len() > 1 && end - start > min_width {
+            for &piece in &run {
+                taken[piece] = true;
+            }
+            lines.push(run);
+        }
+    }
+    lines
+}
+
+/// The unbroken run of pieces on the baseline of `seed` that holds `seed`. `by_y` holds the indices of the
+/// page's spans in the order of their baselines. Raised and lowered marks fill the space between the pieces.
+fn unbroken_run(spans: &[&TextSpan], by_y: &[usize], taken: &[bool], seed: usize) -> Vec<usize> {
+    let (baseline, size) = (spans[seed].reading_order_y(), spans[seed].font_size);
+    let (drift, shift) = (size * MAX_BASELINE_DRIFT_EM, size * MAX_MARK_SHIFT_EM);
+    let low = by_y.partition_point(|&index| spans[index].reading_order_y() < baseline - shift);
+    let high = by_y.partition_point(|&index| spans[index].reading_order_y() <= baseline + shift);
+    let mut pieces: Vec<usize> = by_y[low..high]
         .iter()
         .copied()
-        .filter(|span| span.bbox.x < middle && span.bbox.right() > middle)
+        .filter(|&index| {
+            let span = spans[index];
+            let on_baseline = (span.reading_order_y() - baseline).abs() <= drift;
+            let is_mark = span.font_size < size * MAX_MARK_SIZE_RATIO;
+            // A tall bracket hangs below the baseline. It fills its place in the line and adds no other span. ~keep
+            let is_sign = !span.text.chars().any(char::is_alphanumeric);
+            !taken[index] && (on_baseline || is_mark || is_sign)
+        })
         .collect();
-    group_spans_into_lines(&crossing)
-        .iter()
-        .filter_map(|line| line.iter().max_by(|a, b| a.font_size.total_cmp(&b.font_size)))
-        .filter_map(|seed| unbroken_run(&usable, seed))
-        .filter(|area| area.width > min_width)
-        .collect()
-}
+    pieces.sort_by(|&first, &second| spans[first].bbox.x.total_cmp(&spans[second].bbox.x));
 
-fn center_y(span: &TextSpan) -> f32 {
-    span.bbox.y + span.bbox.height * 0.5
-}
-
-/// The area of the unbroken run of text that holds `seed`, if it has two or more pieces. `by_center` holds
-/// the page's spans in the order of their vertical centers. Raised and lowered marks fill the space between
-/// the pieces that stand on the line.
-fn unbroken_run(by_center: &[&TextSpan], seed: &TextSpan) -> Option<Rect> {
-    let reach = seed.font_size * MAX_MARK_OFFSET_EM;
-    let (low, high) = (seed.bbox.y - reach, seed.bbox.y + seed.bbox.height + reach);
-    let start = by_center.partition_point(|span| center_y(span) < low);
-    let end = by_center.partition_point(|span| center_y(span) <= high);
-    let mut pieces = by_center[start..end].to_vec();
-    pieces.sort_by(|first, second| first.bbox.x.total_cmp(&second.bbox.x));
-
-    let max_gap = (seed.font_size * MAX_LINE_PIECE_GAP_EM).min(MIN_COLUMN_GUTTER_PTS);
-    let mut run: Option<(Rect, usize)> = None;
+    let max_gap = (size * MAX_LINE_PIECE_GAP_EM).min(MIN_COLUMN_GUTTER_PTS);
+    let mut run = Vec::new();
+    let mut end = f32::NEG_INFINITY;
     for piece in pieces {
-        run = match run {
-            Some((area, count)) if piece.bbox.x - area.right() < max_gap => Some((area.union(&piece.bbox), count + 1)),
-            Some((area, count)) if area.right() >= seed.bbox.right() => {
-                return (count > 1).then_some(area);
+        if spans[piece].bbox.x - end >= max_gap {
+            if run.contains(&seed) {
+                break;
             }
-            _ => Some((piece.bbox, 1)),
-        };
+            run.clear();
+        }
+        end = end.max(spans[piece].bbox.right());
+        run.push(piece);
     }
-    run.filter(|(_, count)| *count > 1).map(|(area, _)| area)
+    run
 }
 
 #[cfg(test)]
@@ -95,7 +211,8 @@ mod tests {
     use xberg_native_pdf::layout::TextSpan;
 
     use super::super::select_reading_order;
-    use super::super::test_spans::span;
+    use super::super::test_spans::{span, texts};
+    use super::{full_width_lines, keep_lowered_marks_in_their_line};
 
     const SIZE: f32 = 12.0;
 
@@ -135,6 +252,73 @@ mod tests {
     fn full_width_lines_cut_by_formulas_are_not_two_columns() {
         let order = select_reading_order(&formula_lines(8), 612.0, 792.0);
         assert_eq!(order, ReadingOrder::TopToBottom);
+    }
+
+    /// The denominator of a small fraction stands below its line, and the root of the next line stands above its own.
+    #[test]
+    fn a_lowered_mark_comes_before_the_tall_sign_of_the_next_line() {
+        let mut spans = vec![
+            span("Determine which of (", 46.0, 303.0, 100.0, SIZE),
+            span("is the greater", 237.0, 303.0, 150.0, SIZE),
+            span("\u{221a}", 92.0, 297.3, 9.0, SIZE),
+            span("2", 147.0, 299.2, 4.0, 8.0),
+            span("and observe that", 9.0, 288.3, 80.0, SIZE),
+        ];
+        keep_lowered_marks_in_their_line(&mut spans);
+        assert_eq!(
+            texts(&spans),
+            [
+                "Determine which of (",
+                "2",
+                "is the greater",
+                "\u{221a}",
+                "and observe that"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tall_bracket_adds_no_word_of_the_next_line() {
+        let words = [
+            span("The text before the sum", 72.0, 700.0, 200.0, SIZE),
+            span("crosses the middle of it", 276.0, 700.0, 100.0, SIZE),
+            span("(", 378.0, 694.0, 6.0, 24.0),
+            span("after the bracket here", 385.0, 700.0, 155.0, SIZE),
+            span("The next line of the text", 72.0, 688.0, 200.0, SIZE),
+            span("is set below the bracket", 385.0, 688.0, 155.0, SIZE),
+        ];
+        assert_eq!(full_width_lines(&words.iter().collect::<Vec<_>>()), [vec![0, 1, 2, 3]]);
+    }
+
+    /// The pieces right of the middle are as wide as a line, but the piece that crosses the middle is not among them.
+    #[test]
+    fn a_run_without_the_piece_that_crosses_the_middle_is_no_line() {
+        let words = [
+            span("seed", 300.0, 700.0, 12.0, SIZE),
+            span("The text right of the middle", 330.0, 700.0, 400.0, SIZE),
+            span("runs on past the page", 732.0, 700.0, 200.0, SIZE),
+            span("The left block", -320.0, 680.0, 90.0, SIZE),
+        ];
+        assert!(full_width_lines(&words.iter().collect::<Vec<_>>()).is_empty());
+    }
+
+    #[test]
+    fn short_blocks_side_by_side_below_full_width_lines_stay_columns() {
+        let rows = [
+            ("Faculty contact", "Press contact"),
+            ("Professor Anna Example", "Doctor Bela Sample"),
+            ("Chair of the Department", "Deputy Registrar"),
+            ("anna@example.org", "bela@example.org"),
+        ];
+        let mut spans = formula_lines(8);
+        for (index, (left, right)) in rows.into_iter().enumerate() {
+            let y = 500.0 - index as f32 * 13.0;
+            spans.extend([
+                span(left, 72.0, y, 160.0, SIZE),
+                span(right, 420.0, y + 1.5, 115.0, SIZE),
+            ]);
+        }
+        assert_eq!(select_reading_order(&spans, 612.0, 792.0), ReadingOrder::ColumnAware);
     }
 
     #[test]
