@@ -524,16 +524,30 @@ fn should_take_back_the_spacing_of_a_glyph_that_stands_for_three_letters() {
     }
 }
 
-/// A raised string from an array does not show where the run below it ends.
+/// A raised string does not show where the run below it ends, shown by itself or from an array, and it
+/// keeps its own rise.
 #[test]
-fn should_keep_the_spacing_of_a_run_before_a_raised_array() {
-    for (rise, width) in [("1 Ts", 37.2), ("-1 Ts", 37.2), ("0 Ts", 33.6)] {
-        let run = "0 Tc (rive) Tj 0.36 Tc (rb) Tj";
-        let next = format!("{rise} 0 Tc [(ank)] TJ");
-        let [spans, _] = spans_at_the_end_of(run, 105.6, "10 0 0 10", &next);
-        let span = spans.iter().find(|span| span.text.starts_with("river b"));
-        let span = span.unwrap_or_else(|| panic!("{rise}: {spans:?}"));
-        let widths: f32 = span.char_widths[..7].iter().sum();
-        assert!((widths - width).abs() < 0.05, "{rise}: {span:?}");
+fn should_keep_the_spacing_of_a_run_before_a_raised_string() {
+    for (rise, width) in [(1.0, 37.2), (-1.0, 37.2), (0.0, 33.6)] {
+        for matrix in ["10 0 0 10", "7.6 0 0 10"] {
+            for show in ["(ank) Tj", "() Tj (ank) Tj", "[(ank)] TJ"] {
+                let rise_after_tm = format!("{rise} Ts 0 Tc {show}");
+                let run = "0 Tc (rive) Tj 0.36 Tc (rb) Tj";
+                let [after, _] = spans_at_the_end_of(run, 105.6, matrix, &rise_after_tm);
+                let [before, _] =
+                    spans_at_the_end_of(&format!("{run} {rise} Ts"), 105.6, matrix, &format!("0 Tc {show}"));
+                for spans in [after, before] {
+                    let context = format!("{rise} {matrix} {show}: {spans:?}");
+                    let span = spans.iter().find(|span| span.text.starts_with("river b"));
+                    let span = span.unwrap_or_else(|| panic!("{context}"));
+                    let widths: f32 = span.char_widths[..7].iter().sum();
+                    assert!((widths - width).abs() < 0.05, "{context}");
+                    if rise != 0.0 && show != "[(ank)] TJ" {
+                        let raised = spans.iter().find(|span| span.text == "ank");
+                        assert_eq!(raised.map(|span| span.text_rise), Some(rise), "{context}");
+                    }
+                }
+            }
+        }
     }
 }

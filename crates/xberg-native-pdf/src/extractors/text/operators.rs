@@ -730,6 +730,18 @@ impl<'doc> TextExtractor<'doc> {
                 // Per PDF Spec ISO 32000-1:2008, Section 9.4.4 NOTE 6:
                 // "text strings are as long as possible" ~keep
 
+                // A raised or lowered string does not show where the run ends, so it does not confirm that the
+                // last `Tm` took back a spacing: the run ends with that spacing in place (#6194). ~keep
+                let rise = text_rise_em(self.state_stack.current());
+                if !text.is_empty()
+                    && self
+                        .tj_span_buffer
+                        .as_ref()
+                        .is_some_and(|run| run.taken_back_tracking.is_some() && run.text_rise != rise)
+                {
+                    self.flush_tj_span_buffer()?;
+                }
+
                 // Text drawn in another fill colour joins the buffer and starts a style run:
                 // the span stays whole, so reading styles changes no span. ~keep
                 // A show of no text colours no character, so it starts no run. ~keep
