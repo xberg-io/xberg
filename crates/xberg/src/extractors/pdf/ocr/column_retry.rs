@@ -84,15 +84,22 @@ fn automatic_in_frame(read: &OcrPageRead, frame: (u32, u32)) -> bool {
 fn automatic_read_config(config: &OcrConfig, baseline: &ExtractedDocument) -> OcrConfig {
     let mut config = config.clone();
     config.tesseract_config.get_or_insert_default().psm = Some(3);
-    if correction(baseline) != 0 {
+    if correction(baseline).is_some_and(|degrees| degrees != 0) {
         config.auto_rotate = Some(true);
     }
     config
 }
 
 /// The turn the backend applied to the raster before reading it, which its boxes are still in.
-fn correction(read: &ExtractedDocument) -> u16 {
-    document::selected_backend_correction_degrees(read).unwrap_or(0)
+fn correction(read: &ExtractedDocument) -> Option<u16> {
+    use crate::ocr_receipt::OcrBackendRotation::{Unmapped, Unrecorded, Unturned};
+
+    match read.ocr_read_receipt.map(|receipt| receipt.backend_rotation) {
+        Some(Unmapped) => None,
+        Some(Unturned) => Some(0),
+        Some(Unrecorded) | None => Some(document::resolved_ocr_correction_degrees(&read.metadata).unwrap_or(0)),
+        Some(rotation) => rotation.correction_degrees(),
+    }
 }
 
 fn selected_read_psm(read: &ExtractedDocument) -> Option<i32> {
@@ -203,6 +210,7 @@ fn eligible_frame(
 ) -> Option<(u32, u32)> {
     if !crate::plugins::registry::uses_stock_tesseract_profile(plugins, backend)
         || selected_read_psm(baseline) != Some(11)
+        || correction(baseline).is_none()
         || !supported(baseline)
     {
         return None;

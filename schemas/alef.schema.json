@@ -1569,6 +1569,38 @@
       ],
       "type": "object"
     },
+    "CoreCancellationConfig": {
+      "additionalProperties": false,
+      "description": "Routes exported async functions to a core entry point that takes per-call options, so that a\nhost that cancels a call also signals the core's token.\n\nThe generated Python, Node and C FFI bindings (and the hosts built on the FFI) create one token\nfor each call and cancel it when the call's future is dropped before it returns.\n\n```toml\n[crates.core_cancellation]\ntoken = \"my_crate::CancellationToken\"\noptions = \"my_crate::CallOptions\"\n\n[crates.core_cancellation.functions]\nprocess = \"my_crate::process_with_options\"\n```",
+      "properties": {
+        "attach": {
+          "default": "with_cancel",
+          "description": "Method of the options type that takes the token by value and returns the options.",
+          "type": "string"
+        },
+        "functions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Exported async function name to the Rust path of its per-call entry point, which takes the\nsame parameters followed by `&options`.",
+          "type": "object"
+        },
+        "options": {
+          "description": "Rust path of the per-call options type. It implements `Default`.",
+          "type": "string"
+        },
+        "token": {
+          "description": "Rust path of the token type. It implements `Default` and `Clone` and has `cancel(&self)`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "options",
+        "functions"
+      ],
+      "type": "object"
+    },
     "CsharpDtoStyle": {
       "enum": [
         "record"
@@ -3199,6 +3231,17 @@
             "null"
           ]
         },
+        "stable_exports": {
+          "default": null,
+          "description": "The C functions consumers may rely on, by symbol name. When set, every other export the\ngenerator writes is declared with `{PREFIX}_INTERNAL` in the header, and generation fails\nif a listed function does not exist. The macro expands to nothing unless the including\nprogram defines it first.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "target_dep_overrides": {
           "default": [],
           "description": "Per-target overrides for the core-crate dependency emitted into the\ngenerated FFI Cargo.toml. Used when some `cfg(...)` target requires a\nreduced feature set (e.g. the `x86_64-linux-android` emulator cannot\nlink ONNX Runtime, so sample_core ships an `android-target` feature\nflag that drops every ORT-dependent extractor). ~keep\n\nWhen this list is non-empty the scaffold emits\n`[target.'cfg(not(<any-cfg>))'.dependencies]` for the default branch\nplus one `[target.'cfg(<cfg>)'.dependencies]` block per override,\ninstead of the unconditional `[dependencies]` block.",
@@ -3597,6 +3640,19 @@
         "shares_native_runtime": {
           "default": false,
           "description": "Affirms every configured capsule wrapper uses the exact native runtime instance ~keep\nand ownership contract that produced its pointer. ~keep",
+          "type": "boolean"
+        },
+        "wrapper_test_skips": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Types or fields the wrapper tests must not check, keyed `Type` or `Type.Field` with the\nreason as the value. Every entry is reported as a skipped test, and an entry naming no\ngenerated type or field fails generation.",
+          "type": "object"
+        },
+        "wrapper_tests": {
+          "default": false,
+          "description": "Generate Go tests for the binding's own wrappers: field round trips (also through the\nnative library), enum conversions, opaque-handle lifecycle and trait-bridge callbacks.\n\nThe generated files carry the `alef_wrapper_tests` build tag, so they cost consumers nothing.\nRun them with `go test -tags alef_wrapper_tests ./...`. Defaults to `false`.",
           "type": "boolean"
         }
       },
@@ -5026,6 +5082,14 @@
           },
           "type": "array"
         },
+        "changelog": {
+          "default": null,
+          "description": "URL of the changelog, linked from registry metadata (RubyGems `changelog_uri`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "description": {
           "default": null,
           "type": [
@@ -5074,6 +5138,14 @@
             "string",
             "null"
           ]
+        },
+        "notice_files": {
+          "default": [],
+          "description": "Workspace-root-relative notice files bundled into every generated package and\npublished artifact, in addition to the root `LICENSE*`, `NOTICE*`,\n`ATTRIBUTIONS.md` and `THIRD_PARTY_LICENSES*` files (for example the notices of\ncode compiled into the binaries). Each file is copied under its own file name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "repository": {
           "default": null,
@@ -5187,7 +5259,7 @@
         },
         "cargo_crate_name": {
           "default": null,
-          "description": "Cargo crate name for the PHP binding (e.g. `\"parser-core-core-php\"`).\nUsed to derive the shared library filename in the e2e test runner.\nWhen absent, the lib name is derived from `extension_name` by appending `_php`.",
+          "description": "Cargo crate name for the PHP binding (e.g. `\"parser-core-php\"`).\nThe scaffold writes it as the package name, and the shared library is named after it.\nWhen absent, it is `<core_crate_dir>-php`.",
           "type": [
             "string",
             "null"
@@ -5688,6 +5760,13 @@
           "description": "Per-dependency version overrides for the manifests alef regenerates for this\nlanguage. Keys are ecosystem-qualified (`cargo:pyo3`, `pypi:pyrefly`, `maven:junit`,\n`hex:credo`, `gem:rspec`, `cran:rextendr`) and are listed, with the literal each one\ndefaults to, by `alef::core::managed_versions`. An unknown key is rejected outright\nrather than ignored: silently dropping an override is the exact failure this table\nexists to prevent.",
           "type": "object"
         },
+        "editable_profile": {
+          "description": "Cargo profile for editable installs, emitted as `editable-profile` under\n`[tool.maturin]` in the scaffold-generated `pyproject.toml`, e.g. `\"dev\"`.\nWheel and sdist builds keep the `release` profile. Unset by default, so editable\ninstalls use `release` too.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "exclude_functions": {
           "default": [],
           "description": "Functions to exclude from Python binding generation.",
@@ -5762,6 +5841,13 @@
         "pip_name": {
           "default": null,
           "description": "PyPI package name (e.g. `\"sample-markdown\"`). Used as the `[project] name` in\n`pyproject.toml` and to derive the `python-packages` list for maturin.\nDefaults to the crate name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "readme": {
+          "description": "README of the Python distribution, emitted as `[project] readme` in the scaffolded\n`pyproject.toml`, so the wheel carries it as its long description. The path is relative to\nthe Python package directory, which holds that manifest. Alef does not create or change the\nfile. Unset by default.",
           "type": [
             "string",
             "null"
@@ -6046,6 +6132,18 @@
             "$ref": "#/$defs/ComponentConfig"
           },
           "type": "array"
+        },
+        "core_cancellation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoreCancellationConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The core's own per-call cancellation token, signalled when a host cancels a call."
         },
         "core_import": {
           "default": null,
@@ -7139,6 +7237,14 @@
             "null"
           ]
         },
+        "publish": {
+          "default": null,
+          "description": "Set to `false` to write `publish = false` into every generated binding crate's\n`Cargo.toml`, so `cargo publish` cannot upload a binding crate by mistake.\nAbsent or `true` leaves the key out.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "repository": {
           "type": [
             "string",
@@ -7245,7 +7351,7 @@
         },
         "skip_languages": {
           "default": [],
-          "description": "Language backends that should NOT generate a service API for this entry.\nValues must match canonical language names (`\"python\"`, `\"node\"`, etc.).",
+          "description": "Languages that get no host wrapper files for this service (`App.java`, `Service.php`,\n`service.ts` and the like). The native glue is still generated.\nValues must match canonical language names (`\"python\"`, `\"node\"`, etc.).",
           "items": {
             "type": "string"
           },
@@ -7591,7 +7697,7 @@
         },
         "lenient_serde_types": {
           "default": [],
-          "description": "Types whose Swift DTO is generated without `serde(deny_unknown_fields)`: it ignores unknown\nkeys instead of rejecting them. For strict types whose fields use custom input codecs\n(`deserialize_with`, `with`) that the strict Swift decoder cannot mirror. Each entry must name\na type with `deny_unknown_fields`.",
+          "description": "Types and enums whose Swift decoder is generated without `serde(deny_unknown_fields)`: it ignores unknown\nkeys instead of rejecting them. For strict types whose fields use custom input codecs\n(`deserialize_with`, `with`) that the strict Swift decoder cannot mirror. Each entry must name\na type or enum with `deny_unknown_fields`. The `*FromJson` helper of a listed type, and of a type that\nholds one, runs the Rust deserializer first, so it rejects what Rust rejects; decoding with `JSONDecoder`\ndirectly stays lenient.",
           "items": {
             "type": "string"
           },
@@ -7820,6 +7926,17 @@
           ],
           "description": "Command to run e2e tests for this language."
         },
+        "e2e_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StringOrVec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Command(s) running the e2e suite instrumented against the binding package, used by\n`alef test --e2e --coverage`. Writes `target/coverage/<crate>/<language>.lcov`, or for Go\n`target/coverage/<crate>/go-*.coverprofile`. Not needed for Go, which has a built-in\ncommand, or for C#, Java, Python and Ruby, whose `e2e` commands alef instruments."
+        },
         "e2e_precondition": {
           "description": "Shell command that must exit 0 for the `e2e` phase to run; skip with warning on failure.\nScopes the e2e tooling check separately from `precondition`, which is written for\n`command`/`before` and is often unrelated to what `e2e` needs (e.g. a linter required by\n`command` but not by the e2e suite). When unset, `e2e` runs without a precondition gate\nrather than inheriting `precondition` -- see `check_e2e_precondition` in\n`cli::pipeline::commands::test` for the rationale.",
           "type": [
@@ -7930,7 +8047,7 @@
         },
         "exclude_languages": {
           "default": [],
-          "description": "Language backends that should NOT generate this trait bridge.\n\nA target answers to its language name and, where they differ, to its backend's own\nname: `[\"python\"]` and `[\"pyo3\"]` are the same exclusion, as are `node`/`napi`,\n`ruby`/`magnus`, `elixir`/`rustler`, `r`/`extendr` and `c`/`ffi`. When a target is\nlisted here, the bridge struct and everything that references it — the wrapper\nfunctions, the options setter, the registration surface — are omitted from that\ntarget's output.\n\nFor PHP, use `\"php:callbacks\"` to retain the public interface/class and configured\nregister, unregister, and clear symbols while disabling host callback execution.\nRegistration then returns a deterministic unsupported error, while unregister and clear\ncontinue to call the Rust host. This preserves an existing PHP plugin API without\nretaining request-bound Zend values behind `Send + Sync` Rust trait objects. No other\nlanguage supports this suffix. It uses this existing string list so adding the mode does\nnot break Rust callers that construct `TraitBridgeConfig` exhaustively.\n\nAn entry whose language/backend portion names neither a language nor a backend is rejected\nat config resolution rather than silently excluding nothing.",
+          "description": "Language backends that should NOT generate this trait bridge.\n\nA target answers to its language name and, where they differ, to its backend's own\nname: `[\"python\"]` and `[\"pyo3\"]` are the same exclusion, as are `node`/`napi`,\n`ruby`/`magnus`, `elixir`/`rustler`, `r`/`extendr` and `c`/`ffi`. When a target is\nlisted here, the bridge struct and everything that references it — the wrapper\nfunctions, the options setter, the registration surface — are omitted from that\ntarget's output.\n\nPHP runs a bridge's callbacks on the request thread that registered the object, unless\nPHP is excluded here. Use `\"php:callbacks\"` to retain the public interface/class and\nconfigured register, unregister, and clear symbols without running PHP callbacks:\nregistration returns a deterministic unsupported error, while unregister and clear\ncontinue to call the Rust host. No other\nlanguage supports this suffix. It uses this existing string list so adding the mode does\nnot break Rust callers that construct `TraitBridgeConfig` exhaustively.\n\nAn entry whose language/backend portion names neither a language nor a backend is rejected\nat config resolution rather than silently excluding nothing.",
           "items": {
             "type": "string"
           },
@@ -8812,7 +8929,7 @@
             "type": "boolean"
           },
           "default": {},
-          "description": "Per-target build opt-out toggles, shared across all crates.\n\nKeys are canonical target families — `linux_x64`, `linux_arm64`,\n`linux_x64_musl`, `linux_arm64_musl`, `mac_intel`, `mac_arm`,\n`windows_x64`, `windows_arm64` (see\n[`crate::publish::platform::CANONICAL_TARGET_KEYS`]). Setting a key to\n`false` drops every matching target triple from every language's\ngenerated target list (napi platforms, elixir nif targets, C# RIDs,\nruby cross-platforms, dart native RIDs). The toggles only filter: they\ncannot add a target the generated default lists omit, so `mac_intel = true`\ndoes not restore Intel macOS, which the defaults no longer contain. Name\nsuch a target in an explicit per-language platform list instead. Absent\nkeys leave the default lists unchanged. A per-crate `[[crates]] targets`\ntable overrides individual keys.",
+          "description": "Per-target build opt-out toggles, shared across all crates.\n\nKeys are canonical target families — `linux_x64`, `linux_arm64`,\n`linux_x64_musl`, `linux_arm64_musl`, `mac_arm`, `windows_x64`,\n`windows_arm64` (see\n[`crate::publish::platform::CANONICAL_TARGET_KEYS`]). Setting a key to\n`false` drops every matching target triple from every language's\ngenerated target list (napi platforms, elixir nif targets, C# RIDs,\nruby cross-platforms, dart native RIDs). The toggles only filter: they\ncannot add a target the generated default lists omit. Intel macOS is not\nsupported: `mac_intel = true` is an error and `mac_intel = false` has no\neffect. Absent keys leave the default lists unchanged. A per-crate\n`[[crates]] targets` table overrides individual keys.",
           "type": "object"
         },
         "test": {
@@ -8951,7 +9068,7 @@
       "type": "object"
     }
   },
-  "$id": "https://github.com/xberg-io/alef/releases/download/v1.2.0/alef.schema.json",
+  "$id": "https://github.com/xberg-io/alef/releases/download/v1.6.0/alef.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "JSON Schema for the JSON representation of alef.toml.",
@@ -9086,6 +9203,6 @@
   ],
   "title": "Alef configuration",
   "type": "object",
-  "version": "1.2.0",
-  "x-alef-version": "1.2.0"
+  "version": "1.6.0",
+  "x-alef-version": "1.6.0"
 }

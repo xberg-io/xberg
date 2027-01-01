@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 125804478; // alef:dart-schema-salt original=-782147959
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -822184172; // alef:dart-schema-salt original=-782147959
 
 // Section: executor
 
@@ -1137,7 +1137,7 @@ fn wire__crate__append_polygon_annotation_impl(
             };
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_pdf = <Vec<u8>>::sse_decode(&mut deserializer);
-            let api_page_index = <i64>::sse_decode(&mut deserializer);
+            let api_page_index = <u64>::sse_decode(&mut deserializer);
             let api_annotation = <crate::PolygonAnnotationInput>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
@@ -4093,7 +4093,7 @@ fn wire__crate__create_embedding_backend_dart_impl_impl(
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_plugin_name = <String>::sse_decode(&mut deserializer);
             let api_plugin_version = <String>::sse_decode(&mut deserializer);
-            let api_dimensions = decode_DartFn_Inputs__Output_i_64_AnyhowException(
+            let api_dimensions = decode_DartFn_Inputs__Output_u_64_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
             let api_embed = decode_DartFn_Inputs_list_String_Output_list_list_prim_f_64_strict_AnyhowException(
@@ -11457,7 +11457,7 @@ fn wire__crate__create_tokenizer_backend_dart_impl_impl(
             let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_plugin_name = <String>::sse_decode(&mut deserializer);
             let api_plugin_version = <String>::sse_decode(&mut deserializer);
-            let api_count_tokens = decode_DartFn_Inputs_String_Output_i_64_AnyhowException(
+            let api_count_tokens = decode_DartFn_Inputs_String_Output_u_64_AnyhowException(
                 <flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer),
             );
             deserializer.end();
@@ -13824,11 +13824,11 @@ const _: fn() = || {
     }
     {
         let BibtexMetadata = None::<crate::BibtexMetadata>.unwrap();
-        let _: i64 = BibtexMetadata.entry_count;
+        let _: u64 = BibtexMetadata.entry_count;
         let _: Vec<String> = BibtexMetadata.citation_keys;
         let _: Vec<String> = BibtexMetadata.authors;
         let _: Option<crate::YearRange> = BibtexMetadata.year_range;
-        let _: Option<std::collections::HashMap<String, i64>> = BibtexMetadata.entry_types;
+        let _: Option<std::collections::HashMap<String, u64>> = BibtexMetadata.entry_types;
     }
     {
         let BoundingBox = None::<crate::BoundingBox>.unwrap();
@@ -13863,7 +13863,7 @@ const _: fn() = || {
     }
     {
         let CacheStats = None::<crate::CacheStats>.unwrap();
-        let _: i64 = CacheStats.total_files;
+        let _: u64 = CacheStats.total_files;
         let _: f64 = CacheStats.total_size_mb;
         let _: f64 = CacheStats.available_space_mb;
         let _: f64 = CacheStats.oldest_file_age_days;
@@ -13875,12 +13875,12 @@ const _: fn() = || {
         let _: Option<String> = CaptioningConfig.prompt;
         let _: i64 = CaptioningConfig.min_image_area;
         let _: crate::CaptionAltTextMode = CaptioningConfig.alt_text;
-        let _: Option<i64> = CaptioningConfig.max_images;
+        let _: Option<u64> = CaptioningConfig.max_images;
     }
     {
         let CellChange = None::<crate::CellChange>.unwrap();
-        let _: i64 = CellChange.row;
-        let _: i64 = CellChange.col;
+        let _: u64 = CellChange.row;
+        let _: u64 = CellChange.col;
         let _: String = CellChange.from;
         let _: String = CellChange.to;
     }
@@ -13898,8 +13898,8 @@ const _: fn() = || {
         let _: Option<String> = ChunkClassificationConfig.prompt_template;
         let _: Vec<crate::ChunkClassificationDefinition> = ChunkClassificationConfig.definitions;
         let _: crate::LlmConfig = ChunkClassificationConfig.llm;
-        let _: i64 = ChunkClassificationConfig.batch_size;
-        let _: i64 = ChunkClassificationConfig.max_concurrency;
+        let _: u64 = ChunkClassificationConfig.batch_size;
+        let _: u64 = ChunkClassificationConfig.max_concurrency;
     }
     {
         let ChunkClassificationDefinition = None::<crate::ChunkClassificationDefinition>.unwrap();
@@ -13908,11 +13908,11 @@ const _: fn() = || {
     }
     {
         let ChunkMetadata = None::<crate::ChunkMetadata>.unwrap();
-        let _: i64 = ChunkMetadata.byte_start;
-        let _: i64 = ChunkMetadata.byte_end;
-        let _: Option<i64> = ChunkMetadata.token_count;
-        let _: i64 = ChunkMetadata.chunk_index;
-        let _: i64 = ChunkMetadata.total_chunks;
+        let _: u64 = ChunkMetadata.byte_start;
+        let _: u64 = ChunkMetadata.byte_end;
+        let _: Option<u64> = ChunkMetadata.token_count;
+        let _: u64 = ChunkMetadata.chunk_index;
+        let _: u64 = ChunkMetadata.total_chunks;
         let _: Option<i64> = ChunkMetadata.first_page;
         let _: Option<i64> = ChunkMetadata.last_page;
         let _: Option<crate::HeadingContext> = ChunkMetadata.heading_context;
@@ -13931,8 +13931,8 @@ const _: fn() = || {
     }
     {
         let ChunkingConfig = None::<crate::ChunkingConfig>.unwrap();
-        let _: i64 = ChunkingConfig.max_size;
-        let _: i64 = ChunkingConfig.overlap;
+        let _: u64 = ChunkingConfig.max_size;
+        let _: u64 = ChunkingConfig.overlap;
         let _: bool = ChunkingConfig.trim;
         let _: crate::ChunkerType = ChunkingConfig.chunker_type;
         let _: Option<crate::EmbeddingConfig> = ChunkingConfig.embedding;
@@ -13952,7 +13952,7 @@ const _: fn() = || {
     }
     {
         let CitationMetadata = None::<crate::CitationMetadata>.unwrap();
-        let _: i64 = CitationMetadata.citation_count;
+        let _: u64 = CitationMetadata.citation_count;
         let _: Option<String> = CitationMetadata.format;
         let _: Vec<String> = CitationMetadata.authors;
         let _: Option<crate::YearRange> = CitationMetadata.year_range;
@@ -13969,15 +13969,15 @@ const _: fn() = || {
         let _: String = CodeChunkInfo.text;
         let _: Vec<String> = CodeChunkInfo.context_path;
         let _: Vec<String> = CodeChunkInfo.node_types;
-        let _: i64 = CodeChunkInfo.byte_start;
-        let _: i64 = CodeChunkInfo.byte_end;
+        let _: u64 = CodeChunkInfo.byte_start;
+        let _: u64 = CodeChunkInfo.byte_end;
     }
     {
         let CodeDataAttribute = None::<crate::CodeDataAttribute>.unwrap();
         let _: String = CodeDataAttribute.name;
         let _: String = CodeDataAttribute.value;
-        let _: i64 = CodeDataAttribute.byte_start;
-        let _: i64 = CodeDataAttribute.byte_end;
+        let _: u64 = CodeDataAttribute.byte_start;
+        let _: u64 = CodeDataAttribute.byte_end;
     }
     {
         let CodeDataNode = None::<crate::CodeDataNode>.unwrap();
@@ -13986,8 +13986,8 @@ const _: fn() = || {
         let _: Option<String> = CodeDataNode.value;
         let _: Vec<crate::CodeDataAttribute> = CodeDataNode.attributes;
         let _: Vec<crate::CodeDataNode> = CodeDataNode.children;
-        let _: i64 = CodeDataNode.byte_start;
-        let _: i64 = CodeDataNode.byte_end;
+        let _: u64 = CodeDataNode.byte_start;
+        let _: u64 = CodeDataNode.byte_end;
     }
     {
         let CodeMetadata = None::<crate::CodeMetadata>.unwrap();
@@ -13996,8 +13996,8 @@ const _: fn() = || {
     }
     {
         let ConcurrencyConfig = None::<crate::ConcurrencyConfig>.unwrap();
-        let _: Option<i64> = ConcurrencyConfig.max_threads;
-        let _: Option<i64> = ConcurrencyConfig.max_concurrent_ocr;
+        let _: Option<u64> = ConcurrencyConfig.max_threads;
+        let _: Option<u64> = ConcurrencyConfig.max_concurrent_ocr;
     }
     match None::<crate::ConfidenceSemantics>.unwrap() {
         crate::ConfidenceSemantics::Legibility { scale_max } => {
@@ -14016,14 +14016,14 @@ const _: fn() = || {
         let _: Vec<String> = ContentConfig.preserve_tags;
         let _: Vec<String> = ContentConfig.exclude_selectors;
         let _: bool = ContentConfig.skip_images;
-        let _: Option<i64> = ContentConfig.max_depth;
+        let _: Option<u64> = ContentConfig.max_depth;
         let _: bool = ContentConfig.wrap;
-        let _: i64 = ContentConfig.wrap_width;
+        let _: u64 = ContentConfig.wrap_width;
         let _: bool = ContentConfig.include_document_structure;
         let _: bool = ContentConfig.extract_metadata;
         let _: bool = ContentConfig.strip_newlines;
         let _: String = ContentConfig.bullets;
-        let _: i64 = ContentConfig.list_indent_width;
+        let _: u64 = ContentConfig.list_indent_width;
         let _: String = ContentConfig.strong_em_symbol;
         let _: bool = ContentConfig.compact_tables;
         let _: Vec<String> = ContentConfig.keep_inline_images_in;
@@ -14052,7 +14052,7 @@ const _: fn() = || {
         let ConversionOptions = None::<crate::ConversionOptions>.unwrap();
         let _: crate::HeadingStyle = ConversionOptions.heading_style;
         let _: crate::ListIndentType = ConversionOptions.list_indent_type;
-        let _: i64 = ConversionOptions.list_indent_width;
+        let _: u64 = ConversionOptions.list_indent_width;
         let _: String = ConversionOptions.bullets;
         let _: String = ConversionOptions.strong_em_symbol;
         let _: bool = ConversionOptions.escape_asterisks;
@@ -14071,7 +14071,7 @@ const _: fn() = || {
         let _: crate::WhitespaceMode = ConversionOptions.whitespace_mode;
         let _: bool = ConversionOptions.strip_newlines;
         let _: bool = ConversionOptions.wrap;
-        let _: i64 = ConversionOptions.wrap_width;
+        let _: u64 = ConversionOptions.wrap_width;
         let _: bool = ConversionOptions.convert_as_inline;
         let _: String = ConversionOptions.sub_symbol;
         let _: String = ConversionOptions.sup_symbol;
@@ -14095,7 +14095,7 @@ const _: fn() = || {
         let _: Option<u64> = ConversionOptions.max_input_size;
         let _: bool = ConversionOptions.capture_svg;
         let _: bool = ConversionOptions.infer_dimensions;
-        let _: Option<i64> = ConversionOptions.max_depth;
+        let _: Option<u64> = ConversionOptions.max_depth;
         let _: Vec<String> = ConversionOptions.exclude_selectors;
         let _: Option<Vec<String>> = ConversionOptions.data_as_elements;
         let _: crate::TierStrategy = ConversionOptions.tier_strategy;
@@ -14123,10 +14123,10 @@ const _: fn() = || {
     }
     {
         let CrawlConfig = None::<crate::CrawlConfig>.unwrap();
-        let _: Option<i64> = CrawlConfig.max_depth;
-        let _: Option<i64> = CrawlConfig.max_pages;
-        let _: Option<i64> = CrawlConfig.max_links_per_page;
-        let _: Option<i64> = CrawlConfig.max_concurrent;
+        let _: Option<u64> = CrawlConfig.max_depth;
+        let _: Option<u64> = CrawlConfig.max_pages;
+        let _: Option<u64> = CrawlConfig.max_links_per_page;
+        let _: Option<u64> = CrawlConfig.max_concurrent;
         let _: crate::CrawlStrategyKind = CrawlConfig.crawl_strategy;
         let _: Option<crate::ContentFilterKind> = CrawlConfig.content_filter;
         let _: Option<String> = CrawlConfig.bm25_query;
@@ -14146,22 +14146,22 @@ const _: fn() = || {
         let _: std::collections::HashMap<String, String> = CrawlConfig.custom_headers;
         let _: i64 = CrawlConfig.request_timeout;
         let _: Option<u64> = CrawlConfig.rate_limit_ms;
-        let _: i64 = CrawlConfig.max_redirects;
-        let _: i64 = CrawlConfig.retry_count;
+        let _: u64 = CrawlConfig.max_redirects;
+        let _: u64 = CrawlConfig.retry_count;
         let _: Vec<i64> = CrawlConfig.retry_codes;
         let _: u64 = CrawlConfig.retry_initial_delay_ms;
         let _: u64 = CrawlConfig.retry_max_delay_ms;
         let _: f64 = CrawlConfig.rate_limit_jitter_ratio;
         let _: bool = CrawlConfig.cookies_enabled;
         let _: Option<crate::AuthConfig> = CrawlConfig.auth;
-        let _: Option<i64> = CrawlConfig.max_body_size;
+        let _: Option<u64> = CrawlConfig.max_body_size;
         let _: Vec<String> = CrawlConfig.remove_tags;
         let _: crate::ContentConfig = CrawlConfig.content;
-        let _: Option<i64> = CrawlConfig.map_limit;
+        let _: Option<u64> = CrawlConfig.map_limit;
         let _: Option<String> = CrawlConfig.map_search;
         let _: bool = CrawlConfig.download_assets;
         let _: Vec<crate::AssetCategory> = CrawlConfig.asset_types;
-        let _: Option<i64> = CrawlConfig.max_asset_size;
+        let _: Option<u64> = CrawlConfig.max_asset_size;
         let _: crate::BrowserConfig = CrawlConfig.browser;
         let _: Option<crate::ProxyConfig> = CrawlConfig.proxy;
         let _: Vec<String> = CrawlConfig.user_agents;
@@ -14169,7 +14169,7 @@ const _: fn() = || {
         let _: bool = CrawlConfig.follow_document_urls;
         let _: Option<i64> = CrawlConfig.document_url_depth;
         let _: bool = CrawlConfig.download_documents;
-        let _: Option<i64> = CrawlConfig.document_max_size;
+        let _: Option<u64> = CrawlConfig.document_max_size;
         let _: Vec<String> = CrawlConfig.document_mime_types;
         let _: Option<String> = CrawlConfig.document_output_dir;
         let _: Option<crate::DocumentContentEncoding> = CrawlConfig.document_content_encoding;
@@ -14235,8 +14235,8 @@ const _: fn() = || {
     }
     {
         let DbfMetadata = None::<crate::DbfMetadata>.unwrap();
-        let _: i64 = DbfMetadata.record_count;
-        let _: i64 = DbfMetadata.field_count;
+        let _: u64 = DbfMetadata.record_count;
+        let _: u64 = DbfMetadata.field_count;
         let _: Vec<crate::DbfFieldInfo> = DbfMetadata.fields;
     }
     {
@@ -14263,10 +14263,10 @@ const _: fn() = || {
     }
     {
         let DiffHunk = None::<crate::DiffHunk>.unwrap();
-        let _: i64 = DiffHunk.from_line;
-        let _: i64 = DiffHunk.from_count;
-        let _: i64 = DiffHunk.to_line;
-        let _: i64 = DiffHunk.to_count;
+        let _: u64 = DiffHunk.from_line;
+        let _: u64 = DiffHunk.from_count;
+        let _: u64 = DiffHunk.to_line;
+        let _: u64 = DiffHunk.to_count;
         let _: Vec<crate::DiffLine> = DiffHunk.lines;
     }
     match None::<crate::DiffLine>.unwrap() {
@@ -14284,7 +14284,7 @@ const _: fn() = || {
         let DiffOptions = None::<crate::DiffOptions>.unwrap();
         let _: bool = DiffOptions.include_metadata;
         let _: bool = DiffOptions.include_embedded;
-        let _: Option<i64> = DiffOptions.max_content_chars;
+        let _: Option<u64> = DiffOptions.max_content_chars;
     }
     {
         let DoctorCheck = None::<crate::DoctorCheck>.unwrap();
@@ -14305,9 +14305,9 @@ const _: fn() = || {
     }
     {
         let DocumentCounts = None::<crate::DocumentCounts>.unwrap();
-        let _: i64 = DocumentCounts.pages;
-        let _: i64 = DocumentCounts.tables;
-        let _: i64 = DocumentCounts.images;
+        let _: u64 = DocumentCounts.pages;
+        let _: u64 = DocumentCounts.tables;
+        let _: u64 = DocumentCounts.images;
     }
     {
         let DocumentNode = None::<crate::DocumentNode>.unwrap();
@@ -14399,7 +14399,7 @@ const _: fn() = || {
         let _: Option<i64> = ElementMetadata.page_number;
         let _: Option<String> = ElementMetadata.filename;
         let _: Option<crate::BoundingBox> = ElementMetadata.coordinates;
-        let _: Option<i64> = ElementMetadata.element_index;
+        let _: Option<u64> = ElementMetadata.element_index;
         let _: std::collections::HashMap<String, String> = ElementMetadata.additional;
     }
     {
@@ -14407,7 +14407,7 @@ const _: fn() = || {
         let _: Option<String> = EmailAttachment.name;
         let _: Option<String> = EmailAttachment.filename;
         let _: Option<String> = EmailAttachment.mime_type;
-        let _: Option<i64> = EmailAttachment.size;
+        let _: Option<u64> = EmailAttachment.size;
         let _: bool = EmailAttachment.is_image;
         let _: Option<Vec<u8>> = EmailAttachment.data;
     }
@@ -14455,20 +14455,20 @@ const _: fn() = || {
         let EmbeddedFile = None::<crate::EmbeddedFile>.unwrap();
         let _: String = EmbeddedFile.name;
         let _: Vec<u8> = EmbeddedFile.data;
-        let _: i64 = EmbeddedFile.compressed_size;
+        let _: u64 = EmbeddedFile.compressed_size;
         let _: Option<String> = EmbeddedFile.mime_type;
     }
     {
         let EmbeddingConfig = None::<crate::EmbeddingConfig>.unwrap();
         let _: crate::EmbeddingModelType = EmbeddingConfig.model;
         let _: bool = EmbeddingConfig.normalize;
-        let _: i64 = EmbeddingConfig.batch_size;
+        let _: u64 = EmbeddingConfig.batch_size;
         let _: bool = EmbeddingConfig.show_download_progress;
         let _: Option<String> = EmbeddingConfig.cache_dir;
         let _: Option<crate::AccelerationConfig> = EmbeddingConfig.acceleration;
         let _: u64 = EmbeddingConfig.embed_timeout_secs;
-        let _: Option<i64> = EmbeddingConfig.max_sequence_length;
-        let _: Option<i64> = EmbeddingConfig.dimensions;
+        let _: Option<u64> = EmbeddingConfig.max_sequence_length;
+        let _: Option<u64> = EmbeddingConfig.dimensions;
     }
     match None::<crate::EmbeddingModelType>.unwrap() {
         crate::EmbeddingModelType::Preset { name } => {
@@ -14483,7 +14483,7 @@ const _: fn() = || {
             additional_files,
         } => {
             let _: String = model_id;
-            let _: i64 = dimensions;
+            let _: u64 = dimensions;
             let _: Option<String> = model_file;
             let _: Option<String> = revision;
             let _: Option<String> = pooling;
@@ -14537,9 +14537,9 @@ const _: fn() = || {
         let ExcelSheet = None::<crate::ExcelSheet>.unwrap();
         let _: String = ExcelSheet.name;
         let _: String = ExcelSheet.markdown;
-        let _: i64 = ExcelSheet.row_count;
-        let _: i64 = ExcelSheet.col_count;
-        let _: i64 = ExcelSheet.cell_count;
+        let _: u64 = ExcelSheet.row_count;
+        let _: u64 = ExcelSheet.col_count;
+        let _: u64 = ExcelSheet.cell_count;
         let _: Option<Vec<Vec<String>>> = ExcelSheet.table_cells;
     }
     {
@@ -14665,7 +14665,7 @@ const _: fn() = || {
         let _: Option<crate::ConversionOptions> = ExtractionConfig.html_options;
         let _: Option<crate::HtmlOutputConfig> = ExtractionConfig.html_output;
         let _: u64 = ExtractionConfig.extraction_timeout_secs;
-        let _: Option<i64> = ExtractionConfig.max_concurrent_extractions;
+        let _: Option<u64> = ExtractionConfig.max_concurrent_extractions;
         let _: crate::ResultFormat = ExtractionConfig.result_format;
         let _: Option<crate::SecurityLimits> = ExtractionConfig.security_limits;
         let _: Option<u64> = ExtractionConfig.max_embedded_file_bytes;
@@ -14686,7 +14686,7 @@ const _: fn() = || {
         let _: Option<crate::CsvConfig> = ExtractionConfig.csv;
         let _: Option<crate::GeoJsonExtractionConfig> = ExtractionConfig.geojson;
         let _: crate::UrlExtractionConfig = ExtractionConfig.url;
-        let _: i64 = ExtractionConfig.max_archive_depth;
+        let _: u64 = ExtractionConfig.max_archive_depth;
         let _: Option<crate::TreeSitterConfig> = ExtractionConfig.tree_sitter;
         let _: Option<crate::StructuredExtractionConfig> = ExtractionConfig.structured_extraction;
         let _: Option<crate::NerConfig> = ExtractionConfig.ner;
@@ -14712,7 +14712,7 @@ const _: fn() = || {
     }
     {
         let ExtractionErrorItem = None::<crate::ExtractionErrorItem>.unwrap();
-        let _: i64 = ExtractionErrorItem.index;
+        let _: u64 = ExtractionErrorItem.index;
         let _: i64 = ExtractionErrorItem.code;
         let _: crate::ExtractionErrorType = ExtractionErrorItem.error_type;
         let _: String = ExtractionErrorItem.source;
@@ -14724,17 +14724,17 @@ const _: fn() = || {
         let _: Vec<crate::ExtractionErrorItem> = ExtractionResult.errors;
         let _: crate::ExtractionSummary = ExtractionResult.summary;
         let _: Vec<String> = ExtractionResult.crawl_final_urls;
-        let _: i64 = ExtractionResult.crawl_redirect_count;
+        let _: u64 = ExtractionResult.crawl_redirect_count;
         let _: Vec<String> = ExtractionResult.crawl_unique_normalized_urls;
     }
     {
         let ExtractionSummary = None::<crate::ExtractionSummary>.unwrap();
-        let _: i64 = ExtractionSummary.inputs;
-        let _: i64 = ExtractionSummary.results;
-        let _: i64 = ExtractionSummary.errors;
-        let _: i64 = ExtractionSummary.remote_urls;
-        let _: i64 = ExtractionSummary.pages_crawled;
-        let _: i64 = ExtractionSummary.documents_downloaded;
+        let _: u64 = ExtractionSummary.inputs;
+        let _: u64 = ExtractionSummary.results;
+        let _: u64 = ExtractionSummary.errors;
+        let _: u64 = ExtractionSummary.remote_urls;
+        let _: u64 = ExtractionSummary.pages_crawled;
+        let _: u64 = ExtractionSummary.documents_downloaded;
     }
     {
         let FictionBookMetadata = None::<crate::FictionBookMetadata>.unwrap();
@@ -14793,7 +14793,7 @@ const _: fn() = || {
     {
         let FootnoteAnchor = None::<crate::FootnoteAnchor>.unwrap();
         let _: String = FootnoteAnchor.label;
-        let _: i64 = FootnoteAnchor.offset;
+        let _: u64 = FootnoteAnchor.offset;
     }
     {
         let FootnoteConfig = None::<crate::FootnoteConfig>.unwrap();
@@ -14803,7 +14803,7 @@ const _: fn() = || {
         let FootnoteDefinition = None::<crate::FootnoteDefinition>.unwrap();
         let _: String = FootnoteDefinition.label;
         let _: String = FootnoteDefinition.content;
-        let _: i64 = FootnoteDefinition.offset;
+        let _: u64 = FootnoteDefinition.offset;
     }
     match None::<crate::FormatMetadata>.unwrap() {
         crate::FormatMetadata::Pdf { field0 } => {
@@ -15033,7 +15033,7 @@ const _: fn() = || {
     {
         let HierarchyConfig = None::<crate::HierarchyConfig>.unwrap();
         let _: bool = HierarchyConfig.enabled;
-        let _: i64 = HierarchyConfig.k_clusters;
+        let _: u64 = HierarchyConfig.k_clusters;
         let _: bool = HierarchyConfig.include_bbox;
     }
     match None::<crate::HostMatcher>.unwrap() {
@@ -15210,13 +15210,13 @@ const _: fn() = || {
         let _: String = Keyword.text;
         let _: f64 = Keyword.score;
         let _: crate::KeywordAlgorithm = Keyword.algorithm;
-        let _: Option<Vec<i64>> = Keyword.positions;
+        let _: Option<Vec<u64>> = Keyword.positions;
     }
     {
         let KeywordConfig = None::<crate::KeywordConfig>.unwrap();
         let _: crate::KeywordAlgorithm = KeywordConfig.algorithm;
-        let _: i64 = KeywordConfig.max_keywords;
-        let _: i64 = KeywordConfig.max_input_bytes;
+        let _: u64 = KeywordConfig.max_keywords;
+        let _: u64 = KeywordConfig.max_input_bytes;
         let _: f64 = KeywordConfig.min_score;
         let _: crate::NgramRange = KeywordConfig.ngram_range;
         let _: Option<String> = KeywordConfig.language;
@@ -15240,9 +15240,9 @@ const _: fn() = || {
     {
         let LateInteractionConfig = None::<crate::LateInteractionConfig>.unwrap();
         let _: crate::LateInteractionModelType = LateInteractionConfig.model;
-        let _: i64 = LateInteractionConfig.batch_size;
-        let _: i64 = LateInteractionConfig.max_length;
-        let _: i64 = LateInteractionConfig.query_max_length;
+        let _: u64 = LateInteractionConfig.batch_size;
+        let _: u64 = LateInteractionConfig.max_length;
+        let _: u64 = LateInteractionConfig.query_max_length;
         let _: bool = LateInteractionConfig.show_download_progress;
         let _: Option<String> = LateInteractionConfig.cache_dir;
         let _: Option<crate::AccelerationConfig> = LateInteractionConfig.acceleration;
@@ -15250,7 +15250,7 @@ const _: fn() = || {
     }
     {
         let LateInteractionMatch = None::<crate::LateInteractionMatch>.unwrap();
-        let _: i64 = LateInteractionMatch.index;
+        let _: u64 = LateInteractionMatch.index;
         let _: f64 = LateInteractionMatch.score;
     }
     match None::<crate::LateInteractionModelType>.unwrap() {
@@ -15280,9 +15280,9 @@ const _: fn() = || {
         let _: String = LateInteractionPreset.model_repo;
         let _: String = LateInteractionPreset.model_file;
         let _: Vec<String> = LateInteractionPreset.additional_files;
-        let _: i64 = LateInteractionPreset.max_length;
-        let _: i64 = LateInteractionPreset.query_max_length;
-        let _: i64 = LateInteractionPreset.dim;
+        let _: u64 = LateInteractionPreset.max_length;
+        let _: u64 = LateInteractionPreset.query_max_length;
+        let _: u64 = LateInteractionPreset.dim;
         let _: String = LateInteractionPreset.description;
     }
     {
@@ -15331,7 +15331,7 @@ const _: fn() = || {
     }
     {
         let LlmCacheConfig = None::<crate::LlmCacheConfig>.unwrap();
-        let _: Option<i64> = LlmCacheConfig.max_entries;
+        let _: Option<u64> = LlmCacheConfig.max_entries;
         let _: Option<u64> = LlmCacheConfig.ttl_seconds;
         let _: Option<String> = LlmCacheConfig.backend;
         let _: Option<std::collections::HashMap<String, String>> = LlmCacheConfig.backend_config;
@@ -15364,8 +15364,8 @@ const _: fn() = || {
         let _: Option<u64> = LlmConfig.health_check_secs;
         let _: Option<crate::BedrockConfig> = LlmConfig.bedrock;
         let _: Option<crate::CredentialProviderConfig> = LlmConfig.credential_provider;
-        let _: Option<i64> = LlmConfig.max_concurrency;
-        let _: Option<i64> = LlmConfig.max_response_bytes;
+        let _: Option<u64> = LlmConfig.max_concurrency;
+        let _: Option<u64> = LlmConfig.max_response_bytes;
     }
     {
         let LlmProviderConfig = None::<crate::LlmProviderConfig>.unwrap();
@@ -15481,8 +15481,8 @@ const _: fn() = || {
     }
     {
         let NgramRange = None::<crate::NgramRange>.unwrap();
-        let _: i64 = NgramRange.min;
-        let _: i64 = NgramRange.max;
+        let _: u64 = NgramRange.min;
+        let _: u64 = NgramRange.max;
     }
     match None::<crate::NodeContent>.unwrap() {
         crate::NodeContent::Title { text } => {
@@ -15603,7 +15603,7 @@ const _: fn() = || {
         let _: Option<crate::OcrPipelineConfig> = OcrConfig.pipeline;
         let _: Option<bool> = OcrConfig.auto_rotate;
         let _: crate::VlmFallbackPolicy = OcrConfig.vlm_fallback;
-        let _: Option<i64> = OcrConfig.vlm_escalation_max_pages;
+        let _: Option<u64> = OcrConfig.vlm_escalation_max_pages;
         let _: Option<crate::LlmConfig> = OcrConfig.vlm_config;
         let _: Option<String> = OcrConfig.vlm_prompt;
         let _: Option<crate::AccelerationConfig> = OcrConfig.acceleration;
@@ -15696,26 +15696,26 @@ const _: fn() = || {
     }
     {
         let OcrQualityThresholds = None::<crate::OcrQualityThresholds>.unwrap();
-        let _: i64 = OcrQualityThresholds.min_total_non_whitespace;
+        let _: u64 = OcrQualityThresholds.min_total_non_whitespace;
         let _: f64 = OcrQualityThresholds.min_non_whitespace_per_page;
-        let _: i64 = OcrQualityThresholds.min_meaningful_word_len;
-        let _: i64 = OcrQualityThresholds.min_meaningful_words;
+        let _: u64 = OcrQualityThresholds.min_meaningful_word_len;
+        let _: u64 = OcrQualityThresholds.min_meaningful_words;
         let _: f64 = OcrQualityThresholds.min_alnum_ratio;
-        let _: i64 = OcrQualityThresholds.min_garbage_chars;
+        let _: u64 = OcrQualityThresholds.min_garbage_chars;
         let _: f64 = OcrQualityThresholds.max_fragmented_word_ratio;
         let _: f64 = OcrQualityThresholds.critical_fragmented_word_ratio;
         let _: f64 = OcrQualityThresholds.max_ocr_output_fragmented_word_ratio;
         let _: f64 = OcrQualityThresholds.min_ocr_mean_confidence;
-        let _: i64 = OcrQualityThresholds.min_words_for_ocr_output_check;
+        let _: u64 = OcrQualityThresholds.min_words_for_ocr_output_check;
         let _: f64 = OcrQualityThresholds.max_ocr_output_dict_invalid_word_ratio;
         let _: bool = OcrQualityThresholds.discard_suspected_ocr_noise;
         let _: bool = OcrQualityThresholds.prune_symbol_noise_lines;
         let _: f64 = OcrQualityThresholds.min_avg_word_length;
-        let _: i64 = OcrQualityThresholds.min_words_for_avg_length_check;
+        let _: u64 = OcrQualityThresholds.min_words_for_avg_length_check;
         let _: f64 = OcrQualityThresholds.min_consecutive_repeat_ratio;
-        let _: i64 = OcrQualityThresholds.min_words_for_repeat_check;
-        let _: i64 = OcrQualityThresholds.substantive_min_chars;
-        let _: i64 = OcrQualityThresholds.non_text_min_chars;
+        let _: u64 = OcrQualityThresholds.min_words_for_repeat_check;
+        let _: u64 = OcrQualityThresholds.substantive_min_chars;
+        let _: u64 = OcrQualityThresholds.non_text_min_chars;
         let _: f64 = OcrQualityThresholds.alnum_ws_ratio_threshold;
         let _: f64 = OcrQualityThresholds.pipeline_min_quality;
         let _: f64 = OcrQualityThresholds.min_undecodable_ratio;
@@ -15799,8 +15799,8 @@ const _: fn() = || {
     }
     {
         let PageBoundary = None::<crate::PageBoundary>.unwrap();
-        let _: i64 = PageBoundary.byte_start;
-        let _: i64 = PageBoundary.byte_end;
+        let _: u64 = PageBoundary.byte_start;
+        let _: u64 = PageBoundary.byte_end;
         let _: i64 = PageBoundary.page_number;
     }
     {
@@ -15813,7 +15813,7 @@ const _: fn() = || {
         let _: Option<String> = PageClassificationConfig.prompt_template;
         let _: Vec<String> = PageClassificationConfig.labels;
         let _: bool = PageClassificationConfig.multi_label;
-        let _: Option<i64> = PageClassificationConfig.max_pages;
+        let _: Option<u64> = PageClassificationConfig.max_pages;
         let _: crate::LlmConfig = PageClassificationConfig.llm;
     }
     {
@@ -15916,8 +15916,8 @@ const _: fn() = || {
     }
     {
         let PatternMatch = None::<crate::PatternMatch>.unwrap();
-        let _: i64 = PatternMatch.start;
-        let _: i64 = PatternMatch.end;
+        let _: u64 = PatternMatch.start;
+        let _: u64 = PatternMatch.end;
         let _: crate::PiiCategory = PatternMatch.category;
         let _: String = PatternMatch.text;
         let _: Option<String> = PatternMatch.country;
@@ -16025,8 +16025,8 @@ const _: fn() = || {
     }
     {
         let PixelDimensions = None::<crate::PixelDimensions>.unwrap();
-        let _: i64 = PixelDimensions.width;
-        let _: i64 = PixelDimensions.height;
+        let _: u64 = PixelDimensions.width;
+        let _: u64 = PixelDimensions.height;
     }
     {
         let PlanRegion = None::<crate::PlanRegion>.unwrap();
@@ -16040,7 +16040,7 @@ const _: fn() = || {
         let _: bool = PlanRegionConfig.enabled;
         let _: f64 = PlanRegionConfig.snap_tolerance;
         let _: f64 = PlanRegionConfig.gap_tolerance;
-        let _: i64 = PlanRegionConfig.max_segments;
+        let _: u64 = PlanRegionConfig.max_segments;
     }
     {
         let Point2D = None::<crate::Point2D>.unwrap();
@@ -16058,7 +16058,7 @@ const _: fn() = || {
     }
     {
         let PolygonAnnotationPlacement = None::<crate::PolygonAnnotationPlacement>.unwrap();
-        let _: i64 = PolygonAnnotationPlacement.page_index;
+        let _: u64 = PolygonAnnotationPlacement.page_index;
         let _: crate::PolygonAnnotationInput = PolygonAnnotationPlacement.annotation;
     }
     {
@@ -16118,7 +16118,7 @@ const _: fn() = || {
     }
     {
         let PstMetadata = None::<crate::PstMetadata>.unwrap();
-        let _: i64 = PstMetadata.message_count;
+        let _: u64 = PstMetadata.message_count;
     }
     {
         let QrBoundingBox = None::<crate::QrBoundingBox>.unwrap();
@@ -16135,8 +16135,8 @@ const _: fn() = || {
     }
     {
         let RakeParams = None::<crate::RakeParams>.unwrap();
-        let _: i64 = RakeParams.min_word_length;
-        let _: i64 = RakeParams.max_words_per_phrase;
+        let _: u64 = RakeParams.min_word_length;
+        let _: u64 = RakeParams.max_words_per_phrase;
     }
     {
         let RecognizedTable = None::<crate::RecognizedTable>.unwrap();
@@ -16194,15 +16194,15 @@ const _: fn() = || {
     }
     {
         let RerankedDocument = None::<crate::RerankedDocument>.unwrap();
-        let _: i64 = RerankedDocument.index;
+        let _: u64 = RerankedDocument.index;
         let _: f64 = RerankedDocument.score;
         let _: String = RerankedDocument.document;
     }
     {
         let RerankerConfig = None::<crate::RerankerConfig>.unwrap();
         let _: crate::RerankerModelType = RerankerConfig.model;
-        let _: Option<i64> = RerankerConfig.top_k;
-        let _: i64 = RerankerConfig.batch_size;
+        let _: Option<u64> = RerankerConfig.top_k;
+        let _: u64 = RerankerConfig.batch_size;
         let _: bool = RerankerConfig.show_download_progress;
         let _: Option<String> = RerankerConfig.cache_dir;
         let _: Option<crate::AccelerationConfig> = RerankerConfig.acceleration;
@@ -16236,21 +16236,21 @@ const _: fn() = || {
     }
     match None::<crate::RevisionAnchor>.unwrap() {
         crate::RevisionAnchor::Paragraph { index } => {
-            let _: i64 = index;
+            let _: u64 = index;
         }
         crate::RevisionAnchor::TableCell { row, col, table_index } => {
-            let _: i64 = row;
-            let _: i64 = col;
-            let _: i64 = table_index;
+            let _: u64 = row;
+            let _: u64 = col;
+            let _: u64 = table_index;
         }
         crate::RevisionAnchor::Page { index } => {
-            let _: i64 = index;
+            let _: u64 = index;
         }
         crate::RevisionAnchor::Slide { index } => {
-            let _: i64 = index;
+            let _: u64 = index;
         }
         crate::RevisionAnchor::Sheet { index, name } => {
-            let _: i64 = index;
+            let _: u64 = index;
             let _: Option<String> = name;
         }
     }
@@ -16262,30 +16262,30 @@ const _: fn() = || {
     }
     {
         let SecurityLimits = None::<crate::SecurityLimits>.unwrap();
-        let _: i64 = SecurityLimits.max_archive_size;
-        let _: i64 = SecurityLimits.max_compression_ratio;
-        let _: i64 = SecurityLimits.max_files_in_archive;
-        let _: i64 = SecurityLimits.max_nesting_depth;
-        let _: i64 = SecurityLimits.max_entity_length;
-        let _: i64 = SecurityLimits.max_content_size;
-        let _: i64 = SecurityLimits.max_iterations;
-        let _: i64 = SecurityLimits.max_xml_depth;
-        let _: i64 = SecurityLimits.max_table_cells;
-        let _: Option<i64> = SecurityLimits.max_pages;
-        let _: i64 = SecurityLimits.max_html_elements;
+        let _: u64 = SecurityLimits.max_archive_size;
+        let _: u64 = SecurityLimits.max_compression_ratio;
+        let _: u64 = SecurityLimits.max_files_in_archive;
+        let _: u64 = SecurityLimits.max_nesting_depth;
+        let _: u64 = SecurityLimits.max_entity_length;
+        let _: u64 = SecurityLimits.max_content_size;
+        let _: u64 = SecurityLimits.max_iterations;
+        let _: u64 = SecurityLimits.max_xml_depth;
+        let _: u64 = SecurityLimits.max_table_cells;
+        let _: Option<u64> = SecurityLimits.max_pages;
+        let _: u64 = SecurityLimits.max_html_elements;
     }
     {
         let ServerConfig = None::<crate::ServerConfig>.unwrap();
         let _: String = ServerConfig.host;
         let _: i64 = ServerConfig.port;
         let _: Vec<String> = ServerConfig.cors_origins;
-        let _: i64 = ServerConfig.max_request_body_bytes;
-        let _: i64 = ServerConfig.max_multipart_field_bytes;
+        let _: u64 = ServerConfig.max_request_body_bytes;
+        let _: u64 = ServerConfig.max_multipart_field_bytes;
         let _: u64 = ServerConfig.job_timeout_secs;
-        let _: Option<Vec<i64>> = ServerConfig.__alef_carried_max_concurrent_requests;
+        let _: Option<Vec<u64>> = ServerConfig.__alef_carried_max_concurrent_requests;
         let _: Option<u64> = ServerConfig.__alef_carried_request_timeout_secs;
-        let _: Option<i64> = ServerConfig.__alef_carried_max_inputs_per_request;
-        let _: Option<i64> = ServerConfig.__alef_carried_max_queued_job_bytes;
+        let _: Option<u64> = ServerConfig.__alef_carried_max_inputs_per_request;
+        let _: Option<u64> = ServerConfig.__alef_carried_max_queued_job_bytes;
         let _: Option<Vec<String>> = ServerConfig.__alef_carried_warm;
         let _: Option<bool> = ServerConfig.__alef_carried_allow_local_uri_inputs;
         let _: Option<bool> = ServerConfig.__alef_carried_allow_unauthenticated;
@@ -16368,8 +16368,8 @@ const _: fn() = || {
     {
         let SparseEmbeddingConfig = None::<crate::SparseEmbeddingConfig>.unwrap();
         let _: crate::SparseEmbeddingModelType = SparseEmbeddingConfig.model;
-        let _: i64 = SparseEmbeddingConfig.batch_size;
-        let _: i64 = SparseEmbeddingConfig.max_length;
+        let _: u64 = SparseEmbeddingConfig.batch_size;
+        let _: u64 = SparseEmbeddingConfig.max_length;
         let _: bool = SparseEmbeddingConfig.show_download_progress;
         let _: Option<String> = SparseEmbeddingConfig.cache_dir;
         let _: Option<crate::AccelerationConfig> = SparseEmbeddingConfig.acceleration;
@@ -16402,7 +16402,7 @@ const _: fn() = || {
         let _: String = SparseEmbeddingPreset.model_repo;
         let _: String = SparseEmbeddingPreset.model_file;
         let _: Vec<String> = SparseEmbeddingPreset.additional_files;
-        let _: i64 = SparseEmbeddingPreset.max_length;
+        let _: u64 = SparseEmbeddingPreset.max_length;
         let _: String = SparseEmbeddingPreset.description;
     }
     {
@@ -16428,7 +16428,7 @@ const _: fn() = || {
         let _: String = StructuredDataResult.content;
         let _: String = StructuredDataResult.format;
         let _: std::collections::HashMap<String, String> = StructuredDataResult.metadata;
-        let _: i64 = StructuredDataResult.text_field_count;
+        let _: u64 = StructuredDataResult.text_field_count;
         let _: Option<String> = StructuredDataResult.value;
     }
     {
@@ -16483,7 +16483,7 @@ const _: fn() = || {
     }
     {
         let TableDiff = None::<crate::TableDiff>.unwrap();
-        let _: i64 = TableDiff.from_index;
+        let _: u64 = TableDiff.from_index;
         let _: Vec<crate::CellChange> = TableDiff.cell_changes;
     }
     {
@@ -16558,7 +16558,7 @@ const _: fn() = || {
         let _: String = TranslationConfig.target_lang;
         let _: Option<String> = TranslationConfig.source_lang;
         let _: bool = TranslationConfig.preserve_markup;
-        let _: i64 = TranslationConfig.max_segment_chars;
+        let _: u64 = TranslationConfig.max_segment_chars;
         let _: crate::LlmConfig = TranslationConfig.llm;
     }
     {
@@ -16579,7 +16579,7 @@ const _: fn() = || {
         let _: bool = TreeSitterProcessConfig.symbols;
         let _: bool = TreeSitterProcessConfig.diagnostics;
         let _: bool = TreeSitterProcessConfig.data_extraction;
-        let _: Option<i64> = TreeSitterProcessConfig.chunk_max_size;
+        let _: Option<u64> = TreeSitterProcessConfig.chunk_max_size;
         let _: crate::CodeContentMode = TreeSitterProcessConfig.content_mode;
     }
     {
@@ -16760,7 +16760,7 @@ const _: fn() = || {
     }
     {
         let YakeParams = None::<crate::YakeParams>.unwrap();
-        let _: i64 = YakeParams.window_size;
+        let _: u64 = YakeParams.window_size;
     }
     {
         let YearRange = None::<crate::YearRange>.unwrap();
@@ -16797,19 +16797,19 @@ fn decode_DartFn_Inputs_String_Output_bool_AnyhowException(
 
     move |arg0: String| flutter_rust_bridge::for_generated::convert_into_dart_fn_future(body(dart_opaque.clone(), arg0))
 }
-fn decode_DartFn_Inputs_String_Output_i_64_AnyhowException(
+fn decode_DartFn_Inputs_String_Output_u_64_AnyhowException(
     dart_opaque: flutter_rust_bridge::DartOpaque,
-) -> impl Fn(String) -> flutter_rust_bridge::DartFnFuture<i64> {
+) -> impl Fn(String) -> flutter_rust_bridge::DartFnFuture<u64> {
     use flutter_rust_bridge::IntoDart;
 
-    async fn body(dart_opaque: flutter_rust_bridge::DartOpaque, arg0: String) -> i64 {
+    async fn body(dart_opaque: flutter_rust_bridge::DartOpaque, arg0: String) -> u64 {
         let args = vec![arg0.into_into_dart().into_dart()];
         let message = FLUTTER_RUST_BRIDGE_HANDLER.dart_fn_invoke(dart_opaque, args).await;
 
         let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
         let action = deserializer.cursor.read_u8().unwrap();
         let ans = match action {
-            0 => std::result::Result::Ok(<i64>::sse_decode(&mut deserializer)),
+            0 => std::result::Result::Ok(<u64>::sse_decode(&mut deserializer)),
             1 => std::result::Result::Err(<flutter_rust_bridge::for_generated::anyhow::Error>::sse_decode(
                 &mut deserializer,
             )),
@@ -17095,6 +17095,31 @@ fn decode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
         let action = deserializer.cursor.read_u8().unwrap();
         let ans = match action {
             0 => std::result::Result::Ok(<crate::RendererCapabilities>::sse_decode(&mut deserializer)),
+            1 => std::result::Result::Err(<flutter_rust_bridge::for_generated::anyhow::Error>::sse_decode(
+                &mut deserializer,
+            )),
+            _ => unreachable!(),
+        };
+        deserializer.end();
+        let ans = ans.expect("Dart throws exception but Rust side assume it is not failable");
+        ans
+    }
+
+    move || flutter_rust_bridge::for_generated::convert_into_dart_fn_future(body(dart_opaque.clone()))
+}
+fn decode_DartFn_Inputs__Output_u_64_AnyhowException(
+    dart_opaque: flutter_rust_bridge::DartOpaque,
+) -> impl Fn() -> flutter_rust_bridge::DartFnFuture<u64> {
+    use flutter_rust_bridge::IntoDart;
+
+    async fn body(dart_opaque: flutter_rust_bridge::DartOpaque) -> u64 {
+        let args = vec![];
+        let message = FLUTTER_RUST_BRIDGE_HANDLER.dart_fn_invoke(dart_opaque, args).await;
+
+        let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+        let action = deserializer.cursor.read_u8().unwrap();
+        let ans = match action {
+            0 => std::result::Result::Ok(<u64>::sse_decode(&mut deserializer)),
             1 => std::result::Result::Err(<flutter_rust_bridge::for_generated::anyhow::Error>::sse_decode(
                 &mut deserializer,
             )),
@@ -17621,14 +17646,6 @@ impl SseDecode for std::collections::HashMap<String, f64> {
     }
 }
 
-impl SseDecode for std::collections::HashMap<String, i64> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <Vec<(String, i64)>>::sse_decode(deserializer);
-        return inner.into_iter().collect();
-    }
-}
-
 impl SseDecode for std::collections::HashMap<String, u64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -18051,11 +18068,11 @@ impl SseDecode for crate::BedrockConfig {
 impl SseDecode for crate::BibtexMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_entryCount = <i64>::sse_decode(deserializer);
+        let mut var_entryCount = <u64>::sse_decode(deserializer);
         let mut var_citationKeys = <Vec<String>>::sse_decode(deserializer);
         let mut var_authors = <Vec<String>>::sse_decode(deserializer);
         let mut var_yearRange = <Option<crate::YearRange>>::sse_decode(deserializer);
-        let mut var_entryTypes = <Option<std::collections::HashMap<String, i64>>>::sse_decode(deserializer);
+        let mut var_entryTypes = <Option<std::collections::HashMap<String, u64>>>::sse_decode(deserializer);
         return crate::BibtexMetadata {
             entry_count: var_entryCount,
             citation_keys: var_citationKeys,
@@ -18196,7 +18213,7 @@ impl SseDecode for crate::BrowserWait {
 impl SseDecode for crate::CacheStats {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_totalFiles = <i64>::sse_decode(deserializer);
+        let mut var_totalFiles = <u64>::sse_decode(deserializer);
         let mut var_totalSizeMb = <f64>::sse_decode(deserializer);
         let mut var_availableSpaceMb = <f64>::sse_decode(deserializer);
         let mut var_oldestFileAgeDays = <f64>::sse_decode(deserializer);
@@ -18287,7 +18304,7 @@ impl SseDecode for crate::CaptioningConfig {
         let mut var_prompt = <Option<String>>::sse_decode(deserializer);
         let mut var_minImageArea = <i64>::sse_decode(deserializer);
         let mut var_altText = <crate::CaptionAltTextMode>::sse_decode(deserializer);
-        let mut var_maxImages = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxImages = <Option<u64>>::sse_decode(deserializer);
         return crate::CaptioningConfig {
             llm: var_llm,
             prompt: var_prompt,
@@ -18301,8 +18318,8 @@ impl SseDecode for crate::CaptioningConfig {
 impl SseDecode for crate::CellChange {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_row = <i64>::sse_decode(deserializer);
-        let mut var_col = <i64>::sse_decode(deserializer);
+        let mut var_row = <u64>::sse_decode(deserializer);
+        let mut var_col = <u64>::sse_decode(deserializer);
         let mut var_from = <String>::sse_decode(deserializer);
         let mut var_to = <String>::sse_decode(deserializer);
         return crate::CellChange {
@@ -18340,8 +18357,8 @@ impl SseDecode for crate::ChunkClassificationConfig {
         let mut var_promptTemplate = <Option<String>>::sse_decode(deserializer);
         let mut var_definitions = <Vec<crate::ChunkClassificationDefinition>>::sse_decode(deserializer);
         let mut var_llm = <crate::LlmConfig>::sse_decode(deserializer);
-        let mut var_batchSize = <i64>::sse_decode(deserializer);
-        let mut var_maxConcurrency = <i64>::sse_decode(deserializer);
+        let mut var_batchSize = <u64>::sse_decode(deserializer);
+        let mut var_maxConcurrency = <u64>::sse_decode(deserializer);
         return crate::ChunkClassificationConfig {
             prompt_template: var_promptTemplate,
             definitions: var_definitions,
@@ -18367,11 +18384,11 @@ impl SseDecode for crate::ChunkClassificationDefinition {
 impl SseDecode for crate::ChunkMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_byteStart = <i64>::sse_decode(deserializer);
-        let mut var_byteEnd = <i64>::sse_decode(deserializer);
-        let mut var_tokenCount = <Option<i64>>::sse_decode(deserializer);
-        let mut var_chunkIndex = <i64>::sse_decode(deserializer);
-        let mut var_totalChunks = <i64>::sse_decode(deserializer);
+        let mut var_byteStart = <u64>::sse_decode(deserializer);
+        let mut var_byteEnd = <u64>::sse_decode(deserializer);
+        let mut var_tokenCount = <Option<u64>>::sse_decode(deserializer);
+        let mut var_chunkIndex = <u64>::sse_decode(deserializer);
+        let mut var_totalChunks = <u64>::sse_decode(deserializer);
         let mut var_firstPage = <Option<i64>>::sse_decode(deserializer);
         let mut var_lastPage = <Option<i64>>::sse_decode(deserializer);
         let mut var_headingContext = <Option<crate::HeadingContext>>::sse_decode(deserializer);
@@ -18464,8 +18481,8 @@ impl SseDecode for crate::ChunkerType {
 impl SseDecode for crate::ChunkingConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_maxSize = <i64>::sse_decode(deserializer);
-        let mut var_overlap = <i64>::sse_decode(deserializer);
+        let mut var_maxSize = <u64>::sse_decode(deserializer);
+        let mut var_overlap = <u64>::sse_decode(deserializer);
         let mut var_trim = <bool>::sse_decode(deserializer);
         let mut var_chunkerType = <crate::ChunkerType>::sse_decode(deserializer);
         let mut var_embedding = <Option<crate::EmbeddingConfig>>::sse_decode(deserializer);
@@ -18510,7 +18527,7 @@ impl SseDecode for crate::Citation {
 impl SseDecode for crate::CitationMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_citationCount = <i64>::sse_decode(deserializer);
+        let mut var_citationCount = <u64>::sse_decode(deserializer);
         let mut var_format = <Option<String>>::sse_decode(deserializer);
         let mut var_authors = <Vec<String>>::sse_decode(deserializer);
         let mut var_yearRange = <Option<crate::YearRange>>::sse_decode(deserializer);
@@ -18558,8 +18575,8 @@ impl SseDecode for crate::CodeChunkInfo {
         let mut var_text = <String>::sse_decode(deserializer);
         let mut var_contextPath = <Vec<String>>::sse_decode(deserializer);
         let mut var_nodeTypes = <Vec<String>>::sse_decode(deserializer);
-        let mut var_byteStart = <i64>::sse_decode(deserializer);
-        let mut var_byteEnd = <i64>::sse_decode(deserializer);
+        let mut var_byteStart = <u64>::sse_decode(deserializer);
+        let mut var_byteEnd = <u64>::sse_decode(deserializer);
         return crate::CodeChunkInfo {
             text: var_text,
             context_path: var_contextPath,
@@ -18588,8 +18605,8 @@ impl SseDecode for crate::CodeDataAttribute {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_value = <String>::sse_decode(deserializer);
-        let mut var_byteStart = <i64>::sse_decode(deserializer);
-        let mut var_byteEnd = <i64>::sse_decode(deserializer);
+        let mut var_byteStart = <u64>::sse_decode(deserializer);
+        let mut var_byteEnd = <u64>::sse_decode(deserializer);
         return crate::CodeDataAttribute {
             name: var_name,
             value: var_value,
@@ -18607,8 +18624,8 @@ impl SseDecode for crate::CodeDataNode {
         let mut var_value = <Option<String>>::sse_decode(deserializer);
         let mut var_attributes = <Vec<crate::CodeDataAttribute>>::sse_decode(deserializer);
         let mut var_children = <Vec<crate::CodeDataNode>>::sse_decode(deserializer);
-        let mut var_byteStart = <i64>::sse_decode(deserializer);
-        let mut var_byteEnd = <i64>::sse_decode(deserializer);
+        let mut var_byteStart = <u64>::sse_decode(deserializer);
+        let mut var_byteEnd = <u64>::sse_decode(deserializer);
         return crate::CodeDataNode {
             kind: var_kind,
             key: var_key,
@@ -18649,8 +18666,8 @@ impl SseDecode for crate::CodeMetadata {
 impl SseDecode for crate::ConcurrencyConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_maxThreads = <Option<i64>>::sse_decode(deserializer);
-        let mut var_maxConcurrentOcr = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxThreads = <Option<u64>>::sse_decode(deserializer);
+        let mut var_maxConcurrentOcr = <Option<u64>>::sse_decode(deserializer);
         return crate::ConcurrencyConfig {
             max_threads: var_maxThreads,
             max_concurrent_ocr: var_maxConcurrentOcr,
@@ -18693,14 +18710,14 @@ impl SseDecode for crate::ContentConfig {
         let mut var_preserveTags = <Vec<String>>::sse_decode(deserializer);
         let mut var_excludeSelectors = <Vec<String>>::sse_decode(deserializer);
         let mut var_skipImages = <bool>::sse_decode(deserializer);
-        let mut var_maxDepth = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxDepth = <Option<u64>>::sse_decode(deserializer);
         let mut var_wrap = <bool>::sse_decode(deserializer);
-        let mut var_wrapWidth = <i64>::sse_decode(deserializer);
+        let mut var_wrapWidth = <u64>::sse_decode(deserializer);
         let mut var_includeDocumentStructure = <bool>::sse_decode(deserializer);
         let mut var_extractMetadata = <bool>::sse_decode(deserializer);
         let mut var_stripNewlines = <bool>::sse_decode(deserializer);
         let mut var_bullets = <String>::sse_decode(deserializer);
-        let mut var_listIndentWidth = <i64>::sse_decode(deserializer);
+        let mut var_listIndentWidth = <u64>::sse_decode(deserializer);
         let mut var_strongEmSymbol = <String>::sse_decode(deserializer);
         let mut var_compactTables = <bool>::sse_decode(deserializer);
         let mut var_keepInlineImagesIn = <Vec<String>>::sse_decode(deserializer);
@@ -18802,7 +18819,7 @@ impl SseDecode for crate::ConversionOptions {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_headingStyle = <crate::HeadingStyle>::sse_decode(deserializer);
         let mut var_listIndentType = <crate::ListIndentType>::sse_decode(deserializer);
-        let mut var_listIndentWidth = <i64>::sse_decode(deserializer);
+        let mut var_listIndentWidth = <u64>::sse_decode(deserializer);
         let mut var_bullets = <String>::sse_decode(deserializer);
         let mut var_strongEmSymbol = <String>::sse_decode(deserializer);
         let mut var_escapeAsterisks = <bool>::sse_decode(deserializer);
@@ -18821,7 +18838,7 @@ impl SseDecode for crate::ConversionOptions {
         let mut var_whitespaceMode = <crate::WhitespaceMode>::sse_decode(deserializer);
         let mut var_stripNewlines = <bool>::sse_decode(deserializer);
         let mut var_wrap = <bool>::sse_decode(deserializer);
-        let mut var_wrapWidth = <i64>::sse_decode(deserializer);
+        let mut var_wrapWidth = <u64>::sse_decode(deserializer);
         let mut var_convertAsInline = <bool>::sse_decode(deserializer);
         let mut var_subSymbol = <String>::sse_decode(deserializer);
         let mut var_supSymbol = <String>::sse_decode(deserializer);
@@ -18845,7 +18862,7 @@ impl SseDecode for crate::ConversionOptions {
         let mut var_maxInputSize = <Option<u64>>::sse_decode(deserializer);
         let mut var_captureSvg = <bool>::sse_decode(deserializer);
         let mut var_inferDimensions = <bool>::sse_decode(deserializer);
-        let mut var_maxDepth = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxDepth = <Option<u64>>::sse_decode(deserializer);
         let mut var_excludeSelectors = <Vec<String>>::sse_decode(deserializer);
         let mut var_dataAsElements = <Option<Vec<String>>>::sse_decode(deserializer);
         let mut var_tierStrategy = <crate::TierStrategy>::sse_decode(deserializer);
@@ -18974,10 +18991,10 @@ impl SseDecode for crate::CoreProperties {
 impl SseDecode for crate::CrawlConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_maxDepth = <Option<i64>>::sse_decode(deserializer);
-        let mut var_maxPages = <Option<i64>>::sse_decode(deserializer);
-        let mut var_maxLinksPerPage = <Option<i64>>::sse_decode(deserializer);
-        let mut var_maxConcurrent = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxDepth = <Option<u64>>::sse_decode(deserializer);
+        let mut var_maxPages = <Option<u64>>::sse_decode(deserializer);
+        let mut var_maxLinksPerPage = <Option<u64>>::sse_decode(deserializer);
+        let mut var_maxConcurrent = <Option<u64>>::sse_decode(deserializer);
         let mut var_crawlStrategy = <crate::CrawlStrategyKind>::sse_decode(deserializer);
         let mut var_contentFilter = <Option<crate::ContentFilterKind>>::sse_decode(deserializer);
         let mut var_bm25Query = <Option<String>>::sse_decode(deserializer);
@@ -18997,22 +19014,22 @@ impl SseDecode for crate::CrawlConfig {
         let mut var_customHeaders = <std::collections::HashMap<String, String>>::sse_decode(deserializer);
         let mut var_requestTimeout = <i64>::sse_decode(deserializer);
         let mut var_rateLimitMs = <Option<u64>>::sse_decode(deserializer);
-        let mut var_maxRedirects = <i64>::sse_decode(deserializer);
-        let mut var_retryCount = <i64>::sse_decode(deserializer);
+        let mut var_maxRedirects = <u64>::sse_decode(deserializer);
+        let mut var_retryCount = <u64>::sse_decode(deserializer);
         let mut var_retryCodes = <Vec<i64>>::sse_decode(deserializer);
         let mut var_retryInitialDelayMs = <u64>::sse_decode(deserializer);
         let mut var_retryMaxDelayMs = <u64>::sse_decode(deserializer);
         let mut var_rateLimitJitterRatio = <f64>::sse_decode(deserializer);
         let mut var_cookiesEnabled = <bool>::sse_decode(deserializer);
         let mut var_auth = <Option<crate::AuthConfig>>::sse_decode(deserializer);
-        let mut var_maxBodySize = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxBodySize = <Option<u64>>::sse_decode(deserializer);
         let mut var_removeTags = <Vec<String>>::sse_decode(deserializer);
         let mut var_content = <crate::ContentConfig>::sse_decode(deserializer);
-        let mut var_mapLimit = <Option<i64>>::sse_decode(deserializer);
+        let mut var_mapLimit = <Option<u64>>::sse_decode(deserializer);
         let mut var_mapSearch = <Option<String>>::sse_decode(deserializer);
         let mut var_downloadAssets = <bool>::sse_decode(deserializer);
         let mut var_assetTypes = <Vec<crate::AssetCategory>>::sse_decode(deserializer);
-        let mut var_maxAssetSize = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxAssetSize = <Option<u64>>::sse_decode(deserializer);
         let mut var_browser = <crate::BrowserConfig>::sse_decode(deserializer);
         let mut var_proxy = <Option<crate::ProxyConfig>>::sse_decode(deserializer);
         let mut var_userAgents = <Vec<String>>::sse_decode(deserializer);
@@ -19020,7 +19037,7 @@ impl SseDecode for crate::CrawlConfig {
         let mut var_followDocumentUrls = <bool>::sse_decode(deserializer);
         let mut var_documentUrlDepth = <Option<i64>>::sse_decode(deserializer);
         let mut var_downloadDocuments = <bool>::sse_decode(deserializer);
-        let mut var_documentMaxSize = <Option<i64>>::sse_decode(deserializer);
+        let mut var_documentMaxSize = <Option<u64>>::sse_decode(deserializer);
         let mut var_documentMimeTypes = <Vec<String>>::sse_decode(deserializer);
         let mut var_documentOutputDir = <Option<String>>::sse_decode(deserializer);
         let mut var_documentContentEncoding = <Option<crate::DocumentContentEncoding>>::sse_decode(deserializer);
@@ -19200,8 +19217,8 @@ impl SseDecode for crate::DbfFieldInfo {
 impl SseDecode for crate::DbfMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_recordCount = <i64>::sse_decode(deserializer);
-        let mut var_fieldCount = <i64>::sse_decode(deserializer);
+        let mut var_recordCount = <u64>::sse_decode(deserializer);
+        let mut var_fieldCount = <u64>::sse_decode(deserializer);
         let mut var_fields = <Vec<crate::DbfFieldInfo>>::sse_decode(deserializer);
         return crate::DbfMetadata {
             record_count: var_recordCount,
@@ -19264,10 +19281,10 @@ impl SseDecode for crate::DetectionResult {
 impl SseDecode for crate::DiffHunk {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_fromLine = <i64>::sse_decode(deserializer);
-        let mut var_fromCount = <i64>::sse_decode(deserializer);
-        let mut var_toLine = <i64>::sse_decode(deserializer);
-        let mut var_toCount = <i64>::sse_decode(deserializer);
+        let mut var_fromLine = <u64>::sse_decode(deserializer);
+        let mut var_fromCount = <u64>::sse_decode(deserializer);
+        let mut var_toLine = <u64>::sse_decode(deserializer);
+        let mut var_toCount = <u64>::sse_decode(deserializer);
         let mut var_lines = <Vec<crate::DiffLine>>::sse_decode(deserializer);
         return crate::DiffHunk {
             from_line: var_fromLine,
@@ -19308,7 +19325,7 @@ impl SseDecode for crate::DiffOptions {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_includeMetadata = <bool>::sse_decode(deserializer);
         let mut var_includeEmbedded = <bool>::sse_decode(deserializer);
-        let mut var_maxContentChars = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxContentChars = <Option<u64>>::sse_decode(deserializer);
         return crate::DiffOptions {
             include_metadata: var_includeMetadata,
             include_embedded: var_includeEmbedded,
@@ -19369,9 +19386,9 @@ impl SseDecode for crate::DocumentContentEncoding {
 impl SseDecode for crate::DocumentCounts {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_pages = <i64>::sse_decode(deserializer);
-        let mut var_tables = <i64>::sse_decode(deserializer);
-        let mut var_images = <i64>::sse_decode(deserializer);
+        let mut var_pages = <u64>::sse_decode(deserializer);
+        let mut var_tables = <u64>::sse_decode(deserializer);
+        let mut var_images = <u64>::sse_decode(deserializer);
         return crate::DocumentCounts {
             pages: var_pages,
             tables: var_tables,
@@ -19574,7 +19591,7 @@ impl SseDecode for crate::ElementMetadata {
         let mut var_pageNumber = <Option<i64>>::sse_decode(deserializer);
         let mut var_filename = <Option<String>>::sse_decode(deserializer);
         let mut var_coordinates = <Option<crate::BoundingBox>>::sse_decode(deserializer);
-        let mut var_elementIndex = <Option<i64>>::sse_decode(deserializer);
+        let mut var_elementIndex = <Option<u64>>::sse_decode(deserializer);
         let mut var_additional = <std::collections::HashMap<String, String>>::sse_decode(deserializer);
         return crate::ElementMetadata {
             page_number: var_pageNumber,
@@ -19614,7 +19631,7 @@ impl SseDecode for crate::EmailAttachment {
         let mut var_name = <Option<String>>::sse_decode(deserializer);
         let mut var_filename = <Option<String>>::sse_decode(deserializer);
         let mut var_mimeType = <Option<String>>::sse_decode(deserializer);
-        let mut var_size = <Option<i64>>::sse_decode(deserializer);
+        let mut var_size = <Option<u64>>::sse_decode(deserializer);
         let mut var_isImage = <bool>::sse_decode(deserializer);
         let mut var_data = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::EmailAttachment {
@@ -19736,7 +19753,7 @@ impl SseDecode for crate::EmbeddedFile {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_data = <Vec<u8>>::sse_decode(deserializer);
-        let mut var_compressedSize = <i64>::sse_decode(deserializer);
+        let mut var_compressedSize = <u64>::sse_decode(deserializer);
         let mut var_mimeType = <Option<String>>::sse_decode(deserializer);
         return crate::EmbeddedFile {
             name: var_name,
@@ -19752,13 +19769,13 @@ impl SseDecode for crate::EmbeddingConfig {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_model = <crate::EmbeddingModelType>::sse_decode(deserializer);
         let mut var_normalize = <bool>::sse_decode(deserializer);
-        let mut var_batchSize = <i64>::sse_decode(deserializer);
+        let mut var_batchSize = <u64>::sse_decode(deserializer);
         let mut var_showDownloadProgress = <bool>::sse_decode(deserializer);
         let mut var_cacheDir = <Option<String>>::sse_decode(deserializer);
         let mut var_acceleration = <Option<crate::AccelerationConfig>>::sse_decode(deserializer);
         let mut var_embedTimeoutSecs = <u64>::sse_decode(deserializer);
-        let mut var_maxSequenceLength = <Option<i64>>::sse_decode(deserializer);
-        let mut var_dimensions = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxSequenceLength = <Option<u64>>::sse_decode(deserializer);
+        let mut var_dimensions = <Option<u64>>::sse_decode(deserializer);
         return crate::EmbeddingConfig {
             model: var_model,
             normalize: var_normalize,
@@ -19784,7 +19801,7 @@ impl SseDecode for crate::EmbeddingModelType {
             }
             1 => {
                 let mut var_modelId = <String>::sse_decode(deserializer);
-                let mut var_dimensions = <i64>::sse_decode(deserializer);
+                let mut var_dimensions = <u64>::sse_decode(deserializer);
                 let mut var_modelFile = <Option<String>>::sse_decode(deserializer);
                 let mut var_revision = <Option<String>>::sse_decode(deserializer);
                 let mut var_pooling = <Option<String>>::sse_decode(deserializer);
@@ -19926,9 +19943,9 @@ impl SseDecode for crate::ExcelSheet {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_markdown = <String>::sse_decode(deserializer);
-        let mut var_rowCount = <i64>::sse_decode(deserializer);
-        let mut var_colCount = <i64>::sse_decode(deserializer);
-        let mut var_cellCount = <i64>::sse_decode(deserializer);
+        let mut var_rowCount = <u64>::sse_decode(deserializer);
+        let mut var_colCount = <u64>::sse_decode(deserializer);
+        let mut var_cellCount = <u64>::sse_decode(deserializer);
         let mut var_tableCells = <Option<Vec<Vec<String>>>>::sse_decode(deserializer);
         return crate::ExcelSheet {
             name: var_name,
@@ -20206,7 +20223,7 @@ impl SseDecode for crate::ExtractionConfig {
         let mut var_htmlOptions = <Option<crate::ConversionOptions>>::sse_decode(deserializer);
         let mut var_htmlOutput = <Option<crate::HtmlOutputConfig>>::sse_decode(deserializer);
         let mut var_extractionTimeoutSecs = <u64>::sse_decode(deserializer);
-        let mut var_maxConcurrentExtractions = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxConcurrentExtractions = <Option<u64>>::sse_decode(deserializer);
         let mut var_resultFormat = <crate::ResultFormat>::sse_decode(deserializer);
         let mut var_securityLimits = <Option<crate::SecurityLimits>>::sse_decode(deserializer);
         let mut var_maxEmbeddedFileBytes = <Option<u64>>::sse_decode(deserializer);
@@ -20227,7 +20244,7 @@ impl SseDecode for crate::ExtractionConfig {
         let mut var_csv = <Option<crate::CsvConfig>>::sse_decode(deserializer);
         let mut var_geojson = <Option<crate::GeoJsonExtractionConfig>>::sse_decode(deserializer);
         let mut var_url = <crate::UrlExtractionConfig>::sse_decode(deserializer);
-        let mut var_maxArchiveDepth = <i64>::sse_decode(deserializer);
+        let mut var_maxArchiveDepth = <u64>::sse_decode(deserializer);
         let mut var_treeSitter = <Option<crate::TreeSitterConfig>>::sse_decode(deserializer);
         let mut var_structuredExtraction = <Option<crate::StructuredExtractionConfig>>::sse_decode(deserializer);
         let mut var_ner = <Option<crate::NerConfig>>::sse_decode(deserializer);
@@ -20325,7 +20342,7 @@ impl SseDecode for crate::ExtractionDiff {
 impl SseDecode for crate::ExtractionErrorItem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_index = <i64>::sse_decode(deserializer);
+        let mut var_index = <u64>::sse_decode(deserializer);
         let mut var_code = <i64>::sse_decode(deserializer);
         let mut var_errorType = <crate::ExtractionErrorType>::sse_decode(deserializer);
         let mut var_source = <String>::sse_decode(deserializer);
@@ -20397,7 +20414,7 @@ impl SseDecode for crate::ExtractionResult {
         let mut var_errors = <Vec<crate::ExtractionErrorItem>>::sse_decode(deserializer);
         let mut var_summary = <crate::ExtractionSummary>::sse_decode(deserializer);
         let mut var_crawlFinalUrls = <Vec<String>>::sse_decode(deserializer);
-        let mut var_crawlRedirectCount = <i64>::sse_decode(deserializer);
+        let mut var_crawlRedirectCount = <u64>::sse_decode(deserializer);
         let mut var_crawlUniqueNormalizedUrls = <Vec<String>>::sse_decode(deserializer);
         return crate::ExtractionResult {
             results: var_results,
@@ -20413,12 +20430,12 @@ impl SseDecode for crate::ExtractionResult {
 impl SseDecode for crate::ExtractionSummary {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_inputs = <i64>::sse_decode(deserializer);
-        let mut var_results = <i64>::sse_decode(deserializer);
-        let mut var_errors = <i64>::sse_decode(deserializer);
-        let mut var_remoteUrls = <i64>::sse_decode(deserializer);
-        let mut var_pagesCrawled = <i64>::sse_decode(deserializer);
-        let mut var_documentsDownloaded = <i64>::sse_decode(deserializer);
+        let mut var_inputs = <u64>::sse_decode(deserializer);
+        let mut var_results = <u64>::sse_decode(deserializer);
+        let mut var_errors = <u64>::sse_decode(deserializer);
+        let mut var_remoteUrls = <u64>::sse_decode(deserializer);
+        let mut var_pagesCrawled = <u64>::sse_decode(deserializer);
+        let mut var_documentsDownloaded = <u64>::sse_decode(deserializer);
         return crate::ExtractionSummary {
             inputs: var_inputs,
             results: var_results,
@@ -20553,7 +20570,7 @@ impl SseDecode for crate::FootnoteAnchor {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_label = <String>::sse_decode(deserializer);
-        let mut var_offset = <i64>::sse_decode(deserializer);
+        let mut var_offset = <u64>::sse_decode(deserializer);
         return crate::FootnoteAnchor {
             label: var_label,
             offset: var_offset,
@@ -20576,7 +20593,7 @@ impl SseDecode for crate::FootnoteDefinition {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_label = <String>::sse_decode(deserializer);
         let mut var_content = <String>::sse_decode(deserializer);
-        let mut var_offset = <i64>::sse_decode(deserializer);
+        let mut var_offset = <u64>::sse_decode(deserializer);
         return crate::FootnoteDefinition {
             label: var_label,
             content: var_content,
@@ -21099,7 +21116,7 @@ impl SseDecode for crate::HierarchyConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_enabled = <bool>::sse_decode(deserializer);
-        let mut var_kClusters = <i64>::sse_decode(deserializer);
+        let mut var_kClusters = <u64>::sse_decode(deserializer);
         let mut var_includeBbox = <bool>::sse_decode(deserializer);
         return crate::HierarchyConfig {
             enabled: var_enabled,
@@ -21613,7 +21630,7 @@ impl SseDecode for crate::Keyword {
         let mut var_text = <String>::sse_decode(deserializer);
         let mut var_score = <f64>::sse_decode(deserializer);
         let mut var_algorithm = <crate::KeywordAlgorithm>::sse_decode(deserializer);
-        let mut var_positions = <Option<Vec<i64>>>::sse_decode(deserializer);
+        let mut var_positions = <Option<Vec<u64>>>::sse_decode(deserializer);
         return crate::Keyword {
             text: var_text,
             score: var_score,
@@ -21639,8 +21656,8 @@ impl SseDecode for crate::KeywordConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_algorithm = <crate::KeywordAlgorithm>::sse_decode(deserializer);
-        let mut var_maxKeywords = <i64>::sse_decode(deserializer);
-        let mut var_maxInputBytes = <i64>::sse_decode(deserializer);
+        let mut var_maxKeywords = <u64>::sse_decode(deserializer);
+        let mut var_maxInputBytes = <u64>::sse_decode(deserializer);
         let mut var_minScore = <f64>::sse_decode(deserializer);
         let mut var_ngramRange = <crate::NgramRange>::sse_decode(deserializer);
         let mut var_language = <Option<String>>::sse_decode(deserializer);
@@ -21695,9 +21712,9 @@ impl SseDecode for crate::LateInteractionConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_model = <crate::LateInteractionModelType>::sse_decode(deserializer);
-        let mut var_batchSize = <i64>::sse_decode(deserializer);
-        let mut var_maxLength = <i64>::sse_decode(deserializer);
-        let mut var_queryMaxLength = <i64>::sse_decode(deserializer);
+        let mut var_batchSize = <u64>::sse_decode(deserializer);
+        let mut var_maxLength = <u64>::sse_decode(deserializer);
+        let mut var_queryMaxLength = <u64>::sse_decode(deserializer);
         let mut var_showDownloadProgress = <bool>::sse_decode(deserializer);
         let mut var_cacheDir = <Option<String>>::sse_decode(deserializer);
         let mut var_acceleration = <Option<crate::AccelerationConfig>>::sse_decode(deserializer);
@@ -21718,7 +21735,7 @@ impl SseDecode for crate::LateInteractionConfig {
 impl SseDecode for crate::LateInteractionMatch {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_index = <i64>::sse_decode(deserializer);
+        let mut var_index = <u64>::sse_decode(deserializer);
         let mut var_score = <f64>::sse_decode(deserializer);
         return crate::LateInteractionMatch {
             index: var_index,
@@ -21768,9 +21785,9 @@ impl SseDecode for crate::LateInteractionPreset {
         let mut var_modelRepo = <String>::sse_decode(deserializer);
         let mut var_modelFile = <String>::sse_decode(deserializer);
         let mut var_additionalFiles = <Vec<String>>::sse_decode(deserializer);
-        let mut var_maxLength = <i64>::sse_decode(deserializer);
-        let mut var_queryMaxLength = <i64>::sse_decode(deserializer);
-        let mut var_dim = <i64>::sse_decode(deserializer);
+        let mut var_maxLength = <u64>::sse_decode(deserializer);
+        let mut var_queryMaxLength = <u64>::sse_decode(deserializer);
+        let mut var_dim = <u64>::sse_decode(deserializer);
         let mut var_description = <String>::sse_decode(deserializer);
         return crate::LateInteractionPreset {
             name: var_name,
@@ -22898,6 +22915,18 @@ impl SseDecode for Vec<i64> {
     }
 }
 
+impl SseDecode for Vec<u64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<u64>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -22953,18 +22982,6 @@ impl SseDecode for Vec<(String, f64)> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<(String, f64)>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
-impl SseDecode for Vec<(String, i64)> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<(String, i64)>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -23229,7 +23246,7 @@ impl SseDecode for crate::LlmBudgetConfig {
 impl SseDecode for crate::LlmCacheConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_maxEntries = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxEntries = <Option<u64>>::sse_decode(deserializer);
         let mut var_ttlSeconds = <Option<u64>>::sse_decode(deserializer);
         let mut var_backend = <Option<String>>::sse_decode(deserializer);
         let mut var_backendConfig = <Option<std::collections::HashMap<String, String>>>::sse_decode(deserializer);
@@ -23271,8 +23288,8 @@ impl SseDecode for crate::LlmConfig {
         let mut var_healthCheckSecs = <Option<u64>>::sse_decode(deserializer);
         let mut var_bedrock = <Option<crate::BedrockConfig>>::sse_decode(deserializer);
         let mut var_credentialProvider = <Option<crate::CredentialProviderConfig>>::sse_decode(deserializer);
-        let mut var_maxConcurrency = <Option<i64>>::sse_decode(deserializer);
-        let mut var_maxResponseBytes = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxConcurrency = <Option<u64>>::sse_decode(deserializer);
+        let mut var_maxResponseBytes = <Option<u64>>::sse_decode(deserializer);
         return crate::LlmConfig {
             model: var_model,
             api_key: var_apiKey,
@@ -23609,8 +23626,8 @@ impl SseDecode for crate::NewlineStyle {
 impl SseDecode for crate::NgramRange {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_min = <i64>::sse_decode(deserializer);
-        let mut var_max = <i64>::sse_decode(deserializer);
+        let mut var_min = <u64>::sse_decode(deserializer);
+        let mut var_max = <u64>::sse_decode(deserializer);
         return crate::NgramRange {
             min: var_min,
             max: var_max,
@@ -23833,7 +23850,7 @@ impl SseDecode for crate::OcrConfig {
         let mut var_pipeline = <Option<crate::OcrPipelineConfig>>::sse_decode(deserializer);
         let mut var_autoRotate = <Option<bool>>::sse_decode(deserializer);
         let mut var_vlmFallback = <crate::VlmFallbackPolicy>::sse_decode(deserializer);
-        let mut var_vlmEscalationMaxPages = <Option<i64>>::sse_decode(deserializer);
+        let mut var_vlmEscalationMaxPages = <Option<u64>>::sse_decode(deserializer);
         let mut var_vlmConfig = <Option<crate::LlmConfig>>::sse_decode(deserializer);
         let mut var_vlmPrompt = <Option<String>>::sse_decode(deserializer);
         let mut var_acceleration = <Option<crate::AccelerationConfig>>::sse_decode(deserializer);
@@ -24072,26 +24089,26 @@ impl SseDecode for crate::OcrPoint {
 impl SseDecode for crate::OcrQualityThresholds {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_minTotalNonWhitespace = <i64>::sse_decode(deserializer);
+        let mut var_minTotalNonWhitespace = <u64>::sse_decode(deserializer);
         let mut var_minNonWhitespacePerPage = <f64>::sse_decode(deserializer);
-        let mut var_minMeaningfulWordLen = <i64>::sse_decode(deserializer);
-        let mut var_minMeaningfulWords = <i64>::sse_decode(deserializer);
+        let mut var_minMeaningfulWordLen = <u64>::sse_decode(deserializer);
+        let mut var_minMeaningfulWords = <u64>::sse_decode(deserializer);
         let mut var_minAlnumRatio = <f64>::sse_decode(deserializer);
-        let mut var_minGarbageChars = <i64>::sse_decode(deserializer);
+        let mut var_minGarbageChars = <u64>::sse_decode(deserializer);
         let mut var_maxFragmentedWordRatio = <f64>::sse_decode(deserializer);
         let mut var_criticalFragmentedWordRatio = <f64>::sse_decode(deserializer);
         let mut var_maxOcrOutputFragmentedWordRatio = <f64>::sse_decode(deserializer);
         let mut var_minOcrMeanConfidence = <f64>::sse_decode(deserializer);
-        let mut var_minWordsForOcrOutputCheck = <i64>::sse_decode(deserializer);
+        let mut var_minWordsForOcrOutputCheck = <u64>::sse_decode(deserializer);
         let mut var_maxOcrOutputDictInvalidWordRatio = <f64>::sse_decode(deserializer);
         let mut var_discardSuspectedOcrNoise = <bool>::sse_decode(deserializer);
         let mut var_pruneSymbolNoiseLines = <bool>::sse_decode(deserializer);
         let mut var_minAvgWordLength = <f64>::sse_decode(deserializer);
-        let mut var_minWordsForAvgLengthCheck = <i64>::sse_decode(deserializer);
+        let mut var_minWordsForAvgLengthCheck = <u64>::sse_decode(deserializer);
         let mut var_minConsecutiveRepeatRatio = <f64>::sse_decode(deserializer);
-        let mut var_minWordsForRepeatCheck = <i64>::sse_decode(deserializer);
-        let mut var_substantiveMinChars = <i64>::sse_decode(deserializer);
-        let mut var_nonTextMinChars = <i64>::sse_decode(deserializer);
+        let mut var_minWordsForRepeatCheck = <u64>::sse_decode(deserializer);
+        let mut var_substantiveMinChars = <u64>::sse_decode(deserializer);
+        let mut var_nonTextMinChars = <u64>::sse_decode(deserializer);
         let mut var_alnumWsRatioThreshold = <f64>::sse_decode(deserializer);
         let mut var_pipelineMinQuality = <f64>::sse_decode(deserializer);
         let mut var_minUndecodableRatio = <f64>::sse_decode(deserializer);
@@ -24218,11 +24235,11 @@ impl SseDecode for Option<std::collections::HashMap<String, f64>> {
     }
 }
 
-impl SseDecode for Option<std::collections::HashMap<String, i64>> {
+impl SseDecode for Option<std::collections::HashMap<String, u64>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
-            return Some(<std::collections::HashMap<String, i64>>::sse_decode(deserializer));
+            return Some(<std::collections::HashMap<String, u64>>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -25681,6 +25698,17 @@ impl SseDecode for Option<Vec<i64>> {
     }
 }
 
+impl SseDecode for Option<Vec<u64>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<u64>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<Vec<u8>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -25863,8 +25891,8 @@ impl SseDecode for crate::PaddleOcrVlTaskKind {
 impl SseDecode for crate::PageBoundary {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_byteStart = <i64>::sse_decode(deserializer);
-        let mut var_byteEnd = <i64>::sse_decode(deserializer);
+        let mut var_byteStart = <u64>::sse_decode(deserializer);
+        let mut var_byteEnd = <u64>::sse_decode(deserializer);
         let mut var_pageNumber = <i64>::sse_decode(deserializer);
         return crate::PageBoundary {
             byte_start: var_byteStart,
@@ -25892,7 +25920,7 @@ impl SseDecode for crate::PageClassificationConfig {
         let mut var_promptTemplate = <Option<String>>::sse_decode(deserializer);
         let mut var_labels = <Vec<String>>::sse_decode(deserializer);
         let mut var_multiLabel = <bool>::sse_decode(deserializer);
-        let mut var_maxPages = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxPages = <Option<u64>>::sse_decode(deserializer);
         let mut var_llm = <crate::LlmConfig>::sse_decode(deserializer);
         return crate::PageClassificationConfig {
             prompt_template: var_promptTemplate,
@@ -26155,8 +26183,8 @@ impl SseDecode for crate::ParsedScale {
 impl SseDecode for crate::PatternMatch {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_start = <i64>::sse_decode(deserializer);
-        let mut var_end = <i64>::sse_decode(deserializer);
+        let mut var_start = <u64>::sse_decode(deserializer);
+        let mut var_end = <u64>::sse_decode(deserializer);
         let mut var_category = <crate::PiiCategory>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
         let mut var_country = <Option<String>>::sse_decode(deserializer);
@@ -26451,8 +26479,8 @@ impl SseDecode for crate::PiiCategory {
 impl SseDecode for crate::PixelDimensions {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_width = <i64>::sse_decode(deserializer);
-        let mut var_height = <i64>::sse_decode(deserializer);
+        let mut var_width = <u64>::sse_decode(deserializer);
+        let mut var_height = <u64>::sse_decode(deserializer);
         return crate::PixelDimensions {
             width: var_width,
             height: var_height,
@@ -26482,7 +26510,7 @@ impl SseDecode for crate::PlanRegionConfig {
         let mut var_enabled = <bool>::sse_decode(deserializer);
         let mut var_snapTolerance = <f64>::sse_decode(deserializer);
         let mut var_gapTolerance = <f64>::sse_decode(deserializer);
-        let mut var_maxSegments = <i64>::sse_decode(deserializer);
+        let mut var_maxSegments = <u64>::sse_decode(deserializer);
         return crate::PlanRegionConfig {
             enabled: var_enabled,
             snap_tolerance: var_snapTolerance,
@@ -26524,7 +26552,7 @@ impl SseDecode for crate::PolygonAnnotationInput {
 impl SseDecode for crate::PolygonAnnotationPlacement {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_pageIndex = <i64>::sse_decode(deserializer);
+        let mut var_pageIndex = <u64>::sse_decode(deserializer);
         let mut var_annotation = <crate::PolygonAnnotationInput>::sse_decode(deserializer);
         return crate::PolygonAnnotationPlacement {
             page_index: var_pageIndex,
@@ -26721,7 +26749,7 @@ impl SseDecode for crate::PSMMode {
 impl SseDecode for crate::PstMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_messageCount = <i64>::sse_decode(deserializer);
+        let mut var_messageCount = <u64>::sse_decode(deserializer);
         return crate::PstMetadata {
             message_count: var_messageCount,
         };
@@ -26761,8 +26789,8 @@ impl SseDecode for crate::QrCode {
 impl SseDecode for crate::RakeParams {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_minWordLength = <i64>::sse_decode(deserializer);
-        let mut var_maxWordsPerPhrase = <i64>::sse_decode(deserializer);
+        let mut var_minWordLength = <u64>::sse_decode(deserializer);
+        let mut var_maxWordsPerPhrase = <u64>::sse_decode(deserializer);
         return crate::RakeParams {
             min_word_length: var_minWordLength,
             max_words_per_phrase: var_maxWordsPerPhrase,
@@ -26789,15 +26817,6 @@ impl SseDecode for (String, f64) {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_field0 = <String>::sse_decode(deserializer);
         let mut var_field1 = <f64>::sse_decode(deserializer);
-        return (var_field0, var_field1);
-    }
-}
-
-impl SseDecode for (String, i64) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_field0 = <String>::sse_decode(deserializer);
-        let mut var_field1 = <i64>::sse_decode(deserializer);
         return (var_field0, var_field1);
     }
 }
@@ -27004,7 +27023,7 @@ impl SseDecode for crate::RendererCapabilities {
 impl SseDecode for crate::RerankedDocument {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_index = <i64>::sse_decode(deserializer);
+        let mut var_index = <u64>::sse_decode(deserializer);
         let mut var_score = <f64>::sse_decode(deserializer);
         let mut var_document = <String>::sse_decode(deserializer);
         return crate::RerankedDocument {
@@ -27019,8 +27038,8 @@ impl SseDecode for crate::RerankerConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_model = <crate::RerankerModelType>::sse_decode(deserializer);
-        let mut var_topK = <Option<i64>>::sse_decode(deserializer);
-        let mut var_batchSize = <i64>::sse_decode(deserializer);
+        let mut var_topK = <Option<u64>>::sse_decode(deserializer);
+        let mut var_batchSize = <u64>::sse_decode(deserializer);
         let mut var_showDownloadProgress = <bool>::sse_decode(deserializer);
         let mut var_cacheDir = <Option<String>>::sse_decode(deserializer);
         let mut var_acceleration = <Option<crate::AccelerationConfig>>::sse_decode(deserializer);
@@ -27107,13 +27126,13 @@ impl SseDecode for crate::RevisionAnchor {
         let mut tag_ = <i32>::sse_decode(deserializer);
         match tag_ {
             0 => {
-                let mut var_index = <i64>::sse_decode(deserializer);
+                let mut var_index = <u64>::sse_decode(deserializer);
                 return crate::RevisionAnchor::Paragraph { index: var_index };
             }
             1 => {
-                let mut var_row = <i64>::sse_decode(deserializer);
-                let mut var_col = <i64>::sse_decode(deserializer);
-                let mut var_tableIndex = <i64>::sse_decode(deserializer);
+                let mut var_row = <u64>::sse_decode(deserializer);
+                let mut var_col = <u64>::sse_decode(deserializer);
+                let mut var_tableIndex = <u64>::sse_decode(deserializer);
                 return crate::RevisionAnchor::TableCell {
                     row: var_row,
                     col: var_col,
@@ -27121,15 +27140,15 @@ impl SseDecode for crate::RevisionAnchor {
                 };
             }
             2 => {
-                let mut var_index = <i64>::sse_decode(deserializer);
+                let mut var_index = <u64>::sse_decode(deserializer);
                 return crate::RevisionAnchor::Page { index: var_index };
             }
             3 => {
-                let mut var_index = <i64>::sse_decode(deserializer);
+                let mut var_index = <u64>::sse_decode(deserializer);
                 return crate::RevisionAnchor::Slide { index: var_index };
             }
             4 => {
-                let mut var_index = <i64>::sse_decode(deserializer);
+                let mut var_index = <u64>::sse_decode(deserializer);
                 let mut var_name = <Option<String>>::sse_decode(deserializer);
                 return crate::RevisionAnchor::Sheet {
                     index: var_index,
@@ -27187,17 +27206,17 @@ impl SseDecode for crate::SchemaCompliance {
 impl SseDecode for crate::SecurityLimits {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_maxArchiveSize = <i64>::sse_decode(deserializer);
-        let mut var_maxCompressionRatio = <i64>::sse_decode(deserializer);
-        let mut var_maxFilesInArchive = <i64>::sse_decode(deserializer);
-        let mut var_maxNestingDepth = <i64>::sse_decode(deserializer);
-        let mut var_maxEntityLength = <i64>::sse_decode(deserializer);
-        let mut var_maxContentSize = <i64>::sse_decode(deserializer);
-        let mut var_maxIterations = <i64>::sse_decode(deserializer);
-        let mut var_maxXmlDepth = <i64>::sse_decode(deserializer);
-        let mut var_maxTableCells = <i64>::sse_decode(deserializer);
-        let mut var_maxPages = <Option<i64>>::sse_decode(deserializer);
-        let mut var_maxHtmlElements = <i64>::sse_decode(deserializer);
+        let mut var_maxArchiveSize = <u64>::sse_decode(deserializer);
+        let mut var_maxCompressionRatio = <u64>::sse_decode(deserializer);
+        let mut var_maxFilesInArchive = <u64>::sse_decode(deserializer);
+        let mut var_maxNestingDepth = <u64>::sse_decode(deserializer);
+        let mut var_maxEntityLength = <u64>::sse_decode(deserializer);
+        let mut var_maxContentSize = <u64>::sse_decode(deserializer);
+        let mut var_maxIterations = <u64>::sse_decode(deserializer);
+        let mut var_maxXmlDepth = <u64>::sse_decode(deserializer);
+        let mut var_maxTableCells = <u64>::sse_decode(deserializer);
+        let mut var_maxPages = <Option<u64>>::sse_decode(deserializer);
+        let mut var_maxHtmlElements = <u64>::sse_decode(deserializer);
         return crate::SecurityLimits {
             max_archive_size: var_maxArchiveSize,
             max_compression_ratio: var_maxCompressionRatio,
@@ -27220,13 +27239,13 @@ impl SseDecode for crate::ServerConfig {
         let mut var_host = <String>::sse_decode(deserializer);
         let mut var_port = <i64>::sse_decode(deserializer);
         let mut var_corsOrigins = <Vec<String>>::sse_decode(deserializer);
-        let mut var_maxRequestBodyBytes = <i64>::sse_decode(deserializer);
-        let mut var_maxMultipartFieldBytes = <i64>::sse_decode(deserializer);
+        let mut var_maxRequestBodyBytes = <u64>::sse_decode(deserializer);
+        let mut var_maxMultipartFieldBytes = <u64>::sse_decode(deserializer);
         let mut var_jobTimeoutSecs = <u64>::sse_decode(deserializer);
-        let mut var_alefCarriedMaxConcurrentRequests = <Option<Vec<i64>>>::sse_decode(deserializer);
+        let mut var_alefCarriedMaxConcurrentRequests = <Option<Vec<u64>>>::sse_decode(deserializer);
         let mut var_alefCarriedRequestTimeoutSecs = <Option<u64>>::sse_decode(deserializer);
-        let mut var_alefCarriedMaxInputsPerRequest = <Option<i64>>::sse_decode(deserializer);
-        let mut var_alefCarriedMaxQueuedJobBytes = <Option<i64>>::sse_decode(deserializer);
+        let mut var_alefCarriedMaxInputsPerRequest = <Option<u64>>::sse_decode(deserializer);
+        let mut var_alefCarriedMaxQueuedJobBytes = <Option<u64>>::sse_decode(deserializer);
         let mut var_alefCarriedWarm = <Option<Vec<String>>>::sse_decode(deserializer);
         let mut var_alefCarriedAllowLocalUriInputs = <Option<bool>>::sse_decode(deserializer);
         let mut var_alefCarriedAllowUnauthenticated = <Option<bool>>::sse_decode(deserializer);
@@ -27424,8 +27443,8 @@ impl SseDecode for crate::SparseEmbeddingConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_model = <crate::SparseEmbeddingModelType>::sse_decode(deserializer);
-        let mut var_batchSize = <i64>::sse_decode(deserializer);
-        let mut var_maxLength = <i64>::sse_decode(deserializer);
+        let mut var_batchSize = <u64>::sse_decode(deserializer);
+        let mut var_maxLength = <u64>::sse_decode(deserializer);
         let mut var_showDownloadProgress = <bool>::sse_decode(deserializer);
         let mut var_cacheDir = <Option<String>>::sse_decode(deserializer);
         let mut var_acceleration = <Option<crate::AccelerationConfig>>::sse_decode(deserializer);
@@ -27483,7 +27502,7 @@ impl SseDecode for crate::SparseEmbeddingPreset {
         let mut var_modelRepo = <String>::sse_decode(deserializer);
         let mut var_modelFile = <String>::sse_decode(deserializer);
         let mut var_additionalFiles = <Vec<String>>::sse_decode(deserializer);
-        let mut var_maxLength = <i64>::sse_decode(deserializer);
+        let mut var_maxLength = <u64>::sse_decode(deserializer);
         let mut var_description = <String>::sse_decode(deserializer);
         return crate::SparseEmbeddingPreset {
             name: var_name,
@@ -27544,7 +27563,7 @@ impl SseDecode for crate::StructuredDataResult {
         let mut var_content = <String>::sse_decode(deserializer);
         let mut var_format = <String>::sse_decode(deserializer);
         let mut var_metadata = <std::collections::HashMap<String, String>>::sse_decode(deserializer);
-        let mut var_textFieldCount = <i64>::sse_decode(deserializer);
+        let mut var_textFieldCount = <u64>::sse_decode(deserializer);
         let mut var_value = <Option<String>>::sse_decode(deserializer);
         return crate::StructuredDataResult {
             content: var_content,
@@ -27710,7 +27729,7 @@ impl SseDecode for crate::TableChunkingMode {
 impl SseDecode for crate::TableDiff {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_fromIndex = <i64>::sse_decode(deserializer);
+        let mut var_fromIndex = <u64>::sse_decode(deserializer);
         let mut var_cellChanges = <Vec<crate::CellChange>>::sse_decode(deserializer);
         return crate::TableDiff {
             from_index: var_fromIndex,
@@ -27966,7 +27985,7 @@ impl SseDecode for crate::TranslationConfig {
         let mut var_targetLang = <String>::sse_decode(deserializer);
         let mut var_sourceLang = <Option<String>>::sse_decode(deserializer);
         let mut var_preserveMarkup = <bool>::sse_decode(deserializer);
-        let mut var_maxSegmentChars = <i64>::sse_decode(deserializer);
+        let mut var_maxSegmentChars = <u64>::sse_decode(deserializer);
         let mut var_llm = <crate::LlmConfig>::sse_decode(deserializer);
         return crate::TranslationConfig {
             target_lang: var_targetLang,
@@ -28007,7 +28026,7 @@ impl SseDecode for crate::TreeSitterProcessConfig {
         let mut var_symbols = <bool>::sse_decode(deserializer);
         let mut var_diagnostics = <bool>::sse_decode(deserializer);
         let mut var_dataExtraction = <bool>::sse_decode(deserializer);
-        let mut var_chunkMaxSize = <Option<i64>>::sse_decode(deserializer);
+        let mut var_chunkMaxSize = <Option<u64>>::sse_decode(deserializer);
         let mut var_contentMode = <crate::CodeContentMode>::sse_decode(deserializer);
         return crate::TreeSitterProcessConfig {
             structure: var_structure,
@@ -28501,7 +28520,7 @@ impl SseDecode for crate::XmlMetadata {
 impl SseDecode for crate::YakeParams {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_windowSize = <i64>::sse_decode(deserializer);
+        let mut var_windowSize = <u64>::sse_decode(deserializer);
         return crate::YakeParams {
             window_size: var_windowSize,
         };
@@ -37524,13 +37543,6 @@ impl SseEncode for std::collections::HashMap<String, f64> {
     }
 }
 
-impl SseEncode for std::collections::HashMap<String, i64> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <Vec<(String, i64)>>::sse_encode(self.into_iter().collect(), serializer);
-    }
-}
-
 impl SseEncode for std::collections::HashMap<String, u64> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -37920,11 +37932,11 @@ impl SseEncode for crate::BedrockConfig {
 impl SseEncode for crate::BibtexMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.entry_count, serializer);
+        <u64>::sse_encode(self.entry_count, serializer);
         <Vec<String>>::sse_encode(self.citation_keys, serializer);
         <Vec<String>>::sse_encode(self.authors, serializer);
         <Option<crate::YearRange>>::sse_encode(self.year_range, serializer);
-        <Option<std::collections::HashMap<String, i64>>>::sse_encode(self.entry_types, serializer);
+        <Option<std::collections::HashMap<String, u64>>>::sse_encode(self.entry_types, serializer);
     }
 }
 
@@ -38045,7 +38057,7 @@ impl SseEncode for crate::BrowserWait {
 impl SseEncode for crate::CacheStats {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.total_files, serializer);
+        <u64>::sse_encode(self.total_files, serializer);
         <f64>::sse_encode(self.total_size_mb, serializer);
         <f64>::sse_encode(self.available_space_mb, serializer);
         <f64>::sse_encode(self.oldest_file_age_days, serializer);
@@ -38149,15 +38161,15 @@ impl SseEncode for crate::CaptioningConfig {
         <Option<String>>::sse_encode(self.prompt, serializer);
         <i64>::sse_encode(self.min_image_area, serializer);
         <crate::CaptionAltTextMode>::sse_encode(self.alt_text, serializer);
-        <Option<i64>>::sse_encode(self.max_images, serializer);
+        <Option<u64>>::sse_encode(self.max_images, serializer);
     }
 }
 
 impl SseEncode for crate::CellChange {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.row, serializer);
-        <i64>::sse_encode(self.col, serializer);
+        <u64>::sse_encode(self.row, serializer);
+        <u64>::sse_encode(self.col, serializer);
         <String>::sse_encode(self.from, serializer);
         <String>::sse_encode(self.to, serializer);
     }
@@ -38181,8 +38193,8 @@ impl SseEncode for crate::ChunkClassificationConfig {
         <Option<String>>::sse_encode(self.prompt_template, serializer);
         <Vec<crate::ChunkClassificationDefinition>>::sse_encode(self.definitions, serializer);
         <crate::LlmConfig>::sse_encode(self.llm, serializer);
-        <i64>::sse_encode(self.batch_size, serializer);
-        <i64>::sse_encode(self.max_concurrency, serializer);
+        <u64>::sse_encode(self.batch_size, serializer);
+        <u64>::sse_encode(self.max_concurrency, serializer);
     }
 }
 
@@ -38197,11 +38209,11 @@ impl SseEncode for crate::ChunkClassificationDefinition {
 impl SseEncode for crate::ChunkMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.byte_start, serializer);
-        <i64>::sse_encode(self.byte_end, serializer);
-        <Option<i64>>::sse_encode(self.token_count, serializer);
-        <i64>::sse_encode(self.chunk_index, serializer);
-        <i64>::sse_encode(self.total_chunks, serializer);
+        <u64>::sse_encode(self.byte_start, serializer);
+        <u64>::sse_encode(self.byte_end, serializer);
+        <Option<u64>>::sse_encode(self.token_count, serializer);
+        <u64>::sse_encode(self.chunk_index, serializer);
+        <u64>::sse_encode(self.total_chunks, serializer);
         <Option<i64>>::sse_encode(self.first_page, serializer);
         <Option<i64>>::sse_encode(self.last_page, serializer);
         <Option<crate::HeadingContext>>::sse_encode(self.heading_context, serializer);
@@ -38283,8 +38295,8 @@ impl SseEncode for crate::ChunkerType {
 impl SseEncode for crate::ChunkingConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.max_size, serializer);
-        <i64>::sse_encode(self.overlap, serializer);
+        <u64>::sse_encode(self.max_size, serializer);
+        <u64>::sse_encode(self.overlap, serializer);
         <bool>::sse_encode(self.trim, serializer);
         <crate::ChunkerType>::sse_encode(self.chunker_type, serializer);
         <Option<crate::EmbeddingConfig>>::sse_encode(self.embedding, serializer);
@@ -38310,7 +38322,7 @@ impl SseEncode for crate::Citation {
 impl SseEncode for crate::CitationMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.citation_count, serializer);
+        <u64>::sse_encode(self.citation_count, serializer);
         <Option<String>>::sse_encode(self.format, serializer);
         <Vec<String>>::sse_encode(self.authors, serializer);
         <Option<crate::YearRange>>::sse_encode(self.year_range, serializer);
@@ -38350,8 +38362,8 @@ impl SseEncode for crate::CodeChunkInfo {
         <String>::sse_encode(self.text, serializer);
         <Vec<String>>::sse_encode(self.context_path, serializer);
         <Vec<String>>::sse_encode(self.node_types, serializer);
-        <i64>::sse_encode(self.byte_start, serializer);
-        <i64>::sse_encode(self.byte_end, serializer);
+        <u64>::sse_encode(self.byte_start, serializer);
+        <u64>::sse_encode(self.byte_end, serializer);
     }
 }
 
@@ -38377,8 +38389,8 @@ impl SseEncode for crate::CodeDataAttribute {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.value, serializer);
-        <i64>::sse_encode(self.byte_start, serializer);
-        <i64>::sse_encode(self.byte_end, serializer);
+        <u64>::sse_encode(self.byte_start, serializer);
+        <u64>::sse_encode(self.byte_end, serializer);
     }
 }
 
@@ -38390,8 +38402,8 @@ impl SseEncode for crate::CodeDataNode {
         <Option<String>>::sse_encode(self.value, serializer);
         <Vec<crate::CodeDataAttribute>>::sse_encode(self.attributes, serializer);
         <Vec<crate::CodeDataNode>>::sse_encode(self.children, serializer);
-        <i64>::sse_encode(self.byte_start, serializer);
-        <i64>::sse_encode(self.byte_end, serializer);
+        <u64>::sse_encode(self.byte_start, serializer);
+        <u64>::sse_encode(self.byte_end, serializer);
     }
 }
 
@@ -38423,8 +38435,8 @@ impl SseEncode for crate::CodeMetadata {
 impl SseEncode for crate::ConcurrencyConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <Option<i64>>::sse_encode(self.max_threads, serializer);
-        <Option<i64>>::sse_encode(self.max_concurrent_ocr, serializer);
+        <Option<u64>>::sse_encode(self.max_threads, serializer);
+        <Option<u64>>::sse_encode(self.max_concurrent_ocr, serializer);
     }
 }
 
@@ -38460,14 +38472,14 @@ impl SseEncode for crate::ContentConfig {
         <Vec<String>>::sse_encode(self.preserve_tags, serializer);
         <Vec<String>>::sse_encode(self.exclude_selectors, serializer);
         <bool>::sse_encode(self.skip_images, serializer);
-        <Option<i64>>::sse_encode(self.max_depth, serializer);
+        <Option<u64>>::sse_encode(self.max_depth, serializer);
         <bool>::sse_encode(self.wrap, serializer);
-        <i64>::sse_encode(self.wrap_width, serializer);
+        <u64>::sse_encode(self.wrap_width, serializer);
         <bool>::sse_encode(self.include_document_structure, serializer);
         <bool>::sse_encode(self.extract_metadata, serializer);
         <bool>::sse_encode(self.strip_newlines, serializer);
         <String>::sse_encode(self.bullets, serializer);
-        <i64>::sse_encode(self.list_indent_width, serializer);
+        <u64>::sse_encode(self.list_indent_width, serializer);
         <String>::sse_encode(self.strong_em_symbol, serializer);
         <bool>::sse_encode(self.compact_tables, serializer);
         <Vec<String>>::sse_encode(self.keep_inline_images_in, serializer);
@@ -38538,7 +38550,7 @@ impl SseEncode for crate::ConversionOptions {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::HeadingStyle>::sse_encode(self.heading_style, serializer);
         <crate::ListIndentType>::sse_encode(self.list_indent_type, serializer);
-        <i64>::sse_encode(self.list_indent_width, serializer);
+        <u64>::sse_encode(self.list_indent_width, serializer);
         <String>::sse_encode(self.bullets, serializer);
         <String>::sse_encode(self.strong_em_symbol, serializer);
         <bool>::sse_encode(self.escape_asterisks, serializer);
@@ -38557,7 +38569,7 @@ impl SseEncode for crate::ConversionOptions {
         <crate::WhitespaceMode>::sse_encode(self.whitespace_mode, serializer);
         <bool>::sse_encode(self.strip_newlines, serializer);
         <bool>::sse_encode(self.wrap, serializer);
-        <i64>::sse_encode(self.wrap_width, serializer);
+        <u64>::sse_encode(self.wrap_width, serializer);
         <bool>::sse_encode(self.convert_as_inline, serializer);
         <String>::sse_encode(self.sub_symbol, serializer);
         <String>::sse_encode(self.sup_symbol, serializer);
@@ -38581,7 +38593,7 @@ impl SseEncode for crate::ConversionOptions {
         <Option<u64>>::sse_encode(self.max_input_size, serializer);
         <bool>::sse_encode(self.capture_svg, serializer);
         <bool>::sse_encode(self.infer_dimensions, serializer);
-        <Option<i64>>::sse_encode(self.max_depth, serializer);
+        <Option<u64>>::sse_encode(self.max_depth, serializer);
         <Vec<String>>::sse_encode(self.exclude_selectors, serializer);
         <Option<Vec<String>>>::sse_encode(self.data_as_elements, serializer);
         <crate::TierStrategy>::sse_encode(self.tier_strategy, serializer);
@@ -38647,10 +38659,10 @@ impl SseEncode for crate::CoreProperties {
 impl SseEncode for crate::CrawlConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <Option<i64>>::sse_encode(self.max_depth, serializer);
-        <Option<i64>>::sse_encode(self.max_pages, serializer);
-        <Option<i64>>::sse_encode(self.max_links_per_page, serializer);
-        <Option<i64>>::sse_encode(self.max_concurrent, serializer);
+        <Option<u64>>::sse_encode(self.max_depth, serializer);
+        <Option<u64>>::sse_encode(self.max_pages, serializer);
+        <Option<u64>>::sse_encode(self.max_links_per_page, serializer);
+        <Option<u64>>::sse_encode(self.max_concurrent, serializer);
         <crate::CrawlStrategyKind>::sse_encode(self.crawl_strategy, serializer);
         <Option<crate::ContentFilterKind>>::sse_encode(self.content_filter, serializer);
         <Option<String>>::sse_encode(self.bm25_query, serializer);
@@ -38670,22 +38682,22 @@ impl SseEncode for crate::CrawlConfig {
         <std::collections::HashMap<String, String>>::sse_encode(self.custom_headers, serializer);
         <i64>::sse_encode(self.request_timeout, serializer);
         <Option<u64>>::sse_encode(self.rate_limit_ms, serializer);
-        <i64>::sse_encode(self.max_redirects, serializer);
-        <i64>::sse_encode(self.retry_count, serializer);
+        <u64>::sse_encode(self.max_redirects, serializer);
+        <u64>::sse_encode(self.retry_count, serializer);
         <Vec<i64>>::sse_encode(self.retry_codes, serializer);
         <u64>::sse_encode(self.retry_initial_delay_ms, serializer);
         <u64>::sse_encode(self.retry_max_delay_ms, serializer);
         <f64>::sse_encode(self.rate_limit_jitter_ratio, serializer);
         <bool>::sse_encode(self.cookies_enabled, serializer);
         <Option<crate::AuthConfig>>::sse_encode(self.auth, serializer);
-        <Option<i64>>::sse_encode(self.max_body_size, serializer);
+        <Option<u64>>::sse_encode(self.max_body_size, serializer);
         <Vec<String>>::sse_encode(self.remove_tags, serializer);
         <crate::ContentConfig>::sse_encode(self.content, serializer);
-        <Option<i64>>::sse_encode(self.map_limit, serializer);
+        <Option<u64>>::sse_encode(self.map_limit, serializer);
         <Option<String>>::sse_encode(self.map_search, serializer);
         <bool>::sse_encode(self.download_assets, serializer);
         <Vec<crate::AssetCategory>>::sse_encode(self.asset_types, serializer);
-        <Option<i64>>::sse_encode(self.max_asset_size, serializer);
+        <Option<u64>>::sse_encode(self.max_asset_size, serializer);
         <crate::BrowserConfig>::sse_encode(self.browser, serializer);
         <Option<crate::ProxyConfig>>::sse_encode(self.proxy, serializer);
         <Vec<String>>::sse_encode(self.user_agents, serializer);
@@ -38693,7 +38705,7 @@ impl SseEncode for crate::CrawlConfig {
         <bool>::sse_encode(self.follow_document_urls, serializer);
         <Option<i64>>::sse_encode(self.document_url_depth, serializer);
         <bool>::sse_encode(self.download_documents, serializer);
-        <Option<i64>>::sse_encode(self.document_max_size, serializer);
+        <Option<u64>>::sse_encode(self.document_max_size, serializer);
         <Vec<String>>::sse_encode(self.document_mime_types, serializer);
         <Option<String>>::sse_encode(self.document_output_dir, serializer);
         <Option<crate::DocumentContentEncoding>>::sse_encode(self.document_content_encoding, serializer);
@@ -38802,8 +38814,8 @@ impl SseEncode for crate::DbfFieldInfo {
 impl SseEncode for crate::DbfMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.record_count, serializer);
-        <i64>::sse_encode(self.field_count, serializer);
+        <u64>::sse_encode(self.record_count, serializer);
+        <u64>::sse_encode(self.field_count, serializer);
         <Vec<crate::DbfFieldInfo>>::sse_encode(self.fields, serializer);
     }
 }
@@ -38842,10 +38854,10 @@ impl SseEncode for crate::DetectionResult {
 impl SseEncode for crate::DiffHunk {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.from_line, serializer);
-        <i64>::sse_encode(self.from_count, serializer);
-        <i64>::sse_encode(self.to_line, serializer);
-        <i64>::sse_encode(self.to_count, serializer);
+        <u64>::sse_encode(self.from_line, serializer);
+        <u64>::sse_encode(self.from_count, serializer);
+        <u64>::sse_encode(self.to_line, serializer);
+        <u64>::sse_encode(self.to_count, serializer);
         <Vec<crate::DiffLine>>::sse_encode(self.lines, serializer);
     }
 }
@@ -38878,7 +38890,7 @@ impl SseEncode for crate::DiffOptions {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.include_metadata, serializer);
         <bool>::sse_encode(self.include_embedded, serializer);
-        <Option<i64>>::sse_encode(self.max_content_chars, serializer);
+        <Option<u64>>::sse_encode(self.max_content_chars, serializer);
     }
 }
 
@@ -38926,9 +38938,9 @@ impl SseEncode for crate::DocumentContentEncoding {
 impl SseEncode for crate::DocumentCounts {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.pages, serializer);
-        <i64>::sse_encode(self.tables, serializer);
-        <i64>::sse_encode(self.images, serializer);
+        <u64>::sse_encode(self.pages, serializer);
+        <u64>::sse_encode(self.tables, serializer);
+        <u64>::sse_encode(self.images, serializer);
     }
 }
 
@@ -39050,7 +39062,7 @@ impl SseEncode for crate::ElementMetadata {
         <Option<i64>>::sse_encode(self.page_number, serializer);
         <Option<String>>::sse_encode(self.filename, serializer);
         <Option<crate::BoundingBox>>::sse_encode(self.coordinates, serializer);
-        <Option<i64>>::sse_encode(self.element_index, serializer);
+        <Option<u64>>::sse_encode(self.element_index, serializer);
         <std::collections::HashMap<String, String>>::sse_encode(self.additional, serializer);
     }
 }
@@ -39087,7 +39099,7 @@ impl SseEncode for crate::EmailAttachment {
         <Option<String>>::sse_encode(self.name, serializer);
         <Option<String>>::sse_encode(self.filename, serializer);
         <Option<String>>::sse_encode(self.mime_type, serializer);
-        <Option<i64>>::sse_encode(self.size, serializer);
+        <Option<u64>>::sse_encode(self.size, serializer);
         <bool>::sse_encode(self.is_image, serializer);
         <Option<Vec<u8>>>::sse_encode(self.data, serializer);
     }
@@ -39170,7 +39182,7 @@ impl SseEncode for crate::EmbeddedFile {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.name, serializer);
         <Vec<u8>>::sse_encode(self.data, serializer);
-        <i64>::sse_encode(self.compressed_size, serializer);
+        <u64>::sse_encode(self.compressed_size, serializer);
         <Option<String>>::sse_encode(self.mime_type, serializer);
     }
 }
@@ -39180,13 +39192,13 @@ impl SseEncode for crate::EmbeddingConfig {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::EmbeddingModelType>::sse_encode(self.model, serializer);
         <bool>::sse_encode(self.normalize, serializer);
-        <i64>::sse_encode(self.batch_size, serializer);
+        <u64>::sse_encode(self.batch_size, serializer);
         <bool>::sse_encode(self.show_download_progress, serializer);
         <Option<String>>::sse_encode(self.cache_dir, serializer);
         <Option<crate::AccelerationConfig>>::sse_encode(self.acceleration, serializer);
         <u64>::sse_encode(self.embed_timeout_secs, serializer);
-        <Option<i64>>::sse_encode(self.max_sequence_length, serializer);
-        <Option<i64>>::sse_encode(self.dimensions, serializer);
+        <Option<u64>>::sse_encode(self.max_sequence_length, serializer);
+        <Option<u64>>::sse_encode(self.dimensions, serializer);
     }
 }
 
@@ -39208,7 +39220,7 @@ impl SseEncode for crate::EmbeddingModelType {
             } => {
                 <i32>::sse_encode(1, serializer);
                 <String>::sse_encode(model_id, serializer);
-                <i64>::sse_encode(dimensions, serializer);
+                <u64>::sse_encode(dimensions, serializer);
                 <Option<String>>::sse_encode(model_file, serializer);
                 <Option<String>>::sse_encode(revision, serializer);
                 <Option<String>>::sse_encode(pooling, serializer);
@@ -39326,9 +39338,9 @@ impl SseEncode for crate::ExcelSheet {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.markdown, serializer);
-        <i64>::sse_encode(self.row_count, serializer);
-        <i64>::sse_encode(self.col_count, serializer);
-        <i64>::sse_encode(self.cell_count, serializer);
+        <u64>::sse_encode(self.row_count, serializer);
+        <u64>::sse_encode(self.col_count, serializer);
+        <u64>::sse_encode(self.cell_count, serializer);
         <Option<Vec<Vec<String>>>>::sse_encode(self.table_cells, serializer);
     }
 }
@@ -39513,7 +39525,7 @@ impl SseEncode for crate::ExtractionConfig {
         <Option<crate::ConversionOptions>>::sse_encode(self.html_options, serializer);
         <Option<crate::HtmlOutputConfig>>::sse_encode(self.html_output, serializer);
         <u64>::sse_encode(self.extraction_timeout_secs, serializer);
-        <Option<i64>>::sse_encode(self.max_concurrent_extractions, serializer);
+        <Option<u64>>::sse_encode(self.max_concurrent_extractions, serializer);
         <crate::ResultFormat>::sse_encode(self.result_format, serializer);
         <Option<crate::SecurityLimits>>::sse_encode(self.security_limits, serializer);
         <Option<u64>>::sse_encode(self.max_embedded_file_bytes, serializer);
@@ -39534,7 +39546,7 @@ impl SseEncode for crate::ExtractionConfig {
         <Option<crate::CsvConfig>>::sse_encode(self.csv, serializer);
         <Option<crate::GeoJsonExtractionConfig>>::sse_encode(self.geojson, serializer);
         <crate::UrlExtractionConfig>::sse_encode(self.url, serializer);
-        <i64>::sse_encode(self.max_archive_depth, serializer);
+        <u64>::sse_encode(self.max_archive_depth, serializer);
         <Option<crate::TreeSitterConfig>>::sse_encode(self.tree_sitter, serializer);
         <Option<crate::StructuredExtractionConfig>>::sse_encode(self.structured_extraction, serializer);
         <Option<crate::NerConfig>>::sse_encode(self.ner, serializer);
@@ -39566,7 +39578,7 @@ impl SseEncode for crate::ExtractionDiff {
 impl SseEncode for crate::ExtractionErrorItem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.index, serializer);
+        <u64>::sse_encode(self.index, serializer);
         <i64>::sse_encode(self.code, serializer);
         <crate::ExtractionErrorType>::sse_encode(self.error_type, serializer);
         <String>::sse_encode(self.source, serializer);
@@ -39639,7 +39651,7 @@ impl SseEncode for crate::ExtractionResult {
         <Vec<crate::ExtractionErrorItem>>::sse_encode(self.errors, serializer);
         <crate::ExtractionSummary>::sse_encode(self.summary, serializer);
         <Vec<String>>::sse_encode(self.crawl_final_urls, serializer);
-        <i64>::sse_encode(self.crawl_redirect_count, serializer);
+        <u64>::sse_encode(self.crawl_redirect_count, serializer);
         <Vec<String>>::sse_encode(self.crawl_unique_normalized_urls, serializer);
     }
 }
@@ -39647,12 +39659,12 @@ impl SseEncode for crate::ExtractionResult {
 impl SseEncode for crate::ExtractionSummary {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.inputs, serializer);
-        <i64>::sse_encode(self.results, serializer);
-        <i64>::sse_encode(self.errors, serializer);
-        <i64>::sse_encode(self.remote_urls, serializer);
-        <i64>::sse_encode(self.pages_crawled, serializer);
-        <i64>::sse_encode(self.documents_downloaded, serializer);
+        <u64>::sse_encode(self.inputs, serializer);
+        <u64>::sse_encode(self.results, serializer);
+        <u64>::sse_encode(self.errors, serializer);
+        <u64>::sse_encode(self.remote_urls, serializer);
+        <u64>::sse_encode(self.pages_crawled, serializer);
+        <u64>::sse_encode(self.documents_downloaded, serializer);
     }
 }
 
@@ -39727,7 +39739,7 @@ impl SseEncode for crate::FootnoteAnchor {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.label, serializer);
-        <i64>::sse_encode(self.offset, serializer);
+        <u64>::sse_encode(self.offset, serializer);
     }
 }
 
@@ -39743,7 +39755,7 @@ impl SseEncode for crate::FootnoteDefinition {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.label, serializer);
         <String>::sse_encode(self.content, serializer);
-        <i64>::sse_encode(self.offset, serializer);
+        <u64>::sse_encode(self.offset, serializer);
     }
 }
 
@@ -40165,7 +40177,7 @@ impl SseEncode for crate::HierarchyConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.enabled, serializer);
-        <i64>::sse_encode(self.k_clusters, serializer);
+        <u64>::sse_encode(self.k_clusters, serializer);
         <bool>::sse_encode(self.include_bbox, serializer);
     }
 }
@@ -40570,7 +40582,7 @@ impl SseEncode for crate::Keyword {
         <String>::sse_encode(self.text, serializer);
         <f64>::sse_encode(self.score, serializer);
         <crate::KeywordAlgorithm>::sse_encode(self.algorithm, serializer);
-        <Option<Vec<i64>>>::sse_encode(self.positions, serializer);
+        <Option<Vec<u64>>>::sse_encode(self.positions, serializer);
     }
 }
 
@@ -40594,8 +40606,8 @@ impl SseEncode for crate::KeywordConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::KeywordAlgorithm>::sse_encode(self.algorithm, serializer);
-        <i64>::sse_encode(self.max_keywords, serializer);
-        <i64>::sse_encode(self.max_input_bytes, serializer);
+        <u64>::sse_encode(self.max_keywords, serializer);
+        <u64>::sse_encode(self.max_input_bytes, serializer);
         <f64>::sse_encode(self.min_score, serializer);
         <crate::NgramRange>::sse_encode(self.ngram_range, serializer);
         <Option<String>>::sse_encode(self.language, serializer);
@@ -40628,9 +40640,9 @@ impl SseEncode for crate::LateInteractionConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::LateInteractionModelType>::sse_encode(self.model, serializer);
-        <i64>::sse_encode(self.batch_size, serializer);
-        <i64>::sse_encode(self.max_length, serializer);
-        <i64>::sse_encode(self.query_max_length, serializer);
+        <u64>::sse_encode(self.batch_size, serializer);
+        <u64>::sse_encode(self.max_length, serializer);
+        <u64>::sse_encode(self.query_max_length, serializer);
         <bool>::sse_encode(self.show_download_progress, serializer);
         <Option<String>>::sse_encode(self.cache_dir, serializer);
         <Option<crate::AccelerationConfig>>::sse_encode(self.acceleration, serializer);
@@ -40641,7 +40653,7 @@ impl SseEncode for crate::LateInteractionConfig {
 impl SseEncode for crate::LateInteractionMatch {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.index, serializer);
+        <u64>::sse_encode(self.index, serializer);
         <f64>::sse_encode(self.score, serializer);
     }
 }
@@ -40686,9 +40698,9 @@ impl SseEncode for crate::LateInteractionPreset {
         <String>::sse_encode(self.model_repo, serializer);
         <String>::sse_encode(self.model_file, serializer);
         <Vec<String>>::sse_encode(self.additional_files, serializer);
-        <i64>::sse_encode(self.max_length, serializer);
-        <i64>::sse_encode(self.query_max_length, serializer);
-        <i64>::sse_encode(self.dim, serializer);
+        <u64>::sse_encode(self.max_length, serializer);
+        <u64>::sse_encode(self.query_max_length, serializer);
+        <u64>::sse_encode(self.dim, serializer);
         <String>::sse_encode(self.description, serializer);
     }
 }
@@ -41640,6 +41652,16 @@ impl SseEncode for Vec<i64> {
     }
 }
 
+impl SseEncode for Vec<u64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <u64>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -41686,16 +41708,6 @@ impl SseEncode for Vec<(String, f64)> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <(String, f64)>::sse_encode(item, serializer);
-        }
-    }
-}
-
-impl SseEncode for Vec<(String, i64)> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <(String, i64)>::sse_encode(item, serializer);
         }
     }
 }
@@ -41920,7 +41932,7 @@ impl SseEncode for crate::LlmBudgetConfig {
 impl SseEncode for crate::LlmCacheConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <Option<i64>>::sse_encode(self.max_entries, serializer);
+        <Option<u64>>::sse_encode(self.max_entries, serializer);
         <Option<u64>>::sse_encode(self.ttl_seconds, serializer);
         <Option<String>>::sse_encode(self.backend, serializer);
         <Option<std::collections::HashMap<String, String>>>::sse_encode(self.backend_config, serializer);
@@ -41956,8 +41968,8 @@ impl SseEncode for crate::LlmConfig {
         <Option<u64>>::sse_encode(self.health_check_secs, serializer);
         <Option<crate::BedrockConfig>>::sse_encode(self.bedrock, serializer);
         <Option<crate::CredentialProviderConfig>>::sse_encode(self.credential_provider, serializer);
-        <Option<i64>>::sse_encode(self.max_concurrency, serializer);
-        <Option<i64>>::sse_encode(self.max_response_bytes, serializer);
+        <Option<u64>>::sse_encode(self.max_concurrency, serializer);
+        <Option<u64>>::sse_encode(self.max_response_bytes, serializer);
     }
 }
 
@@ -42184,8 +42196,8 @@ impl SseEncode for crate::NewlineStyle {
 impl SseEncode for crate::NgramRange {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.min, serializer);
-        <i64>::sse_encode(self.max, serializer);
+        <u64>::sse_encode(self.min, serializer);
+        <u64>::sse_encode(self.max, serializer);
     }
 }
 
@@ -42377,7 +42389,7 @@ impl SseEncode for crate::OcrConfig {
         <Option<crate::OcrPipelineConfig>>::sse_encode(self.pipeline, serializer);
         <Option<bool>>::sse_encode(self.auto_rotate, serializer);
         <crate::VlmFallbackPolicy>::sse_encode(self.vlm_fallback, serializer);
-        <Option<i64>>::sse_encode(self.vlm_escalation_max_pages, serializer);
+        <Option<u64>>::sse_encode(self.vlm_escalation_max_pages, serializer);
         <Option<crate::LlmConfig>>::sse_encode(self.vlm_config, serializer);
         <Option<String>>::sse_encode(self.vlm_prompt, serializer);
         <Option<crate::AccelerationConfig>>::sse_encode(self.acceleration, serializer);
@@ -42535,26 +42547,26 @@ impl SseEncode for crate::OcrPoint {
 impl SseEncode for crate::OcrQualityThresholds {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.min_total_non_whitespace, serializer);
+        <u64>::sse_encode(self.min_total_non_whitespace, serializer);
         <f64>::sse_encode(self.min_non_whitespace_per_page, serializer);
-        <i64>::sse_encode(self.min_meaningful_word_len, serializer);
-        <i64>::sse_encode(self.min_meaningful_words, serializer);
+        <u64>::sse_encode(self.min_meaningful_word_len, serializer);
+        <u64>::sse_encode(self.min_meaningful_words, serializer);
         <f64>::sse_encode(self.min_alnum_ratio, serializer);
-        <i64>::sse_encode(self.min_garbage_chars, serializer);
+        <u64>::sse_encode(self.min_garbage_chars, serializer);
         <f64>::sse_encode(self.max_fragmented_word_ratio, serializer);
         <f64>::sse_encode(self.critical_fragmented_word_ratio, serializer);
         <f64>::sse_encode(self.max_ocr_output_fragmented_word_ratio, serializer);
         <f64>::sse_encode(self.min_ocr_mean_confidence, serializer);
-        <i64>::sse_encode(self.min_words_for_ocr_output_check, serializer);
+        <u64>::sse_encode(self.min_words_for_ocr_output_check, serializer);
         <f64>::sse_encode(self.max_ocr_output_dict_invalid_word_ratio, serializer);
         <bool>::sse_encode(self.discard_suspected_ocr_noise, serializer);
         <bool>::sse_encode(self.prune_symbol_noise_lines, serializer);
         <f64>::sse_encode(self.min_avg_word_length, serializer);
-        <i64>::sse_encode(self.min_words_for_avg_length_check, serializer);
+        <u64>::sse_encode(self.min_words_for_avg_length_check, serializer);
         <f64>::sse_encode(self.min_consecutive_repeat_ratio, serializer);
-        <i64>::sse_encode(self.min_words_for_repeat_check, serializer);
-        <i64>::sse_encode(self.substantive_min_chars, serializer);
-        <i64>::sse_encode(self.non_text_min_chars, serializer);
+        <u64>::sse_encode(self.min_words_for_repeat_check, serializer);
+        <u64>::sse_encode(self.substantive_min_chars, serializer);
+        <u64>::sse_encode(self.non_text_min_chars, serializer);
         <f64>::sse_encode(self.alnum_ws_ratio_threshold, serializer);
         <f64>::sse_encode(self.pipeline_min_quality, serializer);
         <f64>::sse_encode(self.min_undecodable_ratio, serializer);
@@ -42631,12 +42643,12 @@ impl SseEncode for Option<std::collections::HashMap<String, f64>> {
     }
 }
 
-impl SseEncode for Option<std::collections::HashMap<String, i64>> {
+impl SseEncode for Option<std::collections::HashMap<String, u64>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
-            <std::collections::HashMap<String, i64>>::sse_encode(value, serializer);
+            <std::collections::HashMap<String, u64>>::sse_encode(value, serializer);
         }
     }
 }
@@ -43961,6 +43973,16 @@ impl SseEncode for Option<Vec<i64>> {
     }
 }
 
+impl SseEncode for Option<Vec<u64>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<u64>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<Vec<u8>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -44120,8 +44142,8 @@ impl SseEncode for crate::PaddleOcrVlTaskKind {
 impl SseEncode for crate::PageBoundary {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.byte_start, serializer);
-        <i64>::sse_encode(self.byte_end, serializer);
+        <u64>::sse_encode(self.byte_start, serializer);
+        <u64>::sse_encode(self.byte_end, serializer);
         <i64>::sse_encode(self.page_number, serializer);
     }
 }
@@ -44140,7 +44162,7 @@ impl SseEncode for crate::PageClassificationConfig {
         <Option<String>>::sse_encode(self.prompt_template, serializer);
         <Vec<String>>::sse_encode(self.labels, serializer);
         <bool>::sse_encode(self.multi_label, serializer);
-        <Option<i64>>::sse_encode(self.max_pages, serializer);
+        <Option<u64>>::sse_encode(self.max_pages, serializer);
         <crate::LlmConfig>::sse_encode(self.llm, serializer);
     }
 }
@@ -44319,8 +44341,8 @@ impl SseEncode for crate::ParsedScale {
 impl SseEncode for crate::PatternMatch {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.start, serializer);
-        <i64>::sse_encode(self.end, serializer);
+        <u64>::sse_encode(self.start, serializer);
+        <u64>::sse_encode(self.end, serializer);
         <crate::PiiCategory>::sse_encode(self.category, serializer);
         <String>::sse_encode(self.text, serializer);
         <Option<String>>::sse_encode(self.country, serializer);
@@ -44544,8 +44566,8 @@ impl SseEncode for crate::PiiCategory {
 impl SseEncode for crate::PixelDimensions {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.width, serializer);
-        <i64>::sse_encode(self.height, serializer);
+        <u64>::sse_encode(self.width, serializer);
+        <u64>::sse_encode(self.height, serializer);
     }
 }
 
@@ -44565,7 +44587,7 @@ impl SseEncode for crate::PlanRegionConfig {
         <bool>::sse_encode(self.enabled, serializer);
         <f64>::sse_encode(self.snap_tolerance, serializer);
         <f64>::sse_encode(self.gap_tolerance, serializer);
-        <i64>::sse_encode(self.max_segments, serializer);
+        <u64>::sse_encode(self.max_segments, serializer);
     }
 }
 
@@ -44592,7 +44614,7 @@ impl SseEncode for crate::PolygonAnnotationInput {
 impl SseEncode for crate::PolygonAnnotationPlacement {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.page_index, serializer);
+        <u64>::sse_encode(self.page_index, serializer);
         <crate::PolygonAnnotationInput>::sse_encode(self.annotation, serializer);
     }
 }
@@ -44753,7 +44775,7 @@ impl SseEncode for crate::PSMMode {
 impl SseEncode for crate::PstMetadata {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.message_count, serializer);
+        <u64>::sse_encode(self.message_count, serializer);
     }
 }
 
@@ -44779,8 +44801,8 @@ impl SseEncode for crate::QrCode {
 impl SseEncode for crate::RakeParams {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.min_word_length, serializer);
-        <i64>::sse_encode(self.max_words_per_phrase, serializer);
+        <u64>::sse_encode(self.min_word_length, serializer);
+        <u64>::sse_encode(self.max_words_per_phrase, serializer);
     }
 }
 
@@ -44798,14 +44820,6 @@ impl SseEncode for (String, f64) {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.0, serializer);
         <f64>::sse_encode(self.1, serializer);
-    }
-}
-
-impl SseEncode for (String, i64) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.0, serializer);
-        <i64>::sse_encode(self.1, serializer);
     }
 }
 
@@ -44987,7 +45001,7 @@ impl SseEncode for crate::RendererCapabilities {
 impl SseEncode for crate::RerankedDocument {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.index, serializer);
+        <u64>::sse_encode(self.index, serializer);
         <f64>::sse_encode(self.score, serializer);
         <String>::sse_encode(self.document, serializer);
     }
@@ -44997,8 +45011,8 @@ impl SseEncode for crate::RerankerConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::RerankerModelType>::sse_encode(self.model, serializer);
-        <Option<i64>>::sse_encode(self.top_k, serializer);
-        <i64>::sse_encode(self.batch_size, serializer);
+        <Option<u64>>::sse_encode(self.top_k, serializer);
+        <u64>::sse_encode(self.batch_size, serializer);
         <bool>::sse_encode(self.show_download_progress, serializer);
         <Option<String>>::sse_encode(self.cache_dir, serializer);
         <Option<crate::AccelerationConfig>>::sse_encode(self.acceleration, serializer);
@@ -45083,25 +45097,25 @@ impl SseEncode for crate::RevisionAnchor {
         match self {
             crate::RevisionAnchor::Paragraph { index } => {
                 <i32>::sse_encode(0, serializer);
-                <i64>::sse_encode(index, serializer);
+                <u64>::sse_encode(index, serializer);
             }
             crate::RevisionAnchor::TableCell { row, col, table_index } => {
                 <i32>::sse_encode(1, serializer);
-                <i64>::sse_encode(row, serializer);
-                <i64>::sse_encode(col, serializer);
-                <i64>::sse_encode(table_index, serializer);
+                <u64>::sse_encode(row, serializer);
+                <u64>::sse_encode(col, serializer);
+                <u64>::sse_encode(table_index, serializer);
             }
             crate::RevisionAnchor::Page { index } => {
                 <i32>::sse_encode(2, serializer);
-                <i64>::sse_encode(index, serializer);
+                <u64>::sse_encode(index, serializer);
             }
             crate::RevisionAnchor::Slide { index } => {
                 <i32>::sse_encode(3, serializer);
-                <i64>::sse_encode(index, serializer);
+                <u64>::sse_encode(index, serializer);
             }
             crate::RevisionAnchor::Sheet { index, name } => {
                 <i32>::sse_encode(4, serializer);
-                <i64>::sse_encode(index, serializer);
+                <u64>::sse_encode(index, serializer);
                 <Option<String>>::sse_encode(name, serializer);
             }
             _ => {
@@ -45158,17 +45172,17 @@ impl SseEncode for crate::SchemaCompliance {
 impl SseEncode for crate::SecurityLimits {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.max_archive_size, serializer);
-        <i64>::sse_encode(self.max_compression_ratio, serializer);
-        <i64>::sse_encode(self.max_files_in_archive, serializer);
-        <i64>::sse_encode(self.max_nesting_depth, serializer);
-        <i64>::sse_encode(self.max_entity_length, serializer);
-        <i64>::sse_encode(self.max_content_size, serializer);
-        <i64>::sse_encode(self.max_iterations, serializer);
-        <i64>::sse_encode(self.max_xml_depth, serializer);
-        <i64>::sse_encode(self.max_table_cells, serializer);
-        <Option<i64>>::sse_encode(self.max_pages, serializer);
-        <i64>::sse_encode(self.max_html_elements, serializer);
+        <u64>::sse_encode(self.max_archive_size, serializer);
+        <u64>::sse_encode(self.max_compression_ratio, serializer);
+        <u64>::sse_encode(self.max_files_in_archive, serializer);
+        <u64>::sse_encode(self.max_nesting_depth, serializer);
+        <u64>::sse_encode(self.max_entity_length, serializer);
+        <u64>::sse_encode(self.max_content_size, serializer);
+        <u64>::sse_encode(self.max_iterations, serializer);
+        <u64>::sse_encode(self.max_xml_depth, serializer);
+        <u64>::sse_encode(self.max_table_cells, serializer);
+        <Option<u64>>::sse_encode(self.max_pages, serializer);
+        <u64>::sse_encode(self.max_html_elements, serializer);
     }
 }
 
@@ -45178,13 +45192,13 @@ impl SseEncode for crate::ServerConfig {
         <String>::sse_encode(self.host, serializer);
         <i64>::sse_encode(self.port, serializer);
         <Vec<String>>::sse_encode(self.cors_origins, serializer);
-        <i64>::sse_encode(self.max_request_body_bytes, serializer);
-        <i64>::sse_encode(self.max_multipart_field_bytes, serializer);
+        <u64>::sse_encode(self.max_request_body_bytes, serializer);
+        <u64>::sse_encode(self.max_multipart_field_bytes, serializer);
         <u64>::sse_encode(self.job_timeout_secs, serializer);
-        <Option<Vec<i64>>>::sse_encode(self.__alef_carried_max_concurrent_requests, serializer);
+        <Option<Vec<u64>>>::sse_encode(self.__alef_carried_max_concurrent_requests, serializer);
         <Option<u64>>::sse_encode(self.__alef_carried_request_timeout_secs, serializer);
-        <Option<i64>>::sse_encode(self.__alef_carried_max_inputs_per_request, serializer);
-        <Option<i64>>::sse_encode(self.__alef_carried_max_queued_job_bytes, serializer);
+        <Option<u64>>::sse_encode(self.__alef_carried_max_inputs_per_request, serializer);
+        <Option<u64>>::sse_encode(self.__alef_carried_max_queued_job_bytes, serializer);
         <Option<Vec<String>>>::sse_encode(self.__alef_carried_warm, serializer);
         <Option<bool>>::sse_encode(self.__alef_carried_allow_local_uri_inputs, serializer);
         <Option<bool>>::sse_encode(self.__alef_carried_allow_unauthenticated, serializer);
@@ -45303,8 +45317,8 @@ impl SseEncode for crate::SparseEmbeddingConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::SparseEmbeddingModelType>::sse_encode(self.model, serializer);
-        <i64>::sse_encode(self.batch_size, serializer);
-        <i64>::sse_encode(self.max_length, serializer);
+        <u64>::sse_encode(self.batch_size, serializer);
+        <u64>::sse_encode(self.max_length, serializer);
         <bool>::sse_encode(self.show_download_progress, serializer);
         <Option<String>>::sse_encode(self.cache_dir, serializer);
         <Option<crate::AccelerationConfig>>::sse_encode(self.acceleration, serializer);
@@ -45352,7 +45366,7 @@ impl SseEncode for crate::SparseEmbeddingPreset {
         <String>::sse_encode(self.model_repo, serializer);
         <String>::sse_encode(self.model_file, serializer);
         <Vec<String>>::sse_encode(self.additional_files, serializer);
-        <i64>::sse_encode(self.max_length, serializer);
+        <u64>::sse_encode(self.max_length, serializer);
         <String>::sse_encode(self.description, serializer);
     }
 }
@@ -45390,7 +45404,7 @@ impl SseEncode for crate::StructuredDataResult {
         <String>::sse_encode(self.content, serializer);
         <String>::sse_encode(self.format, serializer);
         <std::collections::HashMap<String, String>>::sse_encode(self.metadata, serializer);
-        <i64>::sse_encode(self.text_field_count, serializer);
+        <u64>::sse_encode(self.text_field_count, serializer);
         <Option<String>>::sse_encode(self.value, serializer);
     }
 }
@@ -45518,7 +45532,7 @@ impl SseEncode for crate::TableChunkingMode {
 impl SseEncode for crate::TableDiff {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.from_index, serializer);
+        <u64>::sse_encode(self.from_index, serializer);
         <Vec<crate::CellChange>>::sse_encode(self.cell_changes, serializer);
     }
 }
@@ -45738,7 +45752,7 @@ impl SseEncode for crate::TranslationConfig {
         <String>::sse_encode(self.target_lang, serializer);
         <Option<String>>::sse_encode(self.source_lang, serializer);
         <bool>::sse_encode(self.preserve_markup, serializer);
-        <i64>::sse_encode(self.max_segment_chars, serializer);
+        <u64>::sse_encode(self.max_segment_chars, serializer);
         <crate::LlmConfig>::sse_encode(self.llm, serializer);
     }
 }
@@ -45765,7 +45779,7 @@ impl SseEncode for crate::TreeSitterProcessConfig {
         <bool>::sse_encode(self.symbols, serializer);
         <bool>::sse_encode(self.diagnostics, serializer);
         <bool>::sse_encode(self.data_extraction, serializer);
-        <Option<i64>>::sse_encode(self.chunk_max_size, serializer);
+        <Option<u64>>::sse_encode(self.chunk_max_size, serializer);
         <crate::CodeContentMode>::sse_encode(self.content_mode, serializer);
     }
 }
@@ -46188,7 +46202,7 @@ impl SseEncode for crate::XmlMetadata {
 impl SseEncode for crate::YakeParams {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i64>::sse_encode(self.window_size, serializer);
+        <u64>::sse_encode(self.window_size, serializer);
     }
 }
 

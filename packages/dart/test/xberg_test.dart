@@ -9,14 +9,14 @@ void main() {
     // immediately instead of shipping green with a suite that asserts nothing about
     // the generated API. Create-only scaffold seed. ~keep
     final a = xberg.CacheStats(
-      totalFiles: 1,
+      totalFiles: BigInt.one,
       totalSizeMb: 1.5,
       availableSpaceMb: 1.5,
       oldestFileAgeDays: 1.5,
       newestFileAgeDays: 1.5,
     );
     final b = xberg.CacheStats(
-      totalFiles: 1,
+      totalFiles: BigInt.one,
       totalSizeMb: 1.5,
       availableSpaceMb: 1.5,
       oldestFileAgeDays: 1.5,

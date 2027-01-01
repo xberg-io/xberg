@@ -28,6 +28,10 @@ pub use self::ocr_switches::OcrSwitches;
 pub use self::runtime::ExtractionRuntime;
 #[cfg(feature = "svg")]
 pub use self::types::SvgOptions;
+#[cfg(feature = "archives")]
+pub(crate) use self::types::canonical_archive_image_ocr_mime;
+#[cfg(any(feature = "archives", feature = "api", feature = "mcp"))]
+pub(crate) use self::types::normalize_archive_image_ocr_rules;
 pub use self::types::{
     ExtractInput, ExtractInputKind, ExtractionErrorItem, ExtractionErrorType, ExtractionResult, ExtractionSummary,
     ImageExtractionConfig, ImageOutputFormat, LanguageDetectionConfig, MimeDetectionPolicy, ReductionLevel,

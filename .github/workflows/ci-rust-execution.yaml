@@ -694,11 +694,8 @@ jobs:
           done
 
           cargo test --locked -p xberg --no-default-features --features "${TRACT_FEATURES}" --lib \
-            -- sceptre_ocr:: doc_orientation:: layout:: paddle_ocr:: 2>&1 | tee /tmp/tract-no-ort-run.log
-          if ! grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/tract-no-ort-run.log; then
-            echo "::error::no-ORT tract leg matched tests via --list but the run reported 0 passed -- see /tmp/tract-no-ort-run.log" >&2
-            exit 1
-          fi
+            -- sceptre_ocr:: doc_orientation:: layout:: paddle_ocr:: --color never 2>&1 | tee /tmp/tract-no-ort-run.log
+          python3 scripts/ci/rust/verify-tract-namespace-receipts.py /tmp/tract-no-ort-run.log
         shell: bash
 
       - uses: ./.github/actions/setup-paddle-ocr-models

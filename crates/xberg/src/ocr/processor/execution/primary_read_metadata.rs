@@ -12,6 +12,7 @@ pub(super) struct PrimaryRead<'a> {
     pub(super) config: &'a TesseractConfig,
     pub(super) dimensions: (u32, u32),
     pub(super) image_preprocessing: Option<ImagePreprocessingMetadata>,
+    pub(super) pale_strokes_lost: bool,
     pub(super) auto_rotate_unavailable: bool,
     pub(super) auto_rotate_failed: bool,
     pub(super) dictionary_line_counts: (usize, usize),
@@ -33,6 +34,7 @@ pub(super) fn build(read: PrimaryRead<'_>) -> Result<ReadMetadata, OcrError> {
         processed_size: Some(read.dimensions),
         psm: Some(i32::from(read.config.psm)),
         backend_rotation: read.backend_rotation,
+        pale_strokes_lost: read.pale_strokes_lost,
         ..Default::default()
     };
     let mut metadata: HashMap<String, serde_json::Value> = HashMap::new();
@@ -158,6 +160,7 @@ mod tests {
             config,
             dimensions: (400, 200),
             image_preprocessing: None,
+            pale_strokes_lost: false,
             auto_rotate_unavailable: false,
             auto_rotate_failed: false,
             dictionary_line_counts: (0, 0),

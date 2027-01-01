@@ -167,6 +167,11 @@ fn otsu_threshold(luminance: &[u8]) -> Option<u8> {
     for &value in luminance {
         histogram[usize::from(value)] += 1;
     }
+    otsu_level(&histogram)
+}
+
+/// [`otsu_threshold`] of a raster whose histogram is already counted.
+pub(crate) fn otsu_level(histogram: &[u64; GRAY_LEVELS]) -> Option<u8> {
     let total: u64 = histogram.iter().sum();
     let weighted_total: u64 = histogram
         .iter()

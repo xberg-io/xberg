@@ -1,9 +1,11 @@
 //! The engine marks a read whose table cells can hold a text that is not a word of their region.
 
 use super::*;
+#[cfg(any(feature = "pdf", feature = "bundle-tessdata-eng"))]
 use crate::core::config::OutputFormat;
 use crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY;
 
+#[cfg(any(feature = "pdf", feature = "bundle-tessdata-eng"))]
 fn marked(result: &OcrExtractionResult) -> bool {
     result.metadata.contains_key(OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY)
 }

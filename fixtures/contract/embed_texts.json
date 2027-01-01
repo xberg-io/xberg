@@ -12,6 +12,14 @@
 		"contract",
 		"embeddings"
 	],
+	"skip": {
+		"languages": [
+			"wasm",
+			"dart",
+			"kotlin_android"
+		],
+		"reason": "These bindings are built without the embeddings feature"
+	},
 	"call": "embed_texts",
 	"input": {
 		"texts": [

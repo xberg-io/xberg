@@ -82,6 +82,10 @@ pub(crate) fn config_fingerprint(config: &ExtractionConfig, mime: Option<&str>) 
     if let Some(identity) = set_identity {
         update_field(&mut hasher, Some(identity.as_bytes()));
     }
+    if let Some(fallback) = normalized.runtime.archive_member_image_ocr_override {
+        update_field(&mut hasher, Some(b"archive_member_image_ocr_override"));
+        update_field(&mut hasher, Some(&[u8::from(fallback)]));
+    }
 
     Some(hasher.finalize())
 }

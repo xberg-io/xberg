@@ -28,7 +28,7 @@ void main() {
     expect(preview.errors, isEmpty);
     expect(preview.results.single.content, contains('First page body'));
     expect(preview.results.single.content, isNot(contains('Last page body')));
-    expect(preview.results.single.counts.pages, 3);
+    expect(preview.results.single.counts.pages, BigInt.from(3));
     final full = await xberg.XbergBridge.extract(input, config: config);
     expect(full.results.single.content, contains('Last page body'));
   });

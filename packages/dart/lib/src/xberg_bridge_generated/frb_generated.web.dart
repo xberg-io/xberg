@@ -312,8 +312,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_DartFn_Inputs_String_Output_bool_AnyhowException(dynamic raw);
 
   @protected
-  FutureOr<PlatformInt64> Function(String)
-  dco_decode_DartFn_Inputs_String_Output_i_64_AnyhowException(dynamic raw);
+  FutureOr<BigInt> Function(String)
+  dco_decode_DartFn_Inputs_String_Output_u_64_AnyhowException(dynamic raw);
 
   @protected
   FutureOr<bool> Function(String, String)
@@ -376,6 +376,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FutureOr<BigInt> Function()
+  dco_decode_DartFn_Inputs__Output_u_64_AnyhowException(dynamic raw);
+
+  @protected
   FutureOr<ExtractedDocument> Function(ExtractInput, ExtractionConfig)
   dco_decode_DartFn_Inputs_extract_input_extraction_config_Output_extracted_document_AnyhowException(
     dynamic raw,
@@ -431,9 +435,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Map<String, double> dco_decode_Map_String_f_64_None(dynamic raw);
-
-  @protected
-  Map<String, PlatformInt64> dco_decode_Map_String_i_64_None(dynamic raw);
 
   @protected
   Map<String, BigInt> dco_decode_Map_String_u_64_None(dynamic raw);
@@ -1967,6 +1968,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
 
   @protected
+  Uint64List dco_decode_list_prim_u_64_strict(dynamic raw);
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
@@ -1983,9 +1987,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(String, double)> dco_decode_list_record_string_f_64(dynamic raw);
-
-  @protected
-  List<(String, PlatformInt64)> dco_decode_list_record_string_i_64(dynamic raw);
 
   @protected
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
@@ -2186,7 +2187,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Map<String, double>? dco_decode_opt_Map_String_f_64_None(dynamic raw);
 
   @protected
-  Map<String, PlatformInt64>? dco_decode_opt_Map_String_i_64_None(dynamic raw);
+  Map<String, BigInt>? dco_decode_opt_Map_String_u_64_None(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -2733,6 +2734,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
 
   @protected
+  Uint64List? dco_decode_opt_list_prim_u_64_strict(dynamic raw);
+
+  @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -2912,9 +2916,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, double) dco_decode_record_string_f_64(dynamic raw);
-
-  @protected
-  (String, PlatformInt64) dco_decode_record_string_i_64(dynamic raw);
 
   @protected
   (String, String) dco_decode_record_string_string(dynamic raw);
@@ -3432,11 +3433,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Map<String, double> sse_decode_Map_String_f_64_None(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  Map<String, PlatformInt64> sse_decode_Map_String_i_64_None(
     SseDeserializer deserializer,
   );
 
@@ -5326,6 +5322,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int64List sse_decode_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
+  Uint64List sse_decode_list_prim_u_64_strict(SseDeserializer deserializer);
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
@@ -5346,11 +5345,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(String, double)> sse_decode_list_record_string_f_64(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<(String, PlatformInt64)> sse_decode_list_record_string_i_64(
     SseDeserializer deserializer,
   );
 
@@ -5611,7 +5605,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  Map<String, PlatformInt64>? sse_decode_opt_Map_String_i_64_None(
+  Map<String, BigInt>? sse_decode_opt_Map_String_u_64_None(
     SseDeserializer deserializer,
   );
 
@@ -6338,6 +6332,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
 
   @protected
+  Uint64List? sse_decode_opt_list_prim_u_64_strict(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -6545,11 +6544,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   (String, double) sse_decode_record_string_f_64(SseDeserializer deserializer);
-
-  @protected
-  (String, PlatformInt64) sse_decode_record_string_i_64(
-    SseDeserializer deserializer,
-  );
 
   @protected
   (String, String) sse_decode_record_string_string(
@@ -7152,8 +7146,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_DartFn_Inputs_String_Output_i_64_AnyhowException(
-    FutureOr<PlatformInt64> Function(String) self,
+  void sse_encode_DartFn_Inputs_String_Output_u_64_AnyhowException(
+    FutureOr<BigInt> Function(String) self,
     SseSerializer serializer,
   );
 
@@ -7227,6 +7221,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_DartFn_Inputs__Output_u_64_AnyhowException(
+    FutureOr<BigInt> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void
   sse_encode_DartFn_Inputs_extract_input_extraction_config_Output_extracted_document_AnyhowException(
     FutureOr<ExtractedDocument> Function(ExtractInput, ExtractionConfig) self,
@@ -7292,12 +7292,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_Map_String_f_64_None(
     Map<String, double> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_Map_String_i_64_None(
-    Map<String, PlatformInt64> self,
     SseSerializer serializer,
   );
 
@@ -9741,6 +9735,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_u_64_strict(
+    Uint64List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
@@ -9767,12 +9767,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_record_string_f_64(
     List<(String, double)> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_record_string_i_64(
-    List<(String, PlatformInt64)> self,
     SseSerializer serializer,
   );
 
@@ -10101,8 +10095,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_opt_Map_String_i_64_None(
-    Map<String, PlatformInt64>? self,
+  void sse_encode_opt_Map_String_u_64_None(
+    Map<String, BigInt>? self,
     SseSerializer serializer,
   );
 
@@ -10966,6 +10960,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_list_prim_u_64_strict(
+    Uint64List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_prim_u_8_strict(
     Uint8List? self,
     SseSerializer serializer,
@@ -11226,12 +11226,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_string_f_64(
     (String, double) self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_record_string_i_64(
-    (String, PlatformInt64) self,
     SseSerializer serializer,
   );
 

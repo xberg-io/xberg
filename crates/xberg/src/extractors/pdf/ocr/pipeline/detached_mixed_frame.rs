@@ -30,7 +30,33 @@ pub(super) fn stock_mixed_read(read: &ExtractedDocument) -> bool {
         && read.images.is_empty()
         && matches!(read.tables.len(), 1 | 2)
         && read.ocr_internal_document.as_ref().is_some_and(plain_text_block)
-        && super::super::document::resolved_ocr_correction_degrees(&read.metadata).unwrap_or(0) == 0
+        && stock_scale_only_rotation(read)
+}
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn stock_scale_only_rotation(read: &ExtractedDocument) -> bool {
+    use crate::ocr_receipt::OcrBackendRotation::{
+        Clockwise90, Clockwise270, HalfTurn, Undone, Unmapped, Unrecorded, Unturned,
+    };
+
+    match read.ocr_read_receipt.map(|receipt| receipt.backend_rotation) {
+        Some(Unturned) => true,
+        Some(Clockwise90 | HalfTurn | Clockwise270 | Unmapped) => false,
+        Some(Undone) => {
+            // The producer restores the backend input axes. Require that restored size to match
+            // the resize that feeds detached placement, which also checks the actual render size. ~keep
+            super::super::document::page_read_dimensions(read).is_some_and(|(width, height)| {
+                read.metadata
+                    .image_preprocessing
+                    .as_ref()
+                    .and_then(|preprocessing| preprocessing.new_dimensions)
+                    .is_some_and(|size| (size.width, size.height) == (width as usize, height as usize))
+            })
+        }
+        None | Some(Unrecorded) => {
+            super::super::document::resolved_ocr_correction_degrees(&read.metadata).unwrap_or(0) == 0
+        }
+    }
 }
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -479,7 +505,7 @@ mod tests {
         assert!(!stock_mixed_read(&read));
     }
 
-    fn two_table_frame() -> ExtractedDocument {
+    pub(super) fn two_table_frame() -> ExtractedDocument {
         let mut document = InternalDocument::new("ocr");
         let mut text = InternalElement::text(
             ElementKind::OcrText {
@@ -954,3 +980,7 @@ mod tests {
         assert_eq!(correction(180, 270), Some(90));
     }
 }
+
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[path = "detached_mixed_rotation_tests.rs"]
+mod rotation_tests;

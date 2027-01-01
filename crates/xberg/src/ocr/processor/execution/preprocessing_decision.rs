@@ -167,6 +167,8 @@ pub(super) struct PreparedOcrImage {
     pub(super) raw_ocr_source_frame: Option<crate::types::formats::RawOcrSourceFrame>,
     pub(super) preprocessing: Option<crate::types::ImagePreprocessingConfig>,
     pub(super) image_preprocessing: Option<crate::types::ImagePreprocessingMetadata>,
+    /// The engine chose to binarize a flat digital picture whose pale text that removes.
+    pub(super) pale_strokes_lost: bool,
 }
 
 /// Prepare the raster Tesseract will recognize, and report the resolution it should be told.
@@ -239,6 +241,7 @@ pub(super) fn prepare_decided_ocr_image(
             raw_ocr_source_frame: None,
             preprocessing: None,
             image_preprocessing: None,
+            pale_strokes_lost: false,
         };
     };
     prepare_preprocessed_ocr_image(
@@ -692,6 +695,7 @@ pub(super) fn prepare_preprocessed_ocr_image(
                 raw_ocr_source_frame: None,
                 preprocessing: Some(preprocessing.clone()),
                 image_preprocessing: Some(result.metadata),
+                pale_strokes_lost: false,
             }
         }
         Err((error, data)) => {
@@ -707,6 +711,7 @@ pub(super) fn prepare_preprocessed_ocr_image(
                 raw_ocr_source_frame: None,
                 preprocessing: Some(preprocessing.clone()),
                 image_preprocessing: None,
+                pale_strokes_lost: false,
             }
         }
     }
