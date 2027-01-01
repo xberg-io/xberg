@@ -1,59 +1,61 @@
-name: CI Rust
-
+name: Verify the two-table short-cell OCR route
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Signed proof overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6070-two-tables-exact-layer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require only the inspected synthetic proof on signed main
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse HEAD^)" = cae32b68be2dc6db8a33b5ef29f4492232c7a536
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/probe-6070-two-tables.py) \
+            <(git diff --name-only HEAD^ HEAD)
+          git show HEAD:scripts/ci/probe-6070-two-tables.py > "$RUNNER_TEMP/6070-two-tables.py"
+          git switch --detach HEAD^
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-corpus-baseline-cli
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+      - name: Build the release CLI and verify the paired table reads
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          TESSDATA_PREFIX="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/6070-tessdata")"
+          export TESSDATA_PREFIX
+          cargo build --locked --release -p xberg-cli
+          fixture_dir="$RUNNER_TEMP/6070-two-tables"
+          python3 "$RUNNER_TEMP/6070-two-tables.py" generate "$fixture_dir"
+          python3 "$RUNNER_TEMP/6070-two-tables.py" target/release/xberg "$fixture_dir"
