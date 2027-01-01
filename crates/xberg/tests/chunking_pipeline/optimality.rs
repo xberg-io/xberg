@@ -296,12 +296,23 @@ fn heading_context_names_exactly_the_open_headings() {
 
 #[test]
 fn real_documents_never_cut_inside_a_fitting_word() {
-    for (name, text) in fixtures::real_documents() {
-        for max in [120usize, 500] {
-            let result = run(&text, &config(ChunkerType::Text, max, 0), None);
+    let documents = fixtures::real_documents();
+    let required = std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_some_and(|value| value == "1");
+    for max in [120usize, 500] {
+        let mut checked_boundaries = 0;
+        for (name, text) in &documents {
+            let result = run(text, &config(ChunkerType::Text, max, 0), None);
             for pair in result.chunks.windows(2) {
                 let (a, b) = (&pair[0].metadata, &pair[1].metadata);
+                checked_boundaries += 1;
                 if b.byte_start != a.byte_end {
+                    assert!(
+                        text.get(a.byte_end..b.byte_start)
+                            .is_some_and(|gap| gap.chars().all(char::is_whitespace)),
+                        "{name} max={max}: adjacent chunks overlap or discard non-whitespace at {}..{}",
+                        a.byte_end,
+                        b.byte_start,
+                    );
                     continue;
                 }
                 let before = text[..a.byte_end].chars().next_back().unwrap();
@@ -318,6 +329,10 @@ fn real_documents_never_cut_inside_a_fitting_word() {
                 }
             }
         }
+        assert!(
+            !required || checked_boundaries > 0,
+            "required chunking corpus checked no real word boundaries at max={max}",
+        );
     }
 }
 
