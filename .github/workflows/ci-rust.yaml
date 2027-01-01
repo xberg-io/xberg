@@ -1,59 +1,376 @@
-name: CI Rust
+name: Qualify all known-text formats after enabling AVC
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      accepted_head:
+        description: Signed AVC-enabled main commit with accepted ADR 0139
+        required: true
+        type: string
+      accepted_tree:
+        description: Exact tree of that accepted AVC main commit
+        required: true
+        type: string
+      product_head:
+        description: Exact signed one-line test enablement commit
+        required: true
+        type: string
+      product_tree:
+        description: Exact one-line test enablement tree
+        required: true
+        type: string
+      proof_tree:
+        description: Exact signed single-workflow overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  corpus:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5763-avc-full-corpus' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Require accepted AVC source and exact sole unignore
+        shell: bash
+        env:
+          ACCEPTED: ${{ inputs.accepted_head }}
+          ACCEPTED_TREE: ${{ inputs.accepted_tree }}
+          PRODUCT: ${{ inputs.product_head }}
+          PRODUCT_TREE: ${{ inputs.product_tree }}
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          sha='^[0-9a-f]{40}$'
+          for value in "$ACCEPTED" "$ACCEPTED_TREE" "$PRODUCT" "$PRODUCT_TREE" "$PROOF"; do
+            [[ "$value" =~ $sha ]]
+          done
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT"
+          test "$(git show -s --format=%P "$PRODUCT")" = "$ACCEPTED"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git rev-parse "$ACCEPTED^{tree}")" = "$ACCEPTED_TREE"
+          git merge-base --is-ancestor f7961df38696f074aa23de2ae4b94859675b57c6 "$ACCEPTED"
+          test "$(git diff --name-only "$PRODUCT" HEAD)" = .github/workflows/ci-rust.yaml
+          sample=crates/xberg/tests/known_text_corpus_formats/samples.rs
+          test "$(git diff --name-only "$ACCEPTED" "$PRODUCT")" = "$sample"
+          test "$(git rev-parse "$ACCEPTED:$sample")" = 31398b5970b6861c3c3fb08e0515890156742d94
+          test "$(git rev-parse "$PRODUCT:$sample")" = 8e402130c94def81ef031f2da6fd13d7c643393e
+          test "$(git rev-parse "$PRODUCT:crates/xberg/tests/known_text_corpus_formats.rs")" = 44e314fcfcb46d8314b55fb4a682378d6c713a73
+          test "$(git rev-parse "$PRODUCT:test_documents")" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          adr=adrs/0139-decode-avc-coded-heif-images-with-the-pure-rust-rust-h264-crate.md
+          git show "$ACCEPTED:$adr" | grep -Fx 'status: accepted' >/dev/null
+          grep -Fq 'ProgressiveIdrDecoder' crates/xberg/src/extraction/heif/avc.rs
+          python3 - <<'PY'
+          from pathlib import Path
+          import tomllib
+
+          dependency = "xberg-rust-h264"
+          manifest = tomllib.loads(Path("crates/xberg/Cargo.toml").read_text())
+          lock = tomllib.loads(Path("Cargo.lock").read_text())
+          expected = ("0.6.1", "registry+https://github.com/rust-lang/crates.io-index",
+                      "0a7457a9ddf93d3a76b67912f5ffad8cf8a114e52ccfaf2210f4d1e70a90c3eb")
+          assert manifest["dependencies"]["rust_h264"] == {
+              "package": dependency, "version": "=" + expected[0], "optional": True,
+          }
+          assert "dep:rust_h264" in manifest["features"]["heic"]
+          rows = [tuple(row[k] for k in ("version", "source", "checksum"))
+                  for row in lock["package"] if row["name"] == dependency]
+          assert rows == [expected]
+          PY
+          test -z "$(git status --porcelain)"
+          echo 'proof5763 accepted_avc=1 unignore_only=1'
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: |
+            archives/sample_tbz2.tbz2
+            archives/sample_txz.txz
+            archives/sample_tzst.tzst
+            data_formats/sample_db.db
+            data_formats/sample_gpkg.gpkg
+            data_formats/sample_gpkx.gpkx
+            data_formats/sample_kmz.kmz
+            data_formats/sample_shp.dbf
+            data_formats/sample_shp.shp
+            data_formats/sample_shp.shx
+            data_formats/sample_shz.shz
+            data_formats/sample_sqlite.sqlite
+            data_formats/sample_sqlite3.sqlite3
+            docx/sample_docm.docm
+            docx/sample_dotm.dotm
+            docx/sample_dotx.dotx
+            images_extra/sample_avcs.avcs
+            images_extra/sample_avif.avif
+            images_extra/sample_heics.heics
+            images_extra/sample_heifs.heifs
+            images_extra/sample_hif.hif
+            images_extra/sample_j2c.j2c
+            images_extra/sample_jb2.jb2
+            images_extra/sample_jbig2.jbig2
+            images_extra/sample_jpc.jpc
+            images_extra/sample_jpg2.jpg2
+            odp/sample_odg.odg
+            odt/sample_ott.ott
+            ppt/sample_pot.pot
+            ppt/sample_pps.pps
+            ppt/sample_ppt_2.ppt
+            ppt/sample_ppt_3.ppt
+            pptx/sample_potm.potm
+            pptx/sample_potx.potx
+            xls/sample_xlt.xlt
+            xlsx/sample_xlsm.xlsm
+            xlsx/sample_xlsm_2.xlsm
+            xlsx/sample_xltm.xltm
+            xlsx/sample_xltx.xltx
+
+      - name: Pin every selected input and tracked ground truth
+        shell: bash
+        run: |
+          set -euo pipefail
+          pins="$RUNNER_TEMP/5763-fixtures.sha256"
+          cat >"$pins" <<'PINS'
+          c6317b75983d7b214ed660fab7463cb073806c5c844c9a32df754ed487f2ac42  crates/xberg/tests/fixtures/known_text/deck.key
+          f952eb78ccca4ec679a555a74c39176e84524fab71881ee6e81e009c63d50cf6  crates/xberg/tests/fixtures/known_text/mailbox-folders.pst
+          2ba3486dd93ada70030a73bc089ad317d6583b3d659f54fd8a496f90cd3f349e  crates/xberg/tests/fixtures/known_text/mailbox.pst
+          13992ffb29e672536da2fe1e25cdf979e8a97b5f7f002b6626401b09e7696fba  crates/xberg/tests/fixtures/known_text/report.pages
+          937ab56206dce7f2fd4a15f619aa926f9b060c5c06b278c8818197c84231db13  crates/xberg/tests/fixtures/subtitles/community-garden.srt
+          b053fe8010e81aa78bfc38d0f01b5c70bd28b82a1a977549a7cca5b766f75a85  test_documents/archives/sample_tbz2.tbz2
+          f09a5e3047866577c3d9120a33a79dbd24cd0f61a8d0dc332cb213e6e7cedf45  test_documents/archives/sample_txz.txz
+          41f6e19dd5c668cc473b66317991be47b044b8c9daf8c06d0698dba52e733d5d  test_documents/archives/sample_tzst.tzst
+          0409faab77a3d2f1c8bdeb8fc884bbd698827b8c3d056fc867325bacdda83010  test_documents/data_formats/sample_ass.ass
+          e4bb6e636cf7ac9cffc9531b4ae102062707b7b128f8bcf8ac44c037dd7cf632  test_documents/data_formats/sample_db.db
+          341896ad7f26dd57927c4b7f3adab8efe6462d4903517b9c58a35f4fe0d4bc7f  test_documents/data_formats/sample_dxf.dxf
+          55d33bea43bd1e8ad982152ee6ac6e743fd0b1cea611eabde565bb47de4e8be5  test_documents/data_formats/sample_enw.enw
+          1f787fd0effb959cfa15fc7b90fca2898d1d6a97c9148e924cad520882e0da5e  test_documents/data_formats/sample_fods.fods
+          ac29d397dc4d93da2187314026d07b1cf0cf6ef52a3249257904a35fe844704d  test_documents/data_formats/sample_geojson.geojson
+          d3ca19d4dbc3c2189b0026f79ff5ad16938f63c4863defcb1a85b3bdc616237c  test_documents/data_formats/sample_gml.gml
+          662098b1e7310a546c99ce49fb27eb7e680a71fd3b13453c1aebb87ca6391e2d  test_documents/data_formats/sample_gpkg.gpkg
+          6632f563765ac68146e20ec7e247219c1c074f9696679caf3784dc79c0c11f19  test_documents/data_formats/sample_gpkx.gpkx
+          3d5b8d94f581cc6a1bf2a7ef9426aab940752364e7969239f0e907495c811526  test_documents/data_formats/sample_gpx.gpx
+          c125fb09b34fe9b5753597457792afc563bc86bfe1121302e4a47e882c0a30dc  test_documents/data_formats/sample_ics.ics
+          060c3ec6d4ab153f642da8733c786b8d4ba571a5777d004dc11151a4836c6403  test_documents/data_formats/sample_ifc.ifc
+          0e6f29bc2bdec6ffca5ea52e60b50a470f913e747ec860cb7de591178ea571b3  test_documents/data_formats/sample_iges.iges
+          e728fb49b5b85871e7e2bf04f19e4d79b0138f2dac2cd6b7ebb43bdddd5e8eab  test_documents/data_formats/sample_igs.igs
+          c6584fc43a5219c8a6c9b14b4707bdc4cf73cb122b109292e16a6f57a440418c  test_documents/data_formats/sample_kml.kml
+          59779fa3432f88004335e2632bb54bff7bdea1ebb8191c7e958e90028ae33bad  test_documents/data_formats/sample_kmz.kmz
+          9a9f81b91a0c19a03c6eca968e112cada321a3793334fdcf36327b17b840d231  test_documents/data_formats/sample_shp.dbf
+          0f1e7fbd311a38f2fd0911e01ca4b89aa1638ec29ef332a8390ff5d131468354  test_documents/data_formats/sample_shp.shp
+          f1db65aeec39f9ff6c3bfb2fcba94036abe4e048d8a3c40d5df3b8eb11415cda  test_documents/data_formats/sample_shp.shx
+          2bdfc8e72e65b996f62c20957b76cb87a3e3ee06b272b0504858a155e8b55966  test_documents/data_formats/sample_shz.shz
+          44620bd26a51155b34ca2e582e8aeb0b99b9181a82c6792586e6a4cee141e3fa  test_documents/data_formats/sample_sqlite.sqlite
+          f23f6fab4501bd2ea1cc1e9f4e33ac2900a7e27bbbed897598de8e9a4e66110a  test_documents/data_formats/sample_sqlite3.sqlite3
+          6566151707004a642c0561cd9c0d39693e319ee1c9c6a631ff719c5670e6f7a2  test_documents/data_formats/sample_srt.srt
+          d1c06b77139bef64f98e82cdfd4caa976b1f5144a9f9c96f1b0984f886f0b767  test_documents/data_formats/sample_step.step
+          ec06dc16bbf2855f39fbbc1caea0d46ef84c4d0a544468119d64fe9defa9c4e3  test_documents/data_formats/sample_stp.stp
+          7651eefc9310b7d449e96842b495e90fcb1291c1eccabb057023edafb31ea1bf  test_documents/data_formats/sample_vcf.vcf
+          b9e2ec4bfc52e2b70af7cb62eb43580a69cd783baa5d0387e69772f0f87e3fe0  test_documents/docx/sample_docm.docm
+          dbb318b9929d37ce792ab8dd921c76328ec62f25a00af512c02b1910e76d6ed1  test_documents/docx/sample_dotm.dotm
+          45d8577eebee879f19d9eea074c918aafe7d8aff07ef095f442fcdf8fd9d23e1  test_documents/docx/sample_dotx.dotx
+          8ff7facaff1098c9477f76a88f170f941db9ae7c809196787c552efe52dbffd2  test_documents/ground_truth/ass/sample_ass.txt
+          b917b69446eeb700b6cd0ca930ab23643388eaac82fc002f44a9c88f42085362  test_documents/ground_truth/avcs/sample_avcs.txt
+          df74cf3d6048f53197886424af90f5f9cbf228972b3b1e45d8c3c1ea4c4981a5  test_documents/ground_truth/avif/sample_avif.txt
+          b1b2139a257b0bb1e99a1a0437513d95089c38add3df78cbe7eed7a171808f97  test_documents/ground_truth/db/sample_db.txt
+          7783118c702ff905562a20f04694de300b4cbb721d10e495a6d926bfb079fe2e  test_documents/ground_truth/dj/sample_dj.txt
+          ca986f733d078d91e6010293f4b9fb72bab8c00eec83fa1d6c8c7fd1b69eba0c  test_documents/ground_truth/docm/sample_docm.txt
+          27a3beb50f5846d9c7f4b3ad195ec627a7598921b35bb6812f49e87cc387acc5  test_documents/ground_truth/doctags/sample_doctags.txt
+          5f08854602fac3ebd747947c2aa669a8bc54b79863f1028707495c47430eff83  test_documents/ground_truth/dotm/sample_dotm.txt
+          534443d58f7bf22f2cbd4c4674df881bad27ba0a1baed775fe81d6ea5e54c33c  test_documents/ground_truth/dotx/sample_dotx.txt
+          255489ca58b4b8c4758816964fd3b7252aab1c6d765a8734d3c9114b920f2f82  test_documents/ground_truth/dxf/sample_dxf.txt
+          0478c7908a8c81fabf78502ced9e783bf9ed29feb64b57c667926e572106b5be  test_documents/ground_truth/enw/sample_enw.txt
+          bf3b82bd583e9738fe865275556e8ea13c937c4b692c7cd6e1c518c178dee103  test_documents/ground_truth/fods/sample_fods.txt
+          294ef313d61e38a055d2597b03b3c53973a8d57d79d00002715aae2f95098993  test_documents/ground_truth/fodt/sample_fodt.txt
+          2dffdd3e4dccf526795752da7052b72188af21dfd12140733737ca6a5c2db1b3  test_documents/ground_truth/geojson/sample_geojson.txt
+          a21ca8227f2575a9ea9939aa7cf1d66d492c56cb0169d0029990046628f6eb32  test_documents/ground_truth/gml/sample_gml.txt
+          81f69ca9834731314b21edf25a7d7bef700b101723631466338743e6d70f64a8  test_documents/ground_truth/gpkg/sample_gpkg.txt
+          cf4fda7492b64321825faad309a2cd9c7694293f741d80ce964d5f3715d6cf91  test_documents/ground_truth/gpkx/sample_gpkx.txt
+          365643052f0d952f6a22cc26edec1718c031a7b0f285f001719c549abb0dcf6f  test_documents/ground_truth/gpx/sample_gpx.txt
+          6610e74edec4d3b94abd8505aac339fc46f0015a3b119b911416d716cbcb5177  test_documents/ground_truth/heics/sample_heics.txt
+          cf3adb0aef9117e7ad4abea879f916052ac6b31873cdef83cff126c866d901c7  test_documents/ground_truth/heifs/sample_heifs.txt
+          3e0a3efe57f5530f2aa89679c638a0e16afc48fbbde0479959d714bcd7c596a1  test_documents/ground_truth/hif/sample_hif.txt
+          8518a165ea9d49961cea806adc2973262cb5abca53e8a7173528065368a1020e  test_documents/ground_truth/ics/sample_ics.txt
+          dfabd5b2a721f23939f8dc4f27849619b72667b2be7ad2b80b380fc3b0c84506  test_documents/ground_truth/ifc/sample_ifc.txt
+          69ca4ca6e88d2d9a0be18514d484415490c21a8358862f1137886a94069fea19  test_documents/ground_truth/iges/sample_iges.txt
+          f7af921c8b630b5bf7c1e5eec0c20d471adc88a5981438936ef3df1f976e6819  test_documents/ground_truth/igs/sample_igs.txt
+          213686ba9b4ad20ef5a9c9ef40369681e78f2909aae3af82da9aba3ba15c7159  test_documents/ground_truth/j2c/sample_j2c.txt
+          67b5c53df8781a34b2be0cf68cb01fa5d13bbeb68c43f823e1eebb5891703a18  test_documents/ground_truth/jb2/sample_jb2.txt
+          fd662f565319977c156673211a389a0b448b8e398139afaf277451adc2cb045a  test_documents/ground_truth/jbig2/sample_jbig2.txt
+          7126b4a2c8272e98211423cbb77a83b0337dd8324aa05e7dbbc254d53e3e5287  test_documents/ground_truth/jpc/sample_jpc.txt
+          3a41092f84aa0b4e7dfcd45b2bac3b6748733d7b859a712a7483001a26ab54f3  test_documents/ground_truth/jpg2/sample_jpg2.txt
+          6f5a073043917f4db46505a8af7e5385d85f9e8765834a0b155830299294c740  test_documents/ground_truth/kml/sample_kml.txt
+          dbc80dd2c3e2c7f7c03b207cdcc3033e61d7e3094edf46cabf99d966d195c889  test_documents/ground_truth/kmz/sample_kmz.txt
+          494a5d57baa758940b3c175ed85c7b28c9a39f683759393d6a18f7b5bd9ccf77  test_documents/ground_truth/mht/sample_mht.txt
+          8c5105d26ed350cacf27c94d0e83b5d24459b403cdffeccf21d8808f5c9383ec  test_documents/ground_truth/mhtml/sample_mhtml.txt
+          84ff0ef4d532780acb3589aa7ac5179fee6221bac878e90b1ae45cf203e89900  test_documents/ground_truth/ndjson/sample_ndjson.txt
+          04d508fdc540fd3a669492eb89bf4cf5bdd9f8ded80ead2a3a2b7639eb05d1a9  test_documents/ground_truth/odg/sample_odg.txt
+          81631a07e50fe502d429e4e8251bf9d906fe5a93fd45f9d0959c73f400e8d76c  test_documents/ground_truth/ott/sample_ott.txt
+          a593cb5a9ad0c505758f9187aee4e7a6117182fe8d765f4db0f9d2627c9518de  test_documents/ground_truth/pot/sample_pot.txt
+          bf43b9d408e457cc072a67d9a88c23d4c0054ae026a71e7afa2c5ad658ebe164  test_documents/ground_truth/potm/sample_potm.txt
+          808880bdbefb8d421160b6eaa7045cbc91d667a6f85341437db1b8c5f4160960  test_documents/ground_truth/potx/sample_potx.txt
+          4e12aa80dac76a50ed33120bb15a9cd355ec3763e401e8f8b0c148759695949c  test_documents/ground_truth/pps/sample_pps.txt
+          2ff03479539d45d58f7c11095f9b117a5fe7658e7285748cbb0d7b5038da7075  test_documents/ground_truth/ppt/sample_ppt_2.txt
+          a8c0477d7a83f72e8d7b1fb72f16e1042f8d74dd65fc165f4c9d88887eec4807  test_documents/ground_truth/ppt/sample_ppt_3.txt
+          9146f5e46e0b4b0d68787bb88b9db832d064021b87d879595c2fd1a58783c03e  test_documents/ground_truth/shp/sample_shp.txt
+          91f9b0c93d7c192ddddeda64b4b19b09168414d0aa279f9b5b6af0767c189a4d  test_documents/ground_truth/shz/sample_shz.txt
+          00903b6e2375b96b659318a8d00ef2883b43f5cd5d444aa29f0c3b553ce88fa7  test_documents/ground_truth/sqlite/sample_sqlite.txt
+          d608cdc40deb2b22e0a31f7e2455a51cde23b9648df720ce7e6fffc54bc74800  test_documents/ground_truth/sqlite3/sample_sqlite3.txt
+          fcdf5dc82357cc622f410cd67ed2a3501058ff4fb5fa6535dda746f19bf70847  test_documents/ground_truth/srt/sample_srt.txt
+          7e97be38907161f4aabf3c5381f7297b346db2fbbaaf3852ea19a4c050613b21  test_documents/ground_truth/step/sample_step.txt
+          9a480ddcac557112832c695c94a3f1d118dc080e4334d9d3068d74f2f4c707d8  test_documents/ground_truth/stp/sample_stp.txt
+          c3c20a6c77cea2914d8cf80829ed0e29011804b04cf2d9539926b26c5a997824  test_documents/ground_truth/tbz2/sample_tbz2.txt
+          9a545aeaa8aa528e2aff976a49b2322c656ba9056401a5aed7b090b66e350c85  test_documents/ground_truth/txz/sample_txz.txt
+          f17a6190286c6239bb6211a5bb293474f323e1deee06468374d7b69af49843a6  test_documents/ground_truth/tzst/sample_tzst.txt
+          420129aba9fbaf3ee7058ac1ae09b7df45ced563870f3691f53241afa0823b89  test_documents/ground_truth/vcf/sample_vcf.txt
+          6187673a2e3a20c207f4dd12039bc900e2617ade264ebbc4f26daa3c376bfa26  test_documents/ground_truth/wp5/sample_wp5.txt
+          5f7b23b61539a0443b505054daefbf4d4800449ae5c8a93cee0f4a7047230f1f  test_documents/ground_truth/wp6/sample_wp6.txt
+          4f99832318f4be11a83e8b562ed6af0747702bd976fd47a60ceeb70fca2727da  test_documents/ground_truth/xht/sample_xht.txt
+          dcd998cec6b4eac77b9b6dcacf5a4ff1db323811e39edfd0987946f3fe2b384b  test_documents/ground_truth/xhtml/sample_xhtml.txt
+          c752234b0dbbd37a8997ac7b62b2e60bedcfe740b6b39b1bf8a9932490f6c421  test_documents/ground_truth/xlsm/sample_xlsm.txt
+          2f94dbcb74d588f360f6ef0215b8a1159c04890b7dd35d4312423ac6afb0e45c  test_documents/ground_truth/xlsm/sample_xlsm_2.txt
+          7723570768e13c06d05ed43ce915d0a7294bc822f258500dbe6e55776101d17e  test_documents/ground_truth/xlt/sample_xlt.txt
+          84f7149b24003648e9546530229e3aa18ee7b5b6e9b29d740f79154b8c0befdb  test_documents/ground_truth/xltm/sample_xltm.txt
+          984555bb75f6982e792b8121cd5d7b37da41c6a8c39bcaf6038e75c7862de1e6  test_documents/ground_truth/xltx/sample_xltx.txt
+          6ef30fefc029e761eba67cebebd917f5beae35701dbdf58116378219c8d4ea28  test_documents/html/sample_mht.mht
+          d73abb69a1c17e6016386c8bb140682b7a195eaa7ed1638a8f98185c2d25f82e  test_documents/html/sample_mhtml.mhtml
+          1cd68888917e4c7276bd6837c4a333c1494500f6b998663b54a169f1062f0638  test_documents/html/sample_xht.xht
+          9c0264de83eb0dec019f6c0d2235597366519030a7619fbc948c9a1d825a6771  test_documents/html/sample_xhtml.xhtml
+          5f24931073239f2460c664f5806203869245aeb87d5b766b977a0c725d19acac  test_documents/images_extra/sample_avcs.avcs
+          476c0eff64be0164f3a88d31b3856d2cbf71949e0858ae821e7fc43cafa2bd47  test_documents/images_extra/sample_avif.avif
+          ca9d7baea99e3fc236ac9ae3dd6b980ae6a6057290aed3952c3c72977d1f4b4b  test_documents/images_extra/sample_heics.heics
+          64e5a37e05ffd1897381b6e3d79144647d16e7726af22cc3981fdd469053d7fc  test_documents/images_extra/sample_heifs.heifs
+          9fde7f8d6e46dbfe88bbd158332cf74d5ff5e63d5aaffc9659bd5d943e159917  test_documents/images_extra/sample_hif.hif
+          0db2abdb3e2473742e7da830bef4d0bd1cae554ccb5d09308a90314b423e7ae5  test_documents/images_extra/sample_j2c.j2c
+          4cc6b893c85cee68bc8b7c026bdf1933c21555c20a0aac7f03269f79e06bf1e2  test_documents/images_extra/sample_jb2.jb2
+          ed11acbfe5db14e23789e303144091dc939a1fc2f21bd28be1c1b441e5b7f908  test_documents/images_extra/sample_jbig2.jbig2
+          af5378a291863fba449159a1d41275a9261e77e3853311f8d9e79d1babf0a092  test_documents/images_extra/sample_jpc.jpc
+          721613f7a9a4992b2fa36ae1c5394f4aa69680972c2baa12ee4359bbc7eb3fed  test_documents/images_extra/sample_jpg2.jpg2
+          8977a111985e3a25ccdbb1c70a476d4f217c2177d4581936c658c750f4defabb  test_documents/jsonl/sample_ndjson.ndjson
+          0c6a7fd5bc0de6ebd9a36b103d7f3fd9ddcfd8317ae2163113ef8c8bef1a4b4e  test_documents/markup/sample_dj.dj
+          afbed5d6152c1a49e9ef426858ac36505ee922c19caaf537db10ab9db6ec8094  test_documents/markup/sample_doctags.doctags
+          bb29ca6f04051f2a42bdba8a7a327d319c141de2f3bd2a1f9a14bc9748c48fcd  test_documents/odp/sample_odg.odg
+          f990a51a99c2c54aa1b163478daf370013d9e4ae17f240bd4ae43b7b5208086f  test_documents/odt/sample_fodt.fodt
+          1d219b422963dd825c41bf2e99d036e9b7af192fb7b730b5420f16d2a66ed9ec  test_documents/odt/sample_ott.ott
+          4929f688cf655a0ba0d94c17a4072c21a81bb1d4cc77ec7e33f2648f027c4d89  test_documents/ppt/sample_pot.pot
+          a3b312c1c1e504dbe90461f20102d5764d0383a8cc0d1bcf29f1c77a30f726e7  test_documents/ppt/sample_pps.pps
+          44b90d8880c2de98dd5f19f4c3b4010bc2183baf5ddccfc64bf90d9012e814ca  test_documents/ppt/sample_ppt_2.ppt
+          4538e2338191a9be522785731fd8b5924f373b20a97843506f3230c2ac7448e1  test_documents/ppt/sample_ppt_3.ppt
+          af128efa93658d61ceb201b2469971240a55459a607307c2015c6c040e74c4d0  test_documents/pptx/sample_potm.potm
+          2e216cbb25d8d48539ce39c6f24c926d3dc3d717a4db2d6f4c3dfbfd9a3b86f1  test_documents/pptx/sample_potx.potx
+          598afeb2009c734ba94ee210f975b8d81025f513c9a2f75445e348ca13de70ba  test_documents/wordperfect/sample_wp5.wp5
+          2421416b361832db6736ec6ca87982f8810f715417146cf4887c1920f4cb404c  test_documents/wordperfect/sample_wp6.wp6
+          094e93c2fe37e692d4e64b9cf5e83e44770626ca5b74cc47273e540c9e3aa486  test_documents/xls/sample_xlt.xlt
+          5bb788e0fa6b58fdbbe2a0b8e3ad194a7313de0307fcfadd0df516e224512516  test_documents/xlsx/sample_xlsm.xlsm
+          996142fd7f8bf834af4622a4291dfd7f8e07b49d61ac7e8cd17e838eedc6277d  test_documents/xlsx/sample_xlsm_2.xlsm
+          d3f4a3e8720231bd91a77b7f93d65d466f4f5cf99254a6a4d20e61274a0ac6f4  test_documents/xlsx/sample_xltm.xltm
+          0ce5c7584b9ba56a2fcbfc476bc4ce217e2635b82878f30adfd0b904d1220ef2  test_documents/xlsx/sample_xltx.xltx
+          PINS
+          test "$(wc -l <"$pins")" -eq 133
+          sha256sum --check --status "$pins"
+          printf 'proof5763 fixture_digest_pins=%d\n' "$(wc -l <"$pins")"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04-integration-0
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Compile once, run real AVC as enabled, then require 18 of 18
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5763.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+          if ! cargo test --locked -p xberg --features "$features" --test known_text_corpus_formats \
+            --no-run --message-format=json >"$dir/build.jsonl" 2>"$dir/build.stderr"; then
+            jq -r 'select(.reason == "compiler-message") | .message.code.code // empty' "$dir/build.jsonl" |
+              grep -xE 'E[0-9]{4}|unused_imports|unused_variables|dead_code' | sort -u || true
+            echo 'proof5763 build=failed'
+            exit 1
+          fi
+          binary="$(jq -sre '
+            [.[] | select(.reason=="compiler-artifact" and .target.name=="known_text_corpus_formats"
+              and (.target.src_path | endswith("/crates/xberg/tests/known_text_corpus_formats.rs"))
+              and .profile.test and .executable!=null and (.features | index("heic") and index("ocr"))) | .executable]
+              | select(length == 1) | .[0]' "$dir/build.jsonl")"
+          test -x "$binary"
+          selector=samples::avc_sequence_sample_keeps_every_word
+          cat >"$dir/expected" <<'TESTS'
+          helpers::tests::test_get_test_documents_dir
+          helpers::tests::test_test_documents_available
+          samples::avc_sequence_sample_keeps_every_word
+          samples::data_and_archive_samples_keep_every_word
+          samples::djot_output_keeps_every_word
+          samples::doctags_output_keeps_every_word
+          samples::geojson_sample_keeps_every_word_of_the_full_document
+          samples::html_output_keeps_every_word
+          samples::image_samples_keep_every_word
+          samples::json_output_keeps_every_word
+          samples::keynote_deck_keeps_every_word
+          samples::office_samples_keep_every_word
+          samples::outlook_mailbox_keeps_every_word_of_a_message
+          samples::outlook_mailbox_keeps_every_word_of_nested_folders
+          samples::pages_document_keeps_every_word
+          samples::shapefile_sample_keeps_its_shapes_and_its_text
+          samples::text_samples_keep_every_word
+          subrip_preserves_all_cue_words_in_source_order
+          TESTS
+          "$binary" --list --color never >"$dir/list"
+          "$binary" --list --ignored --color never >"$dir/ignored"
+          grep -Fxq '18 tests, 0 benchmarks' "$dir/list"
+          grep -Fxq '0 tests, 0 benchmarks' "$dir/ignored"
+          sed -n 's/^\([a-zA-Z0-9_:][a-zA-Z0-9_:]*\): test$/\1/p' "$dir/list" | sort >"$dir/collected"
+          diff -u "$dir/expected" "$dir/collected"
+          status=0
+          "$binary" --exact --test-threads=1 --color never "$selector" >"$dir/avc" 2>&1 || status=$?
+          if [[ "$status" != 0 ]]; then
+            printf 'proof5763 avc_exit=%s\n' "$status"
+            exit 1
+          fi
+          test "$(grep -Fxc 'running 1 test' "$dir/avc")" -eq 1
+          test "$(grep -Fxc "test $selector ... ok" "$dir/avc")" -eq 1
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$dir/avc"
+          echo 'proof5763 avc_collected=1 avc_passed=1 avc_ignored=0'
+          status=0
+          "$binary" --test-threads=1 --color never >"$dir/all" 2>&1 || status=$?
+          grep -E '^test [a-zA-Z0-9_:]+ \.\.\. FAILED$' "$dir/all" || true
+          printf 'proof5763 full_exit=%s\n' "$status"
+          test "$status" -eq 0
+          test "$(grep -Fxc 'running 18 tests' "$dir/all")" -eq 1
+          sed -n 's/^test \([a-zA-Z0-9_:][a-zA-Z0-9_:]*\) \.\.\. ok$/\1/p' "$dir/all" | sort >"$dir/passed"
+          diff -u "$dir/expected" "$dir/passed"
+          grep -Eq '^test result: ok\. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$dir/all"
+          echo 'proof5763 full_collected=18 full_passed=18 full_ignored=0'
