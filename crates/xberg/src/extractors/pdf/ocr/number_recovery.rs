@@ -216,6 +216,9 @@ fn recovery_context(
     {
         return None;
     }
+    if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+        eprintln!("proof5725 event=number_invalidation");
+    }
     crate::core::extractor::cacheability::invalidate_current();
     let Some(directory) = model_directory(config) else {
         missing_model_warning(warnings, source.index);
@@ -495,6 +498,9 @@ pub(super) fn prepare_read(
 ) -> (crate::core::config::OcrConfig, bool) {
     if page_index_offset != 0 || !eligible(config, page) || !layer.is_some_and(has_bounded_numbers) {
         return (primary, false);
+    }
+    if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+        eprintln!("proof5725 event=number_invalidation");
     }
     crate::core::extractor::cacheability::invalidate_current();
     if model_directory(config).is_none() {

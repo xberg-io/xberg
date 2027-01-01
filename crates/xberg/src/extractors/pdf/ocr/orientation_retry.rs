@@ -504,6 +504,9 @@ impl OrientationRetry {
             return Ok(original);
         }
         if !self.classifier_ready().await {
+            if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+                eprintln!("proof5725 event=orientation_invalidation");
+            }
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             crate::core::extractor::cacheability::invalidate_current();
             return Ok(original);

@@ -58,9 +58,19 @@ impl RequestModels {
         let mut writes = self.writes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(writes) = writes.as_mut() {
             if writes.ocr.len() < MAX_PENDING_OCR_WRITES {
+                if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+                    eprintln!("proof5725 event=admission_queued");
+                }
                 writes.ocr.push(Box::new(write));
             } else {
+                if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+                    eprintln!("proof5725 event=admission_capped");
+                }
                 writes.dropped_ocr += 1;
+            }
+        } else {
+            if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+                eprintln!("proof5725 event=admission_closed");
             }
         }
     }
@@ -72,6 +82,9 @@ impl RequestModels {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
         else {
+            if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+                eprintln!("proof5725 event=finish_already_closed");
+            }
             return;
         };
         if writes.dropped_ocr > 0 {
@@ -81,6 +94,10 @@ impl RequestModels {
                 "OCR cache writes over the per-request bound were not queued; those pages are not cached"
             );
         }
+        if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+            eprintln!("proof5725 finish queued={} capped={} stopped={} invalidated={}",
+                writes.ocr.len(), writes.dropped_ocr, u8::from(ocr_stop_requested()), u8::from(!is_cacheable()));
+        }
         if ocr_stop_requested() || !is_cacheable() {
             return;
         }
@@ -89,11 +106,17 @@ impl RequestModels {
             match blake3_hash_file(path) {
                 Ok(actual) if actual == *expected => {}
                 Ok(_) => {
+                    if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+                        eprintln!("proof5725 event=finish_model_mismatch");
+                    }
                     tracing::warn!(model = %path.display(), "Tesseract model changed during extraction");
                     invalidate_current();
                     return;
                 }
                 Err(error) => {
+                    if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+                        eprintln!("proof5725 event=finish_model_unreadable");
+                    }
                     tracing::warn!(model = %path.display(), %error, "Could not validate Tesseract model at extraction boundary");
                     invalidate_current();
                     return;
@@ -103,7 +126,13 @@ impl RequestModels {
         drop(digests);
         for write in writes.ocr {
             if ocr_stop_requested() {
+                if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+                    eprintln!("proof5725 event=finish_loop_stopped");
+                }
                 break;
+            }
+            if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+                eprintln!("proof5725 event=finish_callback");
             }
             write();
         }
