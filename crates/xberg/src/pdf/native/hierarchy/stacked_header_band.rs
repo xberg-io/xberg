@@ -10,6 +10,7 @@ use xberg_native_pdf::layout::TextSpan;
 
 use super::super::text::span_has_ink;
 use super::rows::{Row, SAME_ROW_FRACTION, is_upright, sequence_rows};
+use crate::pdf::structure::pipeline::{HyphenWitnesses, WrapHyphen, classify_wrap, is_wrap_hyphen};
 use crate::table_core::overlap::{
     STACKED_BAND_MAX_ROW_STEP, STACKED_BAND_MIN_ROW_WORDS, STACKED_BAND_MIN_ROWS, STACKED_BAND_MIN_STACKED_COLUMNS,
     extents_overlap, overlap_columns, ranges_intersect,
@@ -39,6 +40,86 @@ pub(super) fn read_stacked_header_bands(spans: &mut [TextSpan]) {
         }
         first = last + 1;
     }
+    bring_sparse_centered_continuations_together(spans);
+}
+
+fn bring_sparse_centered_continuations_together(spans: &mut [TextSpan]) {
+    let rows = sequence_rows(spans);
+    let mut row = 0;
+    while let Some(band) = rows.get(row..row + 3) {
+        if let Some((head, tail)) = sparse_centered_continuation(spans, band) {
+            spans[head + 1..=tail].rotate_right(1);
+            row += 3;
+        } else {
+            row += 1;
+        }
+    }
+}
+
+fn sparse_centered_continuation(spans: &[TextSpan], band: &[Row]) -> Option<(usize, usize)> {
+    let [upper, middle, lower] = band else {
+        return None;
+    };
+    let ink = |row: &Row| (row.start..row.end).filter(|&i| span_has_ink(&spans[i]));
+    let upper_ink: Vec<_> = ink(upper).take(3).collect();
+    let [first, second] = *upper_ink.as_slice() else {
+        return None;
+    };
+    let (head_index, upper_peer) =
+        match [first, second].map(|i| spans[i].text.trim_end().chars().next_back().is_some_and(is_wrap_hyphen)) {
+            [true, false] => (first, second),
+            [false, true] => (second, first),
+            _ => return None,
+        };
+    let middle_ink: Vec<_> = ink(middle).take(2).collect();
+    let lower_ink: Vec<_> = ink(lower).take(3).collect();
+    let ([between], [first, second]) = (middle_ink.as_slice(), lower_ink.as_slice()) else {
+        return None;
+    };
+    let head = &spans[head_index];
+    let span = |i| &spans[i];
+    let band_ink = [head_index, upper_peer, *between, *first, *second];
+    if !band_ink
+        .iter()
+        .all(|&i| is_upright(span(i)) && span(i).wmode == 0 && span(i).bbox.width > 0.0)
+    {
+        return None;
+    }
+    let (shortest, tallest) = band_ink
+        .iter()
+        .map(|&i| glyph_height(span(i)))
+        .fold((f32::INFINITY, 0.0_f32), |(shortest, tallest), height| {
+            (shortest.min(height), tallest.max(height))
+        });
+    let downward = |upper: &TextSpan, lower: &TextSpan| {
+        let step = upper.bbox.y - lower.bbox.y;
+        step > SAME_ROW_FRACTION * shortest && step < STACKED_BAND_MAX_ROW_STEP * shortest
+    };
+    if tallest > MAX_BAND_HEIGHT_RATIO * shortest
+        || !downward(head, span(*between))
+        || !downward(span(*between), span(*first))
+    {
+        return None;
+    }
+    let center = |span: &TextSpan| span.bbox.x + span.bbox.width / 2.0;
+    let centered = |tail: &TextSpan| (center(head) - center(tail)).abs() <= shortest / 4.0;
+    let (tail_index, lower_peer) = match [centered(span(*first)), centered(span(*second))] {
+        [true, false] => (*first, *second),
+        [false, true] => (*second, *first),
+        _ => return None,
+    };
+    let tail = span(tail_index);
+    let left = head.bbox.x.min(tail.bbox.x);
+    let right = (head.bbox.x + head.bbox.width).max(tail.bbox.x + tail.bbox.width);
+    let outside = |span: &TextSpan| span.bbox.x >= right || span.bbox.x + span.bbox.width <= left;
+    if head.font_name != tail.font_name
+        || ![upper_peer, *between, lower_peer].into_iter().all(|i| outside(span(i)))
+        || classify_wrap(head.text.trim_end(), &tail.text, &HyphenWitnesses::default()) == WrapHyphen::NotApplicable
+    {
+        return None;
+    }
+    // Move the continuation only. Keep the two original glyph runs and their punctuation.
+    Some((head_index, tail_index))
 }
 
 fn glyph_height(span: &TextSpan) -> f32 {
@@ -226,6 +307,61 @@ mod tests {
                 "1.000",
             ]
         );
+    }
+
+    fn sparse_centered_heading(middle_x: f32, tail_x: f32) -> Vec<TextSpan> {
+        vec![
+            span("Physician-", 104.0, BAND_TOP, 24.0),
+            span("Header", 146.0, BAND_TOP, 17.0),
+            span("Code", middle_x, BAND_TOP - BAND_STEP, 12.0),
+            span("administered", tail_x, BAND_TOP - 2.0 * BAND_STEP, 30.0),
+            span("Amount", 146.0, BAND_TOP - 2.0 * BAND_STEP, 18.0),
+        ]
+    }
+
+    #[test]
+    fn a_sparse_centered_heading_reads_its_continuation_before_unrelated_ink() {
+        let mut spans = sparse_centered_heading(78.0, 101.0);
+
+        read_stacked_header_bands(&mut spans);
+
+        assert_eq!(
+            texts(&spans),
+            ["Physician-", "administered", "Header", "Code", "Amount"]
+        );
+    }
+
+    #[test]
+    fn an_intervening_owner_or_an_off_center_tail_keeps_native_order() {
+        for (middle_x, tail_x) in [(110.0, 101.0), (78.0, 116.0)] {
+            let mut spans = sparse_centered_heading(middle_x, tail_x);
+
+            read_stacked_header_bands(&mut spans);
+
+            assert_eq!(
+                texts(&spans),
+                ["Physician-", "Header", "Code", "administered", "Amount"]
+            );
+        }
+    }
+
+    #[test]
+    fn sparse_centered_compound_retains_its_lexical_hyphen_without_a_page_witness() {
+        let mut spans = sparse_centered_heading(78.0, 101.0);
+        read_stacked_header_bands(&mut spans);
+        let [head, tail, ..] = spans.as_slice() else {
+            unreachable!();
+        };
+        let witnesses = HyphenWitnesses::default();
+        assert_eq!(
+            classify_wrap(&head.text, &tail.text, &witnesses),
+            WrapHyphen::KeepHyphen
+        );
+        assert_eq!(
+            classify_wrap("Physician\u{00ad}", &tail.text, &witnesses),
+            WrapHyphen::Weld
+        );
+        assert_eq!(classify_wrap("adminis-", "tered", &witnesses), WrapHyphen::Weld);
     }
 
     /// NIST FIPS 197 page 38: the `After` / `ROTWORD()` cell spells its small-caps label as the

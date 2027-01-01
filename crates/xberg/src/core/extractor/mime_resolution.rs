@@ -37,6 +37,11 @@ pub(super) async fn resolve_mime(
 pub(super) fn reject_legacy_office_without_feature(mime: &str) -> Result<()> {
     #[cfg(not(feature = "office"))]
     match mime {
+        crate::core::mime::LEGACY_WORKS_MIME_TYPE => {
+            return Err(XbergError::UnsupportedFormat(
+                "Microsoft Works extraction requires the `office` feature".to_string(),
+            ));
+        }
         crate::core::mime::LEGACY_WORD_MIME_TYPE => {
             return Err(XbergError::UnsupportedFormat(
                 "Legacy Word extraction requires the `office` feature".to_string(),

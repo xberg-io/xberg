@@ -291,31 +291,68 @@ fn only_page_wide_pictures_count(config: &ExtractionConfig) -> bool {
 /// Whether the measure of uncovered marks finds a text on the page that the native layer does not
 /// stand for. When `page_wide_only`, a picture counts only when it covers the page.
 fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize, page_wide_only: bool) -> bool {
-    let found = |pictures| uncovered::measure(doc, index, max_bytes, pictures).is_some_and(|ink| sends(ink, allowance));
-    if page_wide_only {
-        found(false) || (has_page_wide_picture(doc, index) && found(true))
+    let measure = |pictures| uncovered::measure(doc, index, max_bytes, pictures);
+    let pictures = if page_wide_only {
+        if measure(false).is_some_and(|ink| sends(ink, allowance)) {
+            return true;
+        }
+        let pictures = page_wide_pictures(doc, index);
+        if !pictures.present {
+            return false;
+        }
+        Some(pictures)
     } else {
-        found(true)
-    }
+        None
+    };
+    measure(true).is_some_and(|polarities| {
+        if sends(polarities, allowance) {
+            return true;
+        }
+        let needed = required_uncovered_marks(allowance);
+        uncovered::max_short_cell_marks(polarities) >= needed
+            && pictures
+                .unwrap_or_else(|| page_wide_pictures(doc, index))
+                .isolatable
+                .and_then(|image| uncovered::visible_short_cell_image_marks(doc, index, max_bytes, image))
+                .is_some_and(|marks| marks >= needed)
+    })
 }
 
-/// Whether the page holds a picture that the OCR of embedded pictures leaves out for its size.
+#[derive(Default)]
+struct PageWidePictures {
+    present: bool,
+    isolatable: Option<xberg_native_pdf::object::ObjectRef>,
+}
+
+/// Detect a full-page picture for the prose gate and the unique paint source for short cells.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn has_page_wide_picture(doc: &PdfDocument, index: usize) -> bool {
+fn page_wide_pictures(doc: &PdfDocument, index: usize) -> PageWidePictures {
     let (Ok((left, bottom, right, top)), Ok(handles)) = (doc.get_page_media_box(index), doc.page_image_handles(index))
     else {
-        return false;
+        return PageWidePictures::default();
     };
     let (width, height) = (f64::from(right - left), f64::from(top - bottom));
-    handles
+    let mut wide = handles
         .iter()
-        .any(|handle| crate::pdf::native::images::covers_full_page(&handle.bbox, width, height))
+        .filter(|handle| !handle.is_mask())
+        .filter(|handle| crate::pdf::native::images::covers_full_page(&handle.bbox, width, height));
+    let Some(picture) = wide.next() else {
+        return PageWidePictures::default();
+    };
+    PageWidePictures {
+        present: true,
+        isolatable: if wide.next().is_none() {
+            picture.painted_object_reference()
+        } else {
+            None
+        },
+    }
 }
 
 /// Without the runtime no picture is read by itself, so each one counts already.
 #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
-fn has_page_wide_picture(_: &PdfDocument, _: usize) -> bool {
-    false
+fn page_wide_pictures(_: &PdfDocument, _: usize) -> PageWidePictures {
+    PageWidePictures::default()
 }
 
 /// Whether an optional check must stop, so that it does not take the time that the result needs.
@@ -335,11 +372,16 @@ fn limit_is_close(config: &ExtractionConfig) -> bool {
     }
 }
 
-/// Whether the uncovered marks are a text that the native layer, which claims `allowance` characters,
-/// does not stand for.
-fn sends(ink: uncovered::Uncovered, allowance: usize) -> bool {
-    ink.text_rows >= MIN_UNCOVERED_ROWS
-        && ink.marks >= MIN_UNCOVERED_MARKS.max(allowance * MIN_MARKS_PER_NATIVE_CHARACTER)
+/// Whether one polarity has both text rows and enough marks to exceed the native layer's allowance.
+fn sends(polarities: [uncovered::Uncovered; 2], allowance: usize) -> bool {
+    let required_marks = required_uncovered_marks(allowance);
+    polarities
+        .into_iter()
+        .any(|ink| ink.text_rows >= MIN_UNCOVERED_ROWS && ink.marks >= required_marks)
+}
+
+fn required_uncovered_marks(allowance: usize) -> usize {
+    MIN_UNCOVERED_MARKS.max(allowance * MIN_MARKS_PER_NATIVE_CHARACTER)
 }
 
 /// Whether the page's painted native text leaves no visible glyph ink while drawn prose stays on the

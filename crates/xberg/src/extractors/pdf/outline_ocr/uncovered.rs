@@ -22,9 +22,15 @@ const MAX_MARK_WIDTH_IN_HEIGHTS: f32 = 6.0;
 const MAX_MARK_FILL: f32 = 0.85;
 /// A row of this many marks is a row of text.
 const MIN_MARKS_PER_TEXT_ROW: usize = 6;
-/// A row of this many marks (a table cell, a label) proves no text, and it adds to the weight of the
-/// text that other rows prove.
+/// A row of this many marks adds to the weight of the text that other rows prove.
 const MIN_MARKS_PER_SHORT_ROW: usize = 3;
+const MIN_SHORT_CELL_COLUMNS: usize = 3;
+const MIN_SHORT_CELL_ROWS: usize = 4;
+const MIXED_SHORT_CELL_COLUMNS: usize = 4;
+const MIN_FULL_SHORT_CELL_ROWS: usize = 3;
+const MAX_SHORT_CELLS: usize = 256;
+/// Allow the spacing of ruled cells while keeping widely separated bands from forming a single grid.
+const MAX_SHORT_CELL_ROW_PITCH_IN_HEIGHTS: usize = 6;
 
 /// A mark whose ink spreads this little across its long axis, relative to along it, is one straight
 /// stroke.
@@ -37,6 +43,8 @@ pub(super) struct Uncovered {
     pub(super) text_rows: usize,
     /// Marks in all rows of at least `MIN_MARKS_PER_SHORT_ROW` marks.
     pub(super) marks: usize,
+    /// Marks belonging to repeated, aligned rows of short cells in the raster.
+    pub(super) short_cell_marks: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +61,10 @@ impl Mark {
         (self.y1 - self.y0 + 1) as f32
     }
 
+    fn center_y(&self) -> usize {
+        self.y0.midpoint(self.y1)
+    }
+
     fn expires_at(self) -> u32 {
         // Nonnegative float bits preserve the original comparison at large raster coordinates.
         (self.x1 as f32 + 4.0 * self.height()).to_bits()
@@ -63,6 +75,7 @@ impl Mark {
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 struct Row {
     last: Mark,
+    bounds: Mark,
     count: usize,
 }
 
@@ -102,9 +115,9 @@ fn px(points: f32) -> f32 {
     points * DPI as f32 / 72.0
 }
 
-/// The uncovered marks of page `index`, with those of its pictures when `pictures` is set. `None` when
-/// the page does not render within `max_bytes` and the work that the document leaves it.
-pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, pictures: bool) -> Option<Uncovered> {
+/// The dark and light uncovered marks of page `index`, in that order. Includes marks from pictures
+/// when requested. `None` when the page does not render within the memory and work limits.
+pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, pictures: bool) -> Option<[Uncovered; 2]> {
     let render = if pictures {
         xberg_native_pdf::rendering::render_page_without_glyphs
     } else {
@@ -112,11 +125,104 @@ pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, picture
     };
     let (width, height, luminance) = render(doc, index, DPI, max_bytes).ok()?;
     let (width, height) = (width as usize, height as usize);
-    (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width))
+    (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width, pictures, |_, _| true))
 }
 
-/// Darker and lighter ink are separate passes; the pass with more marks in rows is the text.
-fn measure_raster(luminance: &[u8], width: usize) -> Uncovered {
+/// Count only short-cell ink present in the selected image and still contributing contrast to
+/// the final page. The compositor requires exactly one placement of the selected object.
+pub(super) fn visible_short_cell_image_marks(
+    doc: &PdfDocument,
+    index: usize,
+    max_bytes: usize,
+    image: xberg_native_pdf::object::ObjectRef,
+) -> Option<usize> {
+    let render = |budget, selection| {
+        xberg_native_pdf::rendering::render_image_paint_luminance(doc, index, DPI, budget, image, selection).ok()
+    };
+    let (width, height, with_image) = render(max_bytes, None)?;
+    let max_bytes = max_bytes.checked_sub(with_image.capacity())?;
+    let (without_width, without_height, without_image) = render(max_bytes, Some(false))?;
+    let (columns, rows) = (width as usize, height as usize);
+    let len = columns.checked_mul(rows)?;
+    if len == 0
+        || (without_width, without_height) != (width, height)
+        || [with_image.len(), without_image.len()] != [len; 2]
+    {
+        return None;
+    }
+    if with_image == without_image {
+        return Some(0);
+    }
+    let max_bytes = max_bytes.checked_sub(without_image.capacity())?;
+    let (source_width, source_height, source) = render(max_bytes, Some(true))?;
+    if (source_width, source_height) != (width, height) || source.len() != len {
+        return None;
+    }
+    let (cell, means) = cell_means(&source, columns, rows);
+    let cell_columns = columns.div_ceil(cell);
+    let owned_ink = |at: usize, light| {
+        let source_delta = i32::from(source[at]) - means[(at / columns / cell) * cell_columns + at % columns / cell];
+        let paint_delta = i32::from(with_image[at]) - i32::from(without_image[at]);
+        if light {
+            source_delta >= INK_STEP
+                && (paint_delta >= INK_STEP
+                    || image_supplies_light_contrast(at, columns, &source, &with_image, &without_image))
+        } else {
+            source_delta <= -INK_STEP && paint_delta <= -INK_STEP
+        }
+    };
+    Some(max_short_cell_marks(measure_raster(
+        &with_image,
+        columns,
+        true,
+        owned_ink,
+    )))
+}
+
+/// A light glyph can match unpainted paper. Require the image to darken an
+/// adjoining source-backed surround and increase the final contrast across
+/// the same pair of pixels.
+fn image_supplies_light_contrast(
+    at: usize,
+    width: usize,
+    source: &[u8],
+    with_image: &[u8],
+    without_image: &[u8],
+) -> bool {
+    const NEAR_INK_PX: usize = 2;
+    let (x, y) = (at % width, at / width);
+    let height = source.len() / width;
+    for ny in y.saturating_sub(NEAR_INK_PX)..=(y + NEAR_INK_PX).min(height - 1) {
+        for nx in x.saturating_sub(NEAR_INK_PX)..=(x + NEAR_INK_PX).min(width - 1) {
+            let neighbor = ny * width + nx;
+            let source_contrast = i32::from(source[at]) - i32::from(source[neighbor]);
+            let darkest_with = i32::from(with_image[neighbor]);
+            let darkest_without = i32::from(without_image[neighbor]);
+            let with_contrast = i32::from(with_image[at]) - darkest_with;
+            let without_contrast = i32::from(without_image[at]) - darkest_without;
+            if source_contrast >= INK_STEP
+                && darkest_without - darkest_with >= INK_STEP
+                && with_contrast >= INK_STEP
+                && with_contrast - without_contrast >= INK_STEP
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub(super) fn max_short_cell_marks([dark, light]: [Uncovered; 2]) -> usize {
+    dark.short_cell_marks.max(light.short_cell_marks)
+}
+
+/// Keep the row and mark evidence from each pass together for the admission decision.
+fn measure_raster(
+    luminance: &[u8],
+    width: usize,
+    pictures: bool,
+    accept_ink: impl Fn(usize, bool) -> bool,
+) -> [Uncovered; 2] {
     let height = luminance.len() / width;
     let (cell, means) = cell_means(luminance, width, height);
     let columns = width.div_ceil(cell);
@@ -125,13 +231,11 @@ fn measure_raster(luminance: &[u8], width: usize) -> Uncovered {
         for (at, (ink, &level)) in mask.iter_mut().zip(luminance).enumerate() {
             let (x, y) = (at % width, at / width);
             let delta = i32::from(level) - means[(y / cell) * columns + x / cell];
-            *ink = if light { delta >= INK_STEP } else { delta <= -INK_STEP };
+            *ink = (if light { delta >= INK_STEP } else { delta <= -INK_STEP }) && accept_ink(at, light);
         }
-        rows_of(glyph_sized_marks(mask, width))
+        rows_of(glyph_sized_marks(mask, width), pictures)
     };
-    let dark = pass(&mut mask, false);
-    let light = pass(&mut mask, true);
-    if light.marks > dark.marks { light } else { dark }
+    [pass(&mut mask, false), pass(&mut mask, true)]
 }
 
 /// The mean of each cell, so that ink on a tinted panel or a scan of grey paper counts.
@@ -261,18 +365,25 @@ fn chain_marks(mut marks: Vec<Mark>, #[cfg(test)] checked: &mut usize) -> Vec<Ro
             let row = &mut rows[index];
             open.remove(index, row.last);
             let right = row.last.x1.max(mark.x1);
+            row.bounds.x1 = right;
+            row.bounds.y0 = row.bounds.y0.min(mark.y0);
+            row.bounds.y1 = row.bounds.y1.max(mark.y1);
             row.last = Mark { x1: right, ..mark };
             row.count += 1;
             open.insert(index, row.last);
         } else {
             open.insert(rows.len(), mark);
-            rows.push(Row { last: mark, count: 1 });
+            rows.push(Row {
+                last: mark,
+                bounds: mark,
+                count: 1,
+            });
         }
     }
     rows
 }
 
-fn rows_of(marks: Vec<Mark>) -> Uncovered {
+fn rows_of(marks: Vec<Mark>, pictures: bool) -> Uncovered {
     #[cfg(test)]
     let reference = row_matching_tests::reference_when_measuring(&marks);
     #[cfg(test)]
@@ -293,7 +404,121 @@ fn rows_of(marks: Vec<Mark>) -> Uncovered {
             .map(|row| row.count)
             .filter(|&count| count >= MIN_MARKS_PER_SHORT_ROW)
             .sum(),
+        short_cell_marks: if pictures { short_cell_marks(&rows) } else { 0 },
     }
+}
+
+/// Separate short groups can be text where the same columns repeat on several baselines.
+fn short_cell_marks(rows: &[Row]) -> usize {
+    let mut cells: Vec<_> = rows
+        .iter()
+        .filter(|row| (MIN_MARKS_PER_SHORT_ROW..MIN_MARKS_PER_TEXT_ROW).contains(&row.count))
+        .take(MAX_SHORT_CELLS + 1)
+        .collect();
+    if !(MIN_SHORT_CELL_ROWS * MIN_SHORT_CELL_COLUMNS..=MAX_SHORT_CELLS).contains(&cells.len()) {
+        return 0;
+    }
+    cells.sort_unstable_by_key(|cell| cell.bounds.center_y());
+    let mut remaining = cells.as_mut_slice();
+    let mut anchor: &[&Row] = &[];
+    let mut mixed = MixedShortCellRun::default();
+    let mut previous: Option<(usize, usize)> = None;
+    let (mut row_count, mut marks, mut best) = (0, 0, 0);
+    while let Some(first) = remaining.first() {
+        let start = first.bounds.center_y();
+        let height = first.bounds.height() as usize;
+        let end = remaining.partition_point(|cell| cell.bounds.center_y() - start <= height / 2);
+        let (band, tail) = remaining.split_at_mut(end);
+        remaining = tail;
+        band.sort_unstable_by_key(|cell| cell.bounds.x0);
+        if band.len() < MIN_SHORT_CELL_COLUMNS || band.windows(2).any(|pair| pair[0].bounds.x1 >= pair[1].bounds.x0) {
+            anchor = &[];
+            mixed = MixedShortCellRun::default();
+            previous = None;
+            row_count = 0;
+            marks = 0;
+            continue;
+        }
+        let near_previous = previous.is_some_and(|(y, other_height)| {
+            start - y <= MAX_SHORT_CELL_ROW_PITCH_IN_HEIGHTS.saturating_mul(height.min(other_height))
+        });
+        if !near_previous || !same_short_cell_columns(anchor, band) {
+            anchor = band;
+            row_count = 0;
+            marks = 0;
+        }
+        let band_marks = band.iter().map(|cell| cell.count).sum::<usize>();
+        row_count += 1;
+        marks += band_marks;
+        previous = Some((start, height));
+        if row_count >= MIN_SHORT_CELL_ROWS {
+            best = best.max(marks);
+        }
+        best = best.max(mixed.observe(band, band_marks, near_previous));
+    }
+    best
+}
+
+#[derive(Default)]
+struct MixedShortCellRun<'a> {
+    anchor: &'a [&'a Row],
+    rows: usize,
+    full_rows: usize,
+    marks: usize,
+}
+
+impl<'a> MixedShortCellRun<'a> {
+    fn observe(&mut self, band: &'a [&'a Row], band_marks: usize, near_previous: bool) -> usize {
+        let full = band.len() == MIXED_SHORT_CELL_COLUMNS;
+        if !near_previous || !matches_short_cell_template(self.anchor, band) {
+            *self = Self::default();
+            if !full {
+                return 0;
+            }
+            self.anchor = band;
+        }
+        self.rows += 1;
+        self.full_rows += usize::from(full);
+        self.marks += band_marks;
+        if self.rows >= MIN_SHORT_CELL_ROWS
+            && self.full_rows >= MIN_FULL_SHORT_CELL_ROWS
+            && self.full_rows < self.rows
+            && self.marks >= super::MIN_UNCOVERED_MARKS
+        {
+            self.marks
+        } else {
+            0
+        }
+    }
+}
+
+/// Each cell must have one matching lane and leave later cells their own lanes.
+fn matches_short_cell_template(anchor: &[&Row], band: &[&Row]) -> bool {
+    let mut next_lane = 0;
+    for cell in band {
+        let mut matches = anchor
+            .iter()
+            .enumerate()
+            .filter(|&(_, lane)| same_short_cell_edges(lane, cell));
+        let Some((lane, _)) = matches.next() else {
+            return false;
+        };
+        if lane < next_lane || matches.next().is_some() {
+            return false;
+        }
+        next_lane = lane + 1;
+    }
+    true
+}
+
+fn same_short_cell_columns(anchor: &[&Row], band: &[&Row]) -> bool {
+    anchor.len() == band.len() && anchor.iter().zip(band).all(|(a, b)| same_short_cell_edges(a, b))
+}
+
+fn same_short_cell_edges(a: &Row, b: &Row) -> bool {
+    let (a, b) = (a.bounds, b.bounds);
+    let tolerance = (a.height().min(b.height()) * 0.5) as usize;
+    a.x0.abs_diff(b.x0) <= tolerance && a.x1.abs_diff(b.x1) <= tolerance
 }
 
 /// The gap between the last mark of a row and `mark`, when `mark` continues the row.

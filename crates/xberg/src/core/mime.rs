@@ -309,7 +309,9 @@ pub(crate) const POWER_POINT_MIME_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 pub(crate) const DOCX_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 pub(crate) const LEGACY_WORD_MIME_TYPE: &str = "application/msword";
+pub(crate) const LEGACY_WORKS_MIME_TYPE: &str = "application/vnd.ms-works";
 pub(crate) const LEGACY_POWERPOINT_MIME_TYPE: &str = "application/vnd.ms-powerpoint";
+pub(crate) const PUBLISHER_MIME_TYPE: &str = "application/x-mspublisher";
 /// Only reachable from `detect_ole2_package`, which is gated on the feature set that pulls in
 /// the `cfb` crate; without one of those features nothing names this constant and `-D warnings`
 /// rejects it as dead code. Gate must track that function's. ~keep
@@ -540,6 +542,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &[],
     },
     FormatEntry {
+        extensions: &["wps"],
+        mime_type: LEGACY_WORKS_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
         extensions: &["odt"],
         mime_type: ODT_MIME_TYPE,
         aliases: &[],
@@ -577,6 +584,11 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["ppt", "pot", "pps"],
         mime_type: "application/vnd.ms-powerpoint",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["pub"],
+        mime_type: PUBLISHER_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -1059,6 +1071,11 @@ static FORMATS: &[FormatEntry] = &[
         extensions: &["webm"],
         mime_type: "audio/webm",
         aliases: &["video/webm"],
+    },
+    FormatEntry {
+        extensions: &["mkv"],
+        mime_type: "video/x-matroska",
+        aliases: &[],
     },
     FormatEntry {
         extensions: &["mp4", "mpg4", "mp4v", "m4v"],
@@ -2010,7 +2027,18 @@ pub(crate) fn detect_mime_type_from_bytes_with_limits(content: &[u8], limits: &S
         content.len() as u64,
         PackageInspection::FullArchive,
         limits,
-    )?;
+    );
+    #[cfg(feature = "office")]
+    let detected = detected.or_else(|error| {
+        if content.starts_with(&OLE2_MAGIC)
+            && let Some(mime) = detect_ole2_package(std::io::Cursor::new(content), limits)
+            && mime == PUBLISHER_MIME_TYPE
+        {
+            return Ok(mime);
+        }
+        Err(error)
+    });
+    let detected = detected?;
     Ok(canonical_mime_type(&detected).map_or(detected, str::to_string))
 }
 
@@ -2277,7 +2305,7 @@ const EBML_DOC_TYPE_ID: u64 = 0x4282;
 const OGG_PAGE_HEADER_LEN: usize = 27;
 const OGG_BEGINNING_OF_STREAM: u8 = 0x02;
 
-/// The media types of the Ogg, WebM and MPEG program-stream containers, `Some(Err)` for a video
+/// The media types of Ogg, WebM, Matroska and MPEG program-stream containers, `Some(Err)` for a video
 /// stream that nothing here reads, and `None` for any other content.
 fn sniff_media_container(content: &[u8]) -> Option<Result<&'static str>> {
     let unsupported = |name: &str| Some(Err(XbergError::UnsupportedFormat(name.to_string())));
@@ -2286,7 +2314,11 @@ fn sniff_media_container(content: &[u8]) -> Option<Result<&'static str>> {
         [0x00, 0x00, 0x01, 0xB0..=0xBF, ..] => unsupported("MPEG video elementary stream"),
         [b'O', b'g', b'g', b'S', 0x00, ..] if ogg_has_theora_stream(content) => unsupported("Ogg Theora video"),
         [b'O', b'g', b'g', b'S', 0x00, ..] => Some(Ok("audio/ogg")),
-        _ if content.starts_with(EBML_MAGIC) && ebml_doc_type(content) == Some(b"webm") => Some(Ok("audio/webm")),
+        _ if content.starts_with(EBML_MAGIC) => match ebml_doc_type(content) {
+            Some(b"webm") => Some(Ok("audio/webm")),
+            Some(b"matroska") => Some(Ok("video/x-matroska")),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -2621,6 +2653,14 @@ fn detect_mime_type_from_bytes_with_inspection(
     package_inspection: PackageInspection,
     limits: &SecurityLimits,
 ) -> Result<String> {
+    #[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
+    if package_inspection == PackageInspection::FullArchive
+        && content.starts_with(&OLE2_MAGIC)
+        && let Some(mime_type) = detect_ole2_package(std::io::Cursor::new(content), limits)
+        && mime_type == LEGACY_WORKS_MIME_TYPE
+    {
+        return Ok(mime_type);
+    }
     if looks_like_mbox(content) {
         return Ok("application/mbox".to_string());
     }
@@ -2649,7 +2689,7 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
 
     // Before `infer`, which takes every Ogg file for audio and a video elementary stream for
-    // `video/mpeg`, and needs more than 256 bytes to recognise WebM.
+    // `video/mpeg`, and needs more than 256 bytes to recognise WebM or Matroska.
     if let Some(sniffed) = sniff_media_container(content) {
         return sniffed.map(str::to_string);
     }
@@ -3203,14 +3243,33 @@ fn detect_ole2_package<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) -
         return None;
     }
     reader.seek(SeekFrom::Start(0)).ok()?;
-    let compound_file = cfb::CompoundFile::open(reader).ok()?;
+    let mut compound_file = cfb::CompoundFile::open(reader).ok()?;
     let mime_type = match compound_file.root_entry().clsid().to_string().as_str() {
         "00020810-0000-0000-c000-000000000046" | "00020820-0000-0000-c000-000000000046" => LEGACY_EXCEL_MIME_TYPE,
         "00020906-0000-0000-c000-000000000046" => LEGACY_WORD_MIME_TYPE,
         "64818d10-4f9b-11cf-86ea-00aa00b929e8" => LEGACY_POWERPOINT_MIME_TYPE,
-        _ => return None,
+        _ if is_works2000_compound(&mut compound_file) => LEGACY_WORKS_MIME_TYPE,
+        _ => {
+            #[cfg(feature = "office")]
+            if crate::extractors::publisher::is_supported(compound_file) {
+                return Some(PUBLISHER_MIME_TYPE.to_owned());
+            }
+            return None;
+        }
     };
     Some(mime_type.to_string())
+}
+
+#[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
+fn is_works2000_compound<R: Read + Seek>(compound_file: &mut cfb::CompoundFile<R>) -> bool {
+    let Ok(metadata) = compound_file.open_stream("\u{1}CompObj") else {
+        return false;
+    };
+    let Ok(mut contents) = compound_file.open_stream("CONTENTS") else {
+        return false;
+    };
+    let mut magic = [0; 7];
+    contents.read_exact(&mut magic).is_ok() && &magic == b"CHNKINK" && !metadata.is_empty()
 }
 
 #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
@@ -4784,6 +4843,7 @@ mod tests {
         let test_cases = vec![
             ("test.xlsx", EXCEL_MIME_TYPE),
             ("test.xls", "application/vnd.ms-excel"),
+            ("test.wps", LEGACY_WORKS_MIME_TYPE),
             ("test.pptx", POWER_POINT_MIME_TYPE),
             (
                 "test.ppsx",
@@ -4963,6 +5023,11 @@ mod tests {
     #[test]
     fn media_containers_are_detected_from_bytes() {
         assert_eq!(detect_mime_type_from_bytes(&ebml_file("webm")).unwrap(), "audio/webm");
+        assert_eq!(
+            detect_mime_type_from_bytes(&ebml_file("matroska")).unwrap(),
+            "video/x-matroska"
+        );
+        assert_eq!(detect_mime_type("recording.mkv", false).unwrap(), "video/x-matroska");
         assert_eq!(
             detect_mime_type_from_bytes(&ogg_first_page(b"OpusHead")).unwrap(),
             "audio/ogg"
@@ -6011,6 +6076,50 @@ Attachment marker\r\n\
             .write_all(&vec![0_u8; padding_len])
             .expect("write padding stream");
         compound_file.into_inner().into_inner()
+    }
+
+    #[cfg(feature = "office")]
+    fn build_test_works_document(marker: &[u8], with_metadata: bool) -> Vec<u8> {
+        let mut compound_file = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create Works container");
+        compound_file
+            .create_stream("/CONTENTS")
+            .expect("create CONTENTS")
+            .write_all(marker)
+            .expect("write CONTENTS");
+        if with_metadata {
+            compound_file
+                .create_stream("/\u{1}CompObj")
+                .expect("create CompObj")
+                .write_all(b"synthetic metadata")
+                .expect("write CompObj");
+        }
+        compound_file.into_inner().into_inner()
+    }
+
+    #[cfg(feature = "office")]
+    #[test]
+    fn only_a_works_2000_compound_with_both_named_streams_is_detected_as_works() {
+        let works = build_test_works_document(b"CHNKINK", true);
+        assert_eq!(
+            detect_mime_type_from_bytes_with_limits(&works, &SecurityLimits::default()).unwrap(),
+            LEGACY_WORKS_MIME_TYPE
+        );
+
+        let other_version = build_test_works_document(b"CHNKWKS", true);
+        assert_ne!(
+            detect_mime_type_from_bytes_with_limits(&other_version, &SecurityLimits::default())
+                .ok()
+                .as_deref(),
+            Some(LEGACY_WORKS_MIME_TYPE)
+        );
+
+        let missing_metadata = build_test_works_document(b"CHNKINK", false);
+        assert_ne!(
+            detect_mime_type_from_bytes_with_limits(&missing_metadata, &SecurityLimits::default())
+                .ok()
+                .as_deref(),
+            Some(LEGACY_WORKS_MIME_TYPE)
+        );
     }
 
     #[cfg(feature = "office")]

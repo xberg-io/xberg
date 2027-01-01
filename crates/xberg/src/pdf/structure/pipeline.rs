@@ -8939,6 +8939,7 @@ const PRESERVED_LEXICAL_COMPOUNDS: &[(&str, &str)] = &[
     ("high", "level"),
     ("long", "term"),
     ("low", "level"),
+    ("physician", "administered"),
     ("real", "time"),
     ("short", "term"),
     ("state", "of-the-art"),
@@ -9141,7 +9142,9 @@ pub(crate) fn classify_wrap(left: &str, right: &str, witnesses: &HyphenWitnesses
         return compound;
     }
     let right_word = right.split_whitespace().next().unwrap_or("");
-    if !last_letter.is_lowercase() || should_preserve_lexical_hyphen(stem_word, right_word, witnesses) {
+    if !last_letter.is_lowercase()
+        || (is_word_hyphen(hyphen) && should_preserve_lexical_hyphen(stem_word, right_word, witnesses))
+    {
         WrapHyphen::KeepHyphen
     } else {
         WrapHyphen::Weld

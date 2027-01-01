@@ -2045,6 +2045,50 @@ fn a_workspace_refusal_turns_the_soft_mask_cache_off_for_the_retry() {
 }
 
 #[test]
+fn a_lower_dpi_retry_reports_the_work_of_both_attempts_once() {
+    use super::super::pipeline_work_tests::measured_render_with_budget;
+    use crate::rendering::page_renderer::PngRenderBudget;
+
+    const REQUESTED_DPI: u32 = 288;
+    let doc = soft_mask_then_three_groups_page();
+    let render = |dpi, limit, budget| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(dpi).as_raw());
+        measured_render_with_budget(&mut renderer, &doc, limit, Some(budget))
+    };
+    let first_only = PngRenderBudget {
+        minimum_dpi: REQUESTED_DPI,
+        ..retry_budget()
+    };
+    let (first, first_spent) = render(REQUESTED_DPI, u64::MAX, first_only);
+    assert!(
+        first.is_err() && first_spent > 0,
+        "the first attempt must consume work before workspace refusal"
+    );
+
+    let (retried, total) = render(REQUESTED_DPI, u64::MAX, retry_budget());
+    let (retried, final_dpi) = retried.expect("a smaller attempt fits");
+    assert!(final_dpi < REQUESTED_DPI);
+    let (direct, direct_spent) = render(final_dpi, u64::MAX, retry_budget());
+    let (direct, direct_dpi) = direct.expect("the selected size fits without a retry");
+    assert_eq!(direct_dpi, final_dpi);
+    assert_eq!((retried.width, retried.height), (direct.width, direct.height));
+    assert_eq!(
+        retried.data, direct.data,
+        "accumulated work cannot change the accepted raster"
+    );
+    assert!(direct_spent > 0 && total > first_spent.max(direct_spent));
+
+    let (exact, exact_spent) = render(REQUESTED_DPI, total, retry_budget());
+    let (exact, exact_dpi) = exact.expect("the measured aggregate work fits");
+    assert_eq!(exact_dpi, final_dpi);
+    assert_eq!(exact.data, direct.data);
+    assert_eq!(exact_spent, total);
+    let (refused, refused_spent) = render(REQUESTED_DPI, total - 1, retry_budget());
+    assert!(matches!(refused, Err(crate::Error::LimitExceeded { limit: "render_work", max, .. }) if max == total - 1));
+    assert_eq!(refused_spent, total - 1);
+}
+
+#[test]
 fn a_retried_render_returns_only_the_diagnostics_of_the_attempt_it_returns() {
     let doc = soft_mask_then_three_groups_page();
     let budget = retry_budget();

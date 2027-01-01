@@ -246,20 +246,21 @@ struct PageFrame {
     height: f64,
 }
 
-/// The size of the raster that the element boxes of the read count pixels of.
-fn raster_size(read: &ExtractedDocument, processed_size: Option<(u32, u32)>) -> Option<PageFrame> {
+/// The raster that owns the element boxes, with a compatibility adapter for legacy reads.
+fn raster_size(read: &ExtractedDocument, legacy_size: Option<(u32, u32)>) -> Option<PageFrame> {
     let positive = |&(width, height): &(u32, u32)| width > 0 && height > 0;
-    processed_size
-        .filter(positive)
-        .or_else(|| {
+    let (width, height) = match read.ocr_read_receipt {
+        Some(receipt) => receipt.processed_size.filter(positive),
+        None => legacy_size.filter(positive).or_else(|| {
             OcrReadReceipt::from_metadata(&read.metadata)
                 .processed_size
                 .filter(positive)
-        })
-        .map(|(width, height)| PageFrame {
-            width: f64::from(width),
-            height: f64::from(height),
-        })
+        }),
+    }?;
+    Some(PageFrame {
+        width: f64::from(width),
+        height: f64::from(height),
+    })
 }
 
 impl BoxBounds {

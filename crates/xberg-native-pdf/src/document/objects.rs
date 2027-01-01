@@ -1007,7 +1007,8 @@ impl PdfDocument {
     }
 
     /// Like [`Self::load_object`] but shares a cached object instead of deep-copying it.
-    pub(crate) fn load_object_shared(&self, obj_ref: ObjectRef) -> Result<Arc<Object>> {
+    #[doc(hidden)]
+    pub fn load_object_shared(&self, obj_ref: ObjectRef) -> Result<Arc<Object>> {
         self.load_object_for_read(obj_ref).map(|loaded| match loaded {
             LoadedObject::Cached(object) | LoadedObject::Fresh(object) => object,
             LoadedObject::Owned(object) => Arc::new(object),

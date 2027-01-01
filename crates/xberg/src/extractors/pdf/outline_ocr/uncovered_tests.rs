@@ -1,6 +1,9 @@
 use super::*;
 use crate::pdf::native::added_page_work::MAX_PAGE_WORK;
 
+#[path = "uncovered_tests/short_cell_tests.rs"]
+mod short_cell_tests;
+
 fn page_with_content(content: &str) -> PdfDocument {
     page_with_media_box("0 0 612 792", content)
 }
@@ -301,8 +304,8 @@ fn a_table_grid_dotted_leaders_and_filled_squares_are_not_text() {
     }
 }
 
-/// The ink that the check finds on the page of `content`.
-fn ink_of(content: &str) -> uncovered::Uncovered {
+/// The dark and light ink measured on the page of `content`.
+fn ink_of(content: &str) -> [uncovered::Uncovered; 2] {
     uncovered::measure(&page_with_content(content), 0, usize::MAX, true).expect("the page renders")
 }
 
@@ -325,22 +328,26 @@ fn spaced_boxes(rows: u32, columns: u32, width: u32, height: u32, gap: u32) -> S
 
 #[test]
 fn a_mark_is_a_glyph_only_at_the_height_of_a_glyph() {
-    assert_eq!(ink_of(&hollow_boxes(4, 16, 8, 8)).marks, 64);
-    assert_eq!(ink_of(&hollow_boxes(4, 12, 30, 30)).marks, 0, "taller than a glyph");
+    assert_eq!(ink_of(&hollow_boxes(4, 16, 8, 8))[0].marks, 64);
+    assert_eq!(ink_of(&hollow_boxes(4, 12, 30, 30))[0].marks, 0, "taller than a glyph");
     // A box of 1 point with its stroke is 1.5 points: under the least height at every pixel alignment.
     // The gap of 2 points lets boxes of that size chain into rows. ~keep
-    assert_eq!(ink_of(&spaced_boxes(4, 16, 1, 1, 2)).marks, 0, "smaller than a glyph");
+    assert_eq!(
+        ink_of(&spaced_boxes(4, 16, 1, 1, 2))[0].marks,
+        0,
+        "smaller than a glyph"
+    );
 }
 
 #[test]
 fn a_mark_much_wider_than_high_is_not_a_glyph() {
-    assert_eq!(ink_of(&hollow_boxes(4, 6, 40, 10)).marks, 24);
-    assert_eq!(ink_of(&hollow_boxes(4, 6, 75, 10)).marks, 0);
+    assert_eq!(ink_of(&hollow_boxes(4, 6, 40, 10))[0].marks, 24);
+    assert_eq!(ink_of(&hollow_boxes(4, 6, 75, 10))[0].marks, 0);
 }
 
 #[test]
 fn light_ink_on_a_dark_ground_is_measured() {
-    let found = ink_of(&format!("0 g 0 0 612 792 re f 1 g\n{}", outlined_rows_ops()));
+    let [_, found] = ink_of(&format!("0 g 0 0 612 792 re f 1 g\n{}", outlined_rows_ops()));
     assert_eq!((found.text_rows, found.marks), (3, 48));
 }
 
@@ -353,8 +360,8 @@ fn slanted_straight_strokes_are_not_marks() {
             hatching += &format!("{x} {y} m {} {} l S\n", x + 8, y + 8);
         });
     }
-    assert_eq!(ink_of(&hatching).marks, 0);
-    assert_eq!(ink_of(&stroked_letters(3)).marks, 48, "crossed strokes are letters");
+    assert_eq!(ink_of(&hatching)[0].marks, 0);
+    assert_eq!(ink_of(&stroked_letters(3))[0].marks, 48, "crossed strokes are letters");
 }
 
 #[test]
@@ -647,6 +654,68 @@ fn covered_and_added(pdf: &[u8]) -> (Vec<u32>, Vec<u32>) {
     .unwrap();
     let pages = extraction.outlined_ocr_pages;
     (pages.covered_layer, pages.uncovered)
+}
+
+#[test]
+fn one_polarity_must_supply_both_rows_and_marks_for_the_native_allowance() {
+    let allowance = MIN_UNCOVERED_MARKS / MIN_MARKS_PER_NATIVE_CHARACTER + 1;
+    let required_marks = allowance * MIN_MARKS_PER_NATIVE_CHARACTER;
+    let text = uncovered::Uncovered {
+        text_rows: MIN_UNCOVERED_ROWS,
+        marks: required_marks - 1,
+        short_cell_marks: 0,
+    };
+    let decoration = uncovered::Uncovered {
+        text_rows: MIN_UNCOVERED_ROWS - 1,
+        marks: required_marks * 2,
+        short_cell_marks: required_marks * 2,
+    };
+    assert!(!sends([text, decoration], allowance));
+    let enough_text = uncovered::Uncovered {
+        marks: required_marks,
+        ..text
+    };
+    assert!(sends([enough_text, decoration], allowance));
+    assert!(sends([decoration, enough_text], allowance));
+}
+
+#[test]
+fn opposite_polarity_decoration_preserves_uncovered_drawn_text_evidence() {
+    let cases: [(&str, &[u8], bool); 4] = [
+        (
+            "letters only",
+            include_bytes!("../../../../tests/fixtures/ocr/drawn_polarity_5751/letters.pdf"),
+            true,
+        ),
+        (
+            "letters and decoration",
+            include_bytes!("../../../../tests/fixtures/ocr/drawn_polarity_5751/letters-and-decoration.pdf"),
+            true,
+        ),
+        (
+            "decoration only",
+            include_bytes!("../../../../tests/fixtures/ocr/drawn_polarity_5751/decoration.pdf"),
+            false,
+        ),
+        (
+            "split polarity",
+            include_bytes!("../../../../tests/fixtures/ocr/drawn_polarity_5751/split-polarity.pdf"),
+            false,
+        ),
+    ];
+    let max_bytes = super::super::ocr::preview_byte_limit(&ocr_config());
+    let routes = cases.map(|(name, pdf, expected)| {
+        let doc = PdfDocument::from_bytes(pdf.to_vec()).expect("open polarity fixture");
+        assert_eq!(doc.page_count().unwrap(), 1, "{name}");
+        let [dark, light] = uncovered::measure(&doc, 0, max_bytes, false).expect("measure polarity fixture");
+        let (covered, added) = covered_and_added(pdf);
+        eprintln!("polarity route {name}: dark={dark:?}, light={light:?}, covered={covered:?}, uncovered={added:?}",);
+        (name, expected, covered, added)
+    });
+    for (name, expected, covered, added) in routes {
+        assert!(covered.is_empty(), "{name} must never enter covered-layer OCR");
+        assert_eq!(added, if expected { vec![1] } else { vec![] }, "{name}");
+    }
 }
 
 /// The drawn letters of page 9 stand over a typed table that a white box covers, and those of page 10 over no table.
@@ -1063,8 +1132,9 @@ fn admits(doc: &PdfDocument) -> bool {
 
 #[test]
 fn the_search_for_unlisted_pictures_has_a_work_limit() {
-    // One form costs 16 KiB, 13 objects of 64, and one for each byte: the first case is the limit itself. ~keep
-    let long = " ".repeat((64 << 20) - (16 << 10) - 13 * 64 + 1);
+    // One form costs 16 KiB and one for each byte. The search also looks at 26 objects and keeps one name, each for 64,
+    // with 93 bytes of keys and names, and the page has 7 bytes. So the first case is the limit itself. ~keep
+    let long = " ".repeat((64 << 20) - (16 << 10) - 27 * 64 - 93 - 7 + 1);
     let named: String = (0..50_000).map(|at| format!("/N{at} ")).collect();
     for (forms, form, more, admitted) in [
         (1, &long[1..], 0, true),
@@ -1116,6 +1186,171 @@ fn the_pages_that_the_search_refuses_share_a_work_limit() {
         expected.push(last_admitted);
         assert_eq!(admitted, expected);
     }
+}
+
+/// The page draws marks, and a stamp whose form decodes to 12 MiB. Each limit here is enough for the render of
+/// the page itself.
+#[test]
+fn the_search_for_unlisted_pictures_keeps_the_decode_limit_of_the_document() {
+    let pdf = include_bytes!("../../../../tests/fixtures/ocr/unlisted_form_5758/form_of_12_mib.pdf");
+    let boundaries = [PageBoundary {
+        byte_start: 0,
+        byte_end: BODY_LINE.len(),
+        page_number: 1,
+    }];
+    let form = 12 << 20;
+    let default = crate::security::SecurityLimits::default().max_content_size;
+    for (max_content_size, uncovered) in [
+        (default, vec![1]),
+        (form, vec![1]),
+        (form - 1, vec![]),
+        (10_000_000, vec![]),
+    ] {
+        let config = ExtractionConfig {
+            security_limits: Some(crate::security::SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            }),
+            ..ocr_config()
+        };
+        let limits = crate::pdf::native::limits::config_native_limits(&config);
+        let doc = PdfDocument::from_bytes_with_limits(pdf.to_vec(), limits).unwrap();
+        let pages = candidates(&doc, &config, BODY_LINE, &boundaries, &[]);
+        assert_eq!(pages.uncovered, uncovered, "{max_content_size} bytes");
+    }
+}
+
+/// `bytes` spaces as run-length codes that copy them, 128 for each code.
+fn copied_spaces(bytes: usize) -> String {
+    let codes = "\x7f".to_string() + &" ".repeat(128);
+    let rest = match bytes % 128 {
+        0 => String::new(),
+        rest => char::from(rest as u8 - 1).to_string() + &" ".repeat(rest),
+    };
+    codes.repeat(bytes / 128) + &rest
+}
+
+/// A form of exactly the limit is read, and one byte more is refused, for the limit of the document and for the work
+/// of a page.
+#[test]
+fn the_search_for_unlisted_pictures_has_exact_limits_for_plain_and_compressed_forms() {
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >>";
+    let admits = |form: String, limit| {
+        let page = "/Resources << /XObject << /F0 5 0 R >> >>";
+        let limits = xberg_native_pdf::ResourceLimits::default().with_max_decompressed_size(limit);
+        let bytes = bytes_of_objects(&page_and_objects(page, "/F0 Do", &[form]));
+        admits(&PdfDocument::from_bytes_with_limits(bytes, limits).unwrap())
+    };
+    let plain = |bytes| stream(form, &" ".repeat(bytes));
+    let compressed = |bytes| stream(&format!("{form} /Filter /RL"), &copied_spaces(bytes));
+    for limit in [1_000, 100_000] {
+        assert!(
+            admits(plain(limit), limit) && admits(compressed(limit), limit),
+            "{limit}"
+        );
+        assert!(!admits(plain(limit + 1), limit), "{limit}");
+        assert!(!admits(compressed(limit + 1), limit), "{limit}");
+    }
+    // The work beside the content of the form is that of the first case of the test
+    // `the_search_for_unlisted_pictures_has_a_work_limit`, but the page has 6 bytes, and 137 for the
+    // resources, which the page holds itself. A filter adds a key of 6 bytes and a name of 64 and 2. ~keep
+    let left = (64 << 20) - (16 << 10) - 27 * 64 - 93 - 6 - 137;
+    for (filter, form) in [(0, &plain as &dyn Fn(usize) -> String), (72, &compressed)] {
+        let own = left - filter;
+        assert!(admits(form(own), 0), "{filter}");
+        assert!(!admits(form(own + 1), 0), "{filter}");
+    }
+}
+
+/// Each page but the last draws one long form that cannot be read, and the last one draws an empty form. What the
+/// decoder wrote until it stopped counts for the work that the refused pages share: 384 MiB.
+#[test]
+fn a_form_that_cannot_be_read_costs_the_work_until_the_decoder_stopped() {
+    let limits = |bytes, ratio| {
+        xberg_native_pdf::ResourceLimits::default()
+            .with_max_decompressed_size(bytes)
+            .with_max_decompression_ratio(ratio)
+    };
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >>";
+    // Four digits stand for 128 spaces: 64 KiB of digits, so 16 times their size is 1 MiB. ~keep
+    let long = stream(&format!("{form} /Filter [/AHx /RL]"), &"8120".repeat((2 << 20) / 128));
+    // The second filter fails at the end, where the code 81 has no byte after it. It does not say what it wrote, so
+    // each page costs the 16 MiB that it may have written. ~keep
+    let broken = "0020".repeat((1 << 20) / 8) + "81>";
+    let broken = stream(&format!("{form} /Filter [/AHx /RL]"), &broken);
+    let last_admitted = |long: &str, costly: usize, limits| {
+        let kids: String = (0..=costly).map(|at| format!("{} 0 R ", at + 6)).collect();
+        let page = |form: usize| {
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R \
+                 /Resources << /XObject << /F {form} 0 R >> >> >>"
+            )
+        };
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", costly + 1),
+            long.to_string(),
+            stream(form, ""),
+            stream("", "/F Do"),
+        ];
+        objects.extend(std::iter::repeat_n(page(3), costly));
+        objects.push(page(4));
+        let doc = PdfDocument::from_bytes_with_limits(bytes_of_objects(&objects), limits).unwrap();
+        let mut admission = super::super::ocr::PageAdmission::new(&ocr_config());
+        let admitted: Vec<usize> = (0..=costly).filter(|&page| admission.admits(&doc, page)).collect();
+        assert!(admitted.iter().all(|&page| page == costly), "{admitted:?}");
+        !admitted.is_empty()
+    };
+    for (case, form, few, many, bytes, ratio) in [
+        ("the size limit", &long, 300, 400, 1 << 20, 0),
+        ("the ratio limit", &long, 300, 400, 0, 16),
+        ("a filter that fails", &broken, 20, 25, 16 << 20, 100),
+    ] {
+        assert!(last_admitted(form, few, limits(bytes, ratio)), "{case}");
+        assert!(!last_admitted(form, many, limits(bytes, ratio)), "{case}");
+    }
+    // A low limit makes each stop cheap. ~keep
+    assert!(last_admitted(&long, 400, limits(1 << 10, 100)));
+}
+
+/// The search pays for each byte of the content of the page, also when a name comes again and when the document has
+/// decoded the content before.
+#[test]
+fn the_search_for_unlisted_pictures_counts_the_content_of_the_page() {
+    for (bytes, admitted) in [(32 << 20, true), (64 << 20, false)] {
+        let content = "/N ".to_string() + &" ".repeat(bytes - 6) + "/N ";
+        let doc = pdf_of_objects(&page_and_objects("", &content, &[]));
+        for read in ["first", "second"] {
+            assert_eq!(admits(&doc), admitted, "{bytes} bytes, {read} read");
+        }
+    }
+}
+
+/// A dictionary costs the bytes of its keys and names, and the content of the page those of its names.
+#[test]
+fn the_search_for_unlisted_pictures_counts_names_and_keys() {
+    let long = "N".repeat(1 << 20);
+    let draws = |entry: &str, draws: usize| {
+        let drawn: String = (0..draws).map(|at| format!("/F{at} 5 0 R ")).collect();
+        let content: String = (0..draws).map(|at| format!("/F{at} Do\n")).collect();
+        let page = format!("/Resources << /XObject << {drawn} >> >>");
+        let form = format!("/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >> {entry}");
+        admits(&pdf_of_objects(&page_and_objects(
+            &page,
+            &content,
+            &[stream(&form, "")],
+        )))
+    };
+    for entry in [format!("/{long} 0"), format!("/N /{long}")] {
+        assert!(draws(&entry, 10));
+        assert!(!draws(&entry, 70));
+    }
+    let named = |names: usize| {
+        let content: String = (0..names).map(|at| format!("/N{at} ")).collect();
+        admits(&pdf_of_objects(&page_and_objects("", &content, &[])))
+    };
+    assert!(named(100_000));
+    assert!(!named(1_000_000));
 }
 
 /// A form with the pictures and forms `entries`.
