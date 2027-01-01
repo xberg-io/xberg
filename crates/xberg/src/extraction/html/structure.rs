@@ -67,6 +67,10 @@ pub(crate) struct TreeWalk {
     /// (already written as nodes, with its pictures), so a caller with a plain-text fallback
     /// can recover the tail without repeating anything the structure holds.
     pub open_table_resume: Option<usize>,
+    /// The source range of each caption of that table that stands after a row: the rows are
+    /// not nodes, so the tail is read from before them and must leave out the caption a node
+    /// already holds.
+    pub open_table_skips: Vec<std::ops::Range<usize>>,
     /// The source range of each `<math>` element that was written as a formula node, in
     /// document order. A plain-text recovery of the tail skips these, since a node holds them;
     /// an equation written into text (a cell) is not here and is still recovered.
@@ -101,6 +105,7 @@ pub(crate) fn build_document_structure_for_tree(
     let base_url = walker.base_url.take();
     let inline_lines = std::mem::take(&mut walker.inline_lines);
     let open_table_resume = walker.open_table_resume;
+    let open_table_skips = std::mem::take(&mut walker.open_table_skips);
     let formula_spans = std::mem::take(&mut walker.formula_spans);
     TreeWalk {
         structure: builder.build(),
@@ -111,6 +116,7 @@ pub(crate) fn build_document_structure_for_tree(
         base_url,
         inline_lines,
         open_table_resume,
+        open_table_skips,
         formula_spans,
     }
 }
@@ -329,6 +335,11 @@ impl TableAccumulator {
         (text, annotations)
     }
 
+    /// Whether a cell has been closed: the rows are written only when the table closes.
+    fn has_cells(&self) -> bool {
+        !self.rows.is_empty() || !self.current_row.is_empty()
+    }
+
     /// Read the text that follows as the table's caption, unless a cell is open.
     fn open_caption(&mut self) {
         if !self.in_cell {
@@ -497,6 +508,11 @@ struct HtmlWalker<'a, 'b> {
     /// See [`TreeWalk::open_table_resume`].
     #[cfg_attr(not(feature = "office"), allow(dead_code))]
     open_table_resume: Option<usize>,
+    /// See [`TreeWalk::open_table_skips`]; the captions of the open table so far.
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    open_table_skips: Vec<std::ops::Range<usize>>,
+    /// Where the open caption's start tag begins.
+    caption_start: usize,
     /// See [`TreeWalk::formula_spans`].
     #[cfg_attr(not(feature = "office"), allow(dead_code))]
     formula_spans: Vec<std::ops::Range<usize>>,
@@ -555,6 +571,8 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             hidden_searched: 0,
             table_resume: 0,
             open_table_resume: None,
+            open_table_skips: Vec::new(),
+            caption_start: 0,
             formula_spans: Vec::new(),
         }
     }
@@ -584,6 +602,9 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         // The table's rows are written when it closes, so an open one lost them and the text
         // after them.
         self.open_table_resume = self.table.is_some().then_some(self.table_resume);
+        if self.table.is_none() {
+            self.open_table_skips.clear();
+        }
     }
 
     fn handle_text(&mut self) {
@@ -707,7 +728,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         if is_closing {
             self.handle_close_tag(tag, tag_start);
         } else {
-            self.handle_open_tag(tag, attrs, is_self_closing);
+            self.handle_open_tag(tag, attrs, is_self_closing, tag_start);
         }
     }
 

@@ -4,7 +4,7 @@
 use super::*;
 
 impl HtmlWalker<'_, '_> {
-    pub(super) fn handle_open_tag(&mut self, tag: &str, attrs_str: &str, is_self_closing: bool) {
+    pub(super) fn handle_open_tag(&mut self, tag: &str, attrs_str: &str, is_self_closing: bool, tag_start: usize) {
         self.end_caption(tag);
         self.separate_cell_blocks(tag);
         match tag {
@@ -31,7 +31,7 @@ impl HtmlWalker<'_, '_> {
             "ol" => self.handle_open_ol(attrs_str),
             "li" => self.handle_open_li(),
             "table" => self.handle_open_table(),
-            "caption" if !is_self_closing => self.handle_open_caption(),
+            "caption" if !is_self_closing => self.handle_open_caption(tag_start),
             "tr" | "thead" | "tbody" | "tfoot" => self.handle_open_row_group(tag),
             "th" | "td" if self.nested_table_depth > 0 => self.handle_open_nested_cell(),
             "th" | "td" => self.handle_open_cell(tag, attrs_str),
@@ -242,15 +242,17 @@ impl HtmlWalker<'_, '_> {
             self.write_leading_table_item();
             self.table = Some(TableAccumulator::new());
             self.table_resume = self.pos;
+            self.open_table_skips.clear();
         }
     }
 
     /// A nested table is text of the cell it stands in, and so is its caption.
-    fn handle_open_caption(&mut self) {
+    fn handle_open_caption(&mut self, tag_start: usize) {
         if self.nested_table_depth == 0
             && let Some(ref mut table) = self.table
         {
             table.open_caption();
+            self.caption_start = tag_start;
         }
     }
 
@@ -274,8 +276,14 @@ impl HtmlWalker<'_, '_> {
             return;
         };
         // Past the whole caption, also when its last part is a picture with no text after it.
+        // A caption after a row cannot move the offset past that row, which no node holds: the
+        // caption is left out of the tail by its range instead.
         if close {
-            self.table_resume = self.pos;
+            if self.table.as_ref().is_some_and(TableAccumulator::has_cells) {
+                self.open_table_skips.push(self.caption_start..self.pos);
+            } else {
+                self.table_resume = self.pos;
+            }
         }
         if text.is_empty() {
             return;

@@ -280,6 +280,7 @@ impl EpubExtractor {
                 base_url,
                 inline_lines,
                 open_table_resume,
+                open_table_skips,
                 formula_spans,
             } = build_document_structure_for_tree(
                 sanitized,
@@ -634,7 +635,10 @@ impl EpubExtractor {
                     let mut from = resume;
                     let mut prev = None;
                     let mut scan = None;
-                    let spans = coalesce_spans_from(formula_spans, resume);
+                    // A caption after a row is a node already too, and the rows before it are not.
+                    let mut spans = formula_spans;
+                    spans.extend(open_table_skips);
+                    let spans = coalesce_spans_from(spans, resume);
                     for (index, span) in spans.iter().enumerate() {
                         let segment = &sanitized[from..span.start];
                         kept.push_str(segment);
@@ -687,7 +691,17 @@ fn advance_prev(mut prev: Option<char>, segment: &str) -> Option<char> {
             if content::is_block_tag(&rest[..=close]) {
                 prev = None;
             }
+            let hidden = content::opens_hidden_body(&rest[1..close]);
             rest = &rest[close + 1..];
+            // A script or style body is dropped by the recovery, so it is never the text to the left.
+            if let Some(name) = hidden {
+                rest = content::hidden_body_len(rest, name).map_or("", |len| &rest[len..]);
+            }
+            continue;
+        }
+        if let Some((decoded, len)) = content::decode_reference_at(rest) {
+            prev = Some(decoded);
+            rest = &rest[len..];
             continue;
         }
         prev = Some(c);
@@ -732,10 +746,18 @@ fn next_visible(src: &str, at: usize, later: &[std::ops::Range<usize>], scan: &m
             if content::is_block_tag(&tail[..=close]) {
                 break None;
             }
+            let hidden = content::opens_hidden_body(&tail[1..close]);
             pos += close + 1;
+            // Its body is dropped by the recovery, so what it holds never decides the spacing.
+            if let Some(name) = hidden {
+                let Some(len) = content::hidden_body_len(&src[pos..], name) else {
+                    break None;
+                };
+                pos += len;
+            }
             continue;
         }
-        break Some(c);
+        break Some(content::decode_reference_at(tail).map_or(c, |(decoded, _)| decoded));
     };
     *scan = Some((at, pos, result));
     result

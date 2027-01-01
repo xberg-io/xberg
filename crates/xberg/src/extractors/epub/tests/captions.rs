@@ -659,3 +659,80 @@ fn should_coalesce_touching_spans_in_source_order() {
 
     assert_eq!(merged, vec![5..9, 10..30, 40..50]);
 }
+
+// Review of #6094: a reference reads as the character it stands for, so `&#44;`, `&comma;`,
+// `&period;` and `&rpar;` get the spacing of `,` `.` `)`, and `&lpar;` that of `(`, at an equation
+// cut and at a `</td><td>` boundary. The literal cells are the controls.
+#[tokio::test]
+async fn should_space_an_entity_encoded_punctuation_like_the_literal_one_at_a_cut() {
+    let body = format!(
+        "<body><table><caption>Rates</caption><tr><td>A{MATH_ZQ}&#44; after</td><td>B{MATH_ZQ}&comma; after</td>\
+         <td>C{MATH_ZQ}&period;</td><td>D{MATH_ZQ}&rpar;</td><td>&lpar;{MATH_ZQ}x</td>\
+         <td>left</td><td>&#44; tail</td><td>Lit{MATH_ZQ}, lit</td></tr><p>More text</p></body>"
+    );
+
+    for output_format in [OutputFormat::Html, OutputFormat::Djot, OutputFormat::Plain] {
+        let content = rendered(&body, output_format.clone()).await;
+
+        for spaced in ["A ,", "B ,", "C .", "D )", "( x", "left ,", "Lit ,"] {
+            assert!(!content.contains(spaced), "{output_format:?} {spaced:?}: {content}");
+        }
+        for joined in ["A, after", "B, after", "C.", "D)", "(x", "left, tail", "Lit, lit"] {
+            assert!(content.contains(joined), "{output_format:?} {joined:?}: {content}");
+        }
+    }
+}
+
+// Review of #6094: rows stand before a caption that comes late in a table that never closes. The
+// rows are not nodes, so the tail is read from before them; the caption is a node and is left out.
+#[tokio::test]
+async fn should_keep_the_rows_before_a_late_caption_of_an_unclosed_table() {
+    let body = "<body><p>Intro text</p><table><tr><td>First</td></tr><caption>Stock</caption>\
+                <tr><td>Last</td></tr><p>More text</p></body>";
+
+    for output_format in [OutputFormat::Markdown, OutputFormat::Html, OutputFormat::Plain] {
+        let content = rendered(body, output_format.clone()).await;
+
+        for text in ["Intro text", "First", "Stock", "Last", "More text"] {
+            assert_eq!(content.matches(text).count(), 1, "{output_format:?} {text}: {content}");
+        }
+    }
+}
+
+// Review of #6094: a script or style body is dropped by the recovery, so it decides nothing at a
+// cut, to the left or the right: `Before<math/><script>x</script>, after` stays detached, a
+// space inside a hidden body does not stand for a gap, and a hidden comma is not the next text.
+#[tokio::test]
+async fn should_skip_script_and_style_bodies_when_deciding_the_spacing_at_a_cut() {
+    let body = format!(
+        "<body><table><caption>Rates</caption><tr><td>Before{MATH_ZQ}<script>x</script>, after</td>\
+         <td>Mid<style>p{{}}</style>{MATH_ZQ}word</td><td>Hide<script> </script>{MATH_ZQ}seen</td>\
+         <td>Gap{MATH_ZQ}<style>,</style>next</td></tr><p>More text</p></body>"
+    );
+
+    for output_format in [OutputFormat::Html, OutputFormat::Djot] {
+        let content = rendered(&body, output_format.clone()).await;
+
+        assert!(content.contains("Before, after"), "{output_format:?}: {content}");
+        assert!(!content.contains("Before ,"), "{output_format:?}: {content}");
+        for fused in ["Midword", "Hideseen", "Gapnext"] {
+            assert!(!content.contains(fused), "{output_format:?} {fused}: {content}");
+        }
+        assert!(content.contains("Mid word"), "{output_format:?}: {content}");
+        assert!(content.contains("Hide seen"), "{output_format:?}: {content}");
+        assert!(content.contains("Gap next"), "{output_format:?}: {content}");
+    }
+}
+
+// The helpers behind the three cases above, read directly.
+#[test]
+fn should_read_references_and_hidden_bodies_in_the_cut_scanners() {
+    assert_eq!(next_visible("&#44; x", 0, &[], &mut None), Some(','));
+    assert_eq!(next_visible("<b></b>&period;", 0, &[], &mut None), Some('.'));
+    assert_eq!(next_visible("<script>x</script>, x", 0, &[], &mut None), Some(','));
+    assert_eq!(next_visible("<style>p{}</style><b/>q", 0, &[], &mut None), Some('q'));
+    assert_eq!(next_visible("<script>never ends", 0, &[], &mut None), None);
+    assert_eq!(advance_prev(None, "a&lpar;"), Some('('));
+    assert_eq!(advance_prev(None, "a<script> </script>"), Some('a'));
+    assert_eq!(advance_prev(None, "a<STYLE>b</STYLE>"), Some('a'));
+}

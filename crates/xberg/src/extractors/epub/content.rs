@@ -1014,6 +1014,79 @@ pub(super) fn words_fuse(prev: char, next: char) -> bool {
     !prev.is_whitespace() && !"([{«“‘¿¡".contains(prev) && !next.is_whitespace() && !",.;:!?)]}»”’…%".contains(next)
 }
 
+/// The character a reference at the start of `src` (`&#44;`, `&comma;`) decodes to, with its
+/// length in bytes. A reference is looked for within a short window, so reading one costs no
+/// more than a character; a decoded `<` or `&` is a character like any other, never markup.
+pub(super) fn decode_reference_at(src: &str) -> Option<(char, usize)> {
+    // Longest named reference is well under this; a longer run is not one.
+    const MAX_REFERENCE_BYTES: usize = 32;
+    if !src.starts_with('&') {
+        return None;
+    }
+    let semicolon = src.bytes().take(MAX_REFERENCE_BYTES).position(|b| b == b';')?;
+    let reference = &src[..=semicolon];
+    match html_escape::decode_html_entities(reference) {
+        std::borrow::Cow::Owned(decoded) => decoded.chars().next().map(|c| (c, reference.len())),
+        std::borrow::Cow::Borrowed(_) => None,
+    }
+}
+
+/// The last character of `text` as it will read once references are decoded.
+pub(super) fn last_char_decoded(text: &str) -> Option<char> {
+    let bytes = text.as_bytes();
+    if bytes.last() == Some(&b';') {
+        let window = bytes.len().saturating_sub(33);
+        if let Some(at) = bytes[window..].iter().rposition(|&b| b == b'&')
+            && let Some((decoded, len)) = decode_reference_at(&text[window + at..])
+            && window + at + len == text.len()
+        {
+            return Some(decoded);
+        }
+    }
+    text.chars().next_back()
+}
+
+/// Whether the tag (its text between `<` and `>`) opens a `<script>` or `<style>`, whose body
+/// `strip_html_tags` drops. Any such start tag counts, as it does there.
+pub(super) fn opens_hidden_body(tag: &str) -> Option<&'static str> {
+    if tag.starts_with('/') {
+        return None;
+    }
+    let name = tag
+        .split(|c: char| c.is_ascii_whitespace() || c == '/')
+        .next()
+        .unwrap_or("");
+    ["script", "style"]
+        .into_iter()
+        .find(|hidden| name.eq_ignore_ascii_case(hidden))
+}
+
+/// Where the body opened by a `<script>` or `<style>` start tag ends in `rest` (the source after
+/// that tag): the length up to and including the end tag, or `None` when it never ends.
+pub(super) fn hidden_body_len(rest: &str, name: &str) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    let mut from = 0;
+    while let Some(at) = bytes[from..].iter().position(|&b| b == b'<') {
+        let start = from + at;
+        let after = start + 1;
+        // Only a closing tag ends the body; strip_html_tags toggles on any script tag, and a
+        // closing one is what turns it off.
+        if bytes.get(after) == Some(&b'/') {
+            // No `>` left: no tag after this one can end it either.
+            let end = rest[start..].find('>')?;
+            let tag_name = rest[after + 1..start + end]
+                .split(|c: char| c.is_ascii_whitespace() || c == '/')
+                .next()
+                .unwrap_or("");
+            if tag_name.eq_ignore_ascii_case(name) {
+                return Some(start + end + 1);
+            }
+        }
+        from = after;
+    }
+    None
+}
+
 /// Fallback for chapters that are not well-formed XML: strip tags, skip
 /// `<script>`/`<style>` bodies, and decode character references.
 pub(super) fn strip_html_tags(html: &str) -> String {
@@ -1025,7 +1098,7 @@ pub(super) fn strip_html_tags(html: &str) -> String {
     // punctuation rule as an equation cut (`words_fuse`), so `, after` gets no space before it.
     let mut block_break = false;
 
-    for ch in html.chars() {
+    for (at, ch) in html.char_indices() {
         if ch == '<' {
             in_tag = true;
             tag_name.clear();
@@ -1058,9 +1131,13 @@ pub(super) fn strip_html_tags(html: &str) -> String {
             continue;
         }
 
+        // Spacing is decided on the characters the text will read as, so `&#44;` and `,` agree.
         if std::mem::take(&mut block_break)
-            && let Some(last) = text.chars().next_back()
-            && words_fuse(last, ch)
+            && let Some(last) = last_char_decoded(&text)
+            && words_fuse(
+                last,
+                decode_reference_at(&html[at..]).map_or(ch, |(decoded, _)| decoded),
+            )
         {
             text.push(' ');
         }
