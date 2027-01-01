@@ -1945,14 +1945,40 @@ fn words_already_printed(primary: &[TextLine], candidate_line: &TextLine, fit: W
             }
         }
     }
+    near.retain(|(_, word_index, known_index)| !printed[*word_index] && !accounted[*known_index]);
     near.sort_by(|left, right| left.0.total_cmp(&right.0));
-    for (_, word_index, known_index) in near {
-        if !printed[word_index] && !accounted[known_index] {
-            printed[word_index] = true;
-            accounted[known_index] = true;
+    let near = near
+        .into_iter()
+        .map(|(_, word, known)| (word, known))
+        .collect::<Vec<_>>();
+    let mut repeated_by = vec![None; known_words.len()];
+    for (word_index, _) in &near {
+        if !printed[*word_index] {
+            let mut tried = vec![false; known_words.len()];
+            printed[*word_index] = pair_with_near_word(*word_index, &near, &mut repeated_by, &mut tried);
         }
     }
     printed
+}
+
+/// Pair a word of the second read with a word of the first that is near it, where each has one partner. A word
+/// that has a partner already moves to another one near it when that makes room.
+fn pair_with_near_word(
+    word_index: usize,
+    near: &[(usize, usize)],
+    repeated_by: &mut [Option<usize>],
+    tried: &mut [bool],
+) -> bool {
+    for (_, known_index) in near.iter().filter(|(word, _)| *word == word_index) {
+        if std::mem::replace(&mut tried[*known_index], true) {
+            continue;
+        }
+        if repeated_by[*known_index].is_none_or(|other| pair_with_near_word(other, near, repeated_by, tried)) {
+            repeated_by[*known_index] = Some(word_index);
+            return true;
+        }
+    }
+    false
 }
 
 fn merge_new_line(

@@ -3744,6 +3744,30 @@ fn a_line_added_to_a_photo_keeps_the_second_print_of_a_repeated_word() {
     }
 }
 
+/// Both reads have two `1`. The second of the second read is nearest to the first of the first read, but pairing
+/// those two would leave the other one without a partner.
+#[test]
+fn a_line_added_to_a_photo_does_not_repeat_either_of_two_near_copies_of_a_word() {
+    let (left, right) = ([100, 10, 110, 40], [140, 10, 150, 40]);
+    let primary = document(&[("1", left, &[("1", left)]), ("1", right, &[("1", right)])]);
+    let mut primary = with_recognition_confidence(primary, 0.4);
+    let candidate = document(&[(
+        "1 1 ITEM TOTAL",
+        [80, 10, 400, 40],
+        &[
+            ("1", [80, 10, 90, 40]),
+            ("1", [110, 10, 120, 40]),
+            ("ITEM", [170, 10, 250, 40]),
+            ("TOTAL", [270, 10, 400, 40]),
+        ],
+    )]);
+    let candidate = with_recognition_confidence(candidate, 0.9);
+    assert!(super::merge(&mut primary, &candidate, None, false, MergeMode::AddOnly));
+    let mut words = words_of(&primary);
+    words.sort_unstable();
+    assert_eq!(words, ["1", "1", "ITEM", "TOTAL"]);
+}
+
 /// The cells of Mach 3.31 and 3.32 of a tilted table. The second read holds `55.` of the upper row in the line
 /// of the lower one, where the first read has `53.` in the upper row.
 #[test]
