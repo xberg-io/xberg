@@ -7,7 +7,7 @@
   "dependencies": {
     "@opencode/plugin": "^2.7.0"
   },
-  "description": "Local document extraction: text, tables, metadata, images from 141 formats with optional OCR.",
+  "description": "Local document extraction: text, tables, metadata, images from 142 formats with optional OCR.",
   "exports": {
     ".": "./.opencode/plugins/xberg.js"
   },
