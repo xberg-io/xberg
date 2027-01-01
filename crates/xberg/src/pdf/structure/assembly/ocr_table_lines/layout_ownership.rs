@@ -94,20 +94,52 @@ fn matching_source_words(
     let words = text.split_whitespace();
     words.clone().next()?;
     let [left, bottom, right, top] = [left, bottom, right, top].map(f64::from);
-    let mut matching = rows.iter().enumerate().filter_map(|(row_index, row)| {
-        let placed = row.iter().enumerate().filter(|(_, word)| {
+    let placed = |row_index: usize| {
+        rows[row_index].iter().enumerate().filter(move |(_, word)| {
             let bounds = word.bounds;
             (left..=right).contains(&f64::midpoint(bounds.x0, bounds.x1))
                 && (bottom..=top).contains(&f64::midpoint(bounds.y0, bounds.y1))
-        });
+        })
+    };
+    let mut matching = (0..rows.len()).filter_map(|row_index| {
+        let placed = placed(row_index);
         placed
             .clone()
             .map(|(_, word)| word.text.as_ref())
             .eq(words.clone())
             .then(|| placed.map(|(word, _)| (row_index, word)).collect())
     });
-    let matched = matching.next()?;
-    matching.next().is_none().then_some(matched)
+    if let Some(matched) = matching.next() {
+        return matching.next().is_none().then_some(matched);
+    }
+
+    // The layout model may split one horizontal OCR line across two adjacent grid rows. Every
+    // occurrence in the body rectangle must still read left to right with disjoint ink boxes;
+    // joining two vertically stacked lines at the same x does not make one occurrence. ~keep
+    let mut matched = Vec::new();
+    const MAX_CROSS_ROW_WORDS: usize = 64;
+    for row_index in 0..rows.len() {
+        for (word_index, _) in placed(row_index) {
+            if matched.len() == MAX_CROSS_ROW_WORDS {
+                return None;
+            }
+            matched.push((row_index, word_index));
+        }
+    }
+    let first = matched.first()?.0;
+    let last = matched.last()?.0;
+    if last.checked_sub(first) != Some(1) {
+        return None;
+    }
+
+    let source = |(row, word): (usize, usize)| &rows[row][word];
+    matched.sort_by(|&a, &b| source(a).bounds.x0.total_cmp(&source(b).bounds.x0));
+    (matched
+        .windows(2)
+        .all(|pair| source(pair[0]).bounds.x1 <= source(pair[1]).bounds.x0)
+        && matched.iter().all(|&entry| valid_box(source(entry).bounds))
+        && matched.iter().map(|&entry| source(entry).text.as_ref()).eq(words))
+    .then_some(matched)
 }
 
 /// The union box can cover gaps between displaced segments on the same baseline.
