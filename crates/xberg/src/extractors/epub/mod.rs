@@ -632,12 +632,17 @@ impl EpubExtractor {
                     // a node (a Markdown cell's) is still read from it.
                     let mut kept = String::with_capacity(tail.len());
                     let mut from = resume;
+                    let mut prev = None;
+                    let mut scan = None;
                     for span in coalesce_spans_from(formula_spans, resume) {
-                        kept.push_str(&sanitized[from..span.start]);
+                        let segment = &sanitized[from..span.start];
+                        kept.push_str(segment);
+                        prev = advance_prev(prev, segment);
                         // A gap only where the cut would fuse two words (`Before<math/>after`); the
                         // original spacing stays where punctuation or a block edge meets the cut.
-                        if cut_fuses_words(&kept, sanitized, span.end) {
+                        if cut_fuses_words(prev, sanitized, span.end, &mut scan) {
                             kept.push(' ');
+                            prev = Some(' ');
                         }
                         from = span.end;
                     }
@@ -667,39 +672,66 @@ impl EpubExtractor {
     }
 }
 
-/// Whether removing an equation between `before` (text kept so far) and the source from `at`
-/// would glue a word to the next one. Inline tags are looked through. `spans` are coalesced, so
-/// no equation starts where another ends and the text after `at` is never itself a cut.
+/// What a cut sees on its left: the last visible character kept so far, `None` at the start of
+/// the tail or after a block boundary. Carried forward so each retained segment is read once;
+/// walking back through `kept` from every cut revisits the same run of inline tags when no
+/// visible text sits between two cuts.
 #[cfg(feature = "office")]
-fn cut_fuses_words(before: &str, src: &str, mut at: usize) -> bool {
-    let mut head = before;
-    let prev = loop {
-        let Some(c) = head.chars().next_back() else { break None };
-        if c == '>'
-            && let Some(open) = head.rfind('<')
+fn advance_prev(mut prev: Option<char>, segment: &str) -> Option<char> {
+    let mut rest = segment;
+    while let Some(c) = rest.chars().next() {
+        if c == '<'
+            && let Some(close) = rest.find('>')
         {
-            if content::is_block_tag(&head[open..]) {
-                break None;
+            if content::is_block_tag(&rest[..=close]) {
+                prev = None;
             }
-            head = &head[..open];
+            rest = &rest[close + 1..];
             continue;
         }
-        break Some(c);
-    };
-    let next = loop {
-        let tail = &src[at..];
+        prev = Some(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    prev
+}
+
+/// What a cut sees on its right, read from `at` in the source, inline tags looked through. The
+/// last scan is kept as `(from, stop, result)`: a later cut that starts inside the run of tags it
+/// crossed gets the same answer, so tags-only stretches between cuts are crossed once.
+#[cfg(feature = "office")]
+type NextScan = Option<(usize, usize, Option<char>)>;
+
+#[cfg(feature = "office")]
+fn next_visible(src: &str, at: usize, scan: &mut NextScan) -> Option<char> {
+    if let Some((from, stop, result)) = *scan
+        && (from..=stop).contains(&at)
+    {
+        return result;
+    }
+    let mut pos = at;
+    let result = loop {
+        let tail = &src[pos..];
         let Some(c) = tail.chars().next() else { break None };
         if c == '<' {
             let Some(close) = tail.find('>') else { break None };
             if content::is_block_tag(&tail[..=close]) {
                 break None;
             }
-            at += close + 1;
+            pos += close + 1;
             continue;
         }
         break Some(c);
     };
-    match (prev, next) {
+    *scan = Some((at, pos, result));
+    result
+}
+
+/// Whether removing an equation between the text kept so far (`prev`, see `advance_prev`) and
+/// the source from `at` would glue a word to the next one. `spans` are coalesced, so no equation
+/// starts where another ends and the text after `at` is never itself a cut.
+#[cfg(feature = "office")]
+fn cut_fuses_words(prev: Option<char>, src: &str, at: usize, scan: &mut NextScan) -> bool {
+    match (prev, next_visible(src, at, scan)) {
         (Some(p), Some(n)) => content::words_fuse(p, n),
         _ => false,
     }

@@ -548,6 +548,55 @@ async fn should_cut_thousands_of_separate_equations_from_the_tail_of_an_unclosed
     assert_eq!(content.matches("More text").count(), 1);
 }
 
+// Thousands of cuts with only inline tags and no visible text between them (review of #6094): the
+// left side of a cut is carried forward, so the run of tags is read once, not once per cut. This
+// is a size guard: the former backward walk through the kept text made it quadratic (tens of
+// seconds at this size); correctness of the boundary is checked on the result.
+#[tokio::test]
+async fn should_cut_many_equations_separated_only_by_inline_tags_from_the_tail_of_an_unclosed_table() {
+    const CUTS: usize = 30_000;
+    let run = format!("{MATH_ZQ}<b></b><i></i>").repeat(CUTS);
+    let body = format!("<body><table><caption>Rates</caption><tr><td>Start{run}end</td></tr><p>More text</p></body>");
+
+    let content = rendered(&body, OutputFormat::Html).await;
+
+    assert_eq!(content.matches("Zq").count(), CUTS);
+    assert!(
+        !content.contains("Startend") && !content.contains("Start<"),
+        "word fused"
+    );
+    assert!(content.contains("Start") && content.contains("end"));
+    assert_eq!(content.matches("More text").count(), 1);
+}
+
+// The carried left side: the last visible character, reset by a block tag, unchanged by inline
+// tags and by a segment with no text.
+#[test]
+fn should_carry_the_last_visible_character_through_inline_tags() {
+    assert_eq!(advance_prev(None, "word<b></b><i>"), Some('d'));
+    assert_eq!(advance_prev(Some('d'), "<b></b><span/>"), Some('d'));
+    assert_eq!(advance_prev(Some('d'), "text</p>"), None);
+    assert_eq!(advance_prev(Some('d'), "<td>"), None);
+    assert_eq!(advance_prev(None, ""), None);
+    assert_eq!(advance_prev(Some('x'), "é"), Some('é'));
+}
+
+// The right side reuses a scan that already crossed the tags a later cut starts in, and agrees
+// with a fresh scan everywhere.
+#[test]
+fn should_reuse_the_scan_over_a_run_of_tags_for_a_later_cut() {
+    let src = "<b></b><i></i>text<b></b>";
+    let mut scan = None;
+    assert_eq!(next_visible(src, 0, &mut scan), Some('t'));
+    for at in [3, 7, 14] {
+        assert_eq!(next_visible(src, at, &mut scan), Some('t'), "at {at}");
+        assert_eq!(next_visible(src, at, &mut None), Some('t'), "fresh at {at}");
+    }
+    // past the cached stop, a new scan runs and reaches the end of the source
+    assert_eq!(next_visible(src, 18, &mut scan), None);
+    assert_eq!(next_visible("a</p>b", 1, &mut None), None);
+}
+
 // Spans recorded out of order, touching or overlapping merge into ordered disjoint ranges, and
 // those before the resume point are dropped.
 #[test]
