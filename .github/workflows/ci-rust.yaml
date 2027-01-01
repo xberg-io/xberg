@@ -1,59 +1,293 @@
-name: CI Rust
-
+name: Trace native numeric targets on the pinned NASA page
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Exact signed workflow tree
+        required: true
+        type: string
 permissions:
+  actions: read
   contents: read
-
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  OMP_THREAD_LIMIT: "1"
+  RUST_MIN_STACK: "16777216"
+  HF_HUB_OFFLINE: "1"
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  current:
+    name: Compare exact native stages with tracing off and on
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6187-native-number-boundary-v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      XBERG_MAIN: "272702d5ada2d8bedab87517fb9df53c185609b9"
+      BASE: 77f2e089e2a4cb9b400c8362f98b574024783372
+      CANDIDATE_TREE: df031d73b85140932707b2ba715f296abdaad0ea
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      TEST_PDF: pdf/regression_pages/nasa-naca-report-1135-p25.pdf
+      PDF_SHA: 1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0
+      REFERENCE: 1c0f457ec35307984aee079fe07e6aa892f68e1f
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify the signed workflow and exact Xberg checkout
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse HEAD^)" = "$XBERG_MAIN"
+          test "$(git rev-parse "$XBERG_MAIN^")" = "$BASE"
+          test "$(git rev-parse "$XBERG_MAIN^{tree}")" = "$CANDIDATE_TREE"
+          diff -u <(printf '%s\n' crates/xberg/src/pdf/native/text.rs crates/xberg/src/pdf/native/text/proof_6187.rs) \
+            <(git diff --name-only "$BASE" "$XBERG_MAIN")
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          git switch --detach "$XBERG_MAIN"
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test -z "$(git status --porcelain)"
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: ${{ env.TEST_PDF }}
+          cache: "false"
+      - name: Verify the single fixture and pinned corpus lists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          jq -e --arg p "$TEST_PDF" --arg s "$PDF_SHA" \
+            '.objects[$p] == {"sha256":$s,"size":135006}' test_documents/corpus.lock.json
+          printf '%s  %s\n' "$PDF_SHA" "test_documents/$TEST_PDF" | sha256sum --check
+          ref="$RUNNER_TEMP/6187-reference"
+          gh run download 52050433893 --repo "$GITHUB_REPOSITORY" --name corpus-words --dir "$ref"
+          test "$(cat "$ref/commit.txt")" = "$REFERENCE"
+          test -s "$ref/words/$TEST_PDF.tsv"
+          echo "CORPUS_REFERENCE=$ref" >> "$GITHUB_ENV"
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-corpus-baseline-cli
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+      - name: Stage the normal release CLI and scorer
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p xberg-cli
+          mkdir cli
+          cp target/release/xberg cli/
+          cp ort-libs/libonnxruntime*.so* cli/
+          ldd cli/xberg | tee "$RUNNER_TEMP/6187-ldd.log"
+          if grep -Fq 'not found' "$RUNNER_TEMP/6187-ldd.log"; then exit 1; fi
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/6187-tessdata")"
+          echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          python3 -m venv "$RUNNER_TEMP/6187-venv"
+          "$RUNNER_TEMP/6187-venv/bin/python" -m pip install --disable-pip-version-check \
+            -r scripts/ci/corpus-baseline/python-requirements.txt
+          echo "$RUNNER_TEMP/6187-venv/bin" >> "$GITHUB_PATH"
+      - name: Grade nine reported losses with the stock word comparator
+        run: |
+          set -euo pipefail
+          private="$RUNNER_TEMP/6187-private"
+          mkdir -m 700 "$private"
+          printf '%s\n' "$TEST_PDF" > "$private/only.txt"
+          rc=0
+          python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root test_documents \
+            --out "$private/words" --reference "$CORPUS_REFERENCE" --reference-commit "$REFERENCE" \
+            --only "$private/only.txt" --jobs 1 > "$private/score.log" 2>&1 || rc=$?
+          test "$rc" = 0 || test "$rc" = 1
+          findings="$private/words/findings.json"
+          jq -e --arg ref "$REFERENCE" --arg p "$TEST_PDF" \
+            '.reference.commit==$ref and .scope=="only" and .words_graded and .ok==[$p] and
+             (.run|length)==0 and (.rows|length)<=1 and all(.rows[];.path==$p and .mime=="application/pdf" and .kind=="lost")' \
+            "$findings" >/dev/null
+          rows=$(jq '.rows|length' "$findings")
+          if [[ "$rows" = 0 ]]; then test "$rc" = 0; else test "$rc" = 1; fi
+          printf 'documents_graded=1 fixture_sha=%s scorer_exit=%d\n' "$PDF_SHA" "$rc"
+          jq -c '{lost_real:(.rows[0].lost_real // 0),lost_numbers:(.rows[0].lost_numbers // 0),
+            original_reported_numbers_still_lost:
+              ([.rows[].real_words[] | .[0] | tostring] | map(select(IN("313","323","343","463","573","583","823","853","863"))) | length)}' "$findings"
+      - name: Verify native stage receipts and same-binary output parity
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          from collections import Counter
+          from hashlib import sha256
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import runpy
+          import subprocess
+          import sys
+          import tempfile
+
+          private = Path(os.environ["RUNNER_TEMP"]) / "6187-private"
+          reference = Path(os.environ["CORPUS_REFERENCE"])
+          rel = os.environ["TEST_PDF"]
+          targets = ("313", "323", "343", "463", "573", "583", "823", "853", "863")
+          valid_methods = {"native", "mixed", "ocr"}
+          grader = runpy.run_path("scripts/ci/corpus-baseline.py")
+          words_of = grader["words_of"]
+          want = grader["reference_words"](reference, rel)
+          stock_grade = grader["reference_words"](private / "words", rel)
+
+          def need(condition, category):
+              if not condition:
+                  sys.exit(f"proof6187 status={category}")
+
+          report = json.loads((private / "words/findings.json").read_bytes())
+          rows = report["rows"]
+          need(len(rows) == 1 and rows[0]["lost_real"] == rows[0]["lost_numbers"] == 9,
+               "original_reproduction_changed")
+          lost = {str(word): count for word, count in rows[0]["real_words"]}
+          need(set(lost) == set(targets) and all(lost[w] > 0 for w in targets), "original_targets_changed")
+          need(all(want[w] >= lost[w] for w in targets), "missing_reference_counts")
+          need(all(want[w] - stock_grade[w] == lost[w] for w in targets), "grader_and_reference_multiplicity_disagree")
+          controls = {w for w in want if w.isdecimal() and w not in targets and want[w] == stock_grade[w]}
+          need(bool(controls), "no_reference_stable_numeric_controls")
+          print(json.dumps({"reference_counts": [want[w] for w in targets],
+                            "stock_graded_losses": [lost[w] for w in targets],
+                            "stable_numeric_controls": len(controls)}), flush=True)
+
+          def totals(sections):
+              counts = Counter()
+              for section in sections:
+                  need(isinstance(section, str), "nontext_surface")
+                  counts.update(words_of(section))
+              return counts
+
+          def cells(tables):
+              return (cell for table in tables for row in table["cells"] for cell in row)
+
+          def vector(counts):
+              return [counts[w] for w in targets]
+
+          stages = ("interpreter_comparison", "native_column_aware", "after_margin_filter",
+                    "ordered_native", "structured_ordered", "assembled_native", "after_cleanup")
+          heads = r"XBERG6187_TRACE page=1 stage=(" + "|".join(stages) + r") "
+          count = r"[0-9]{1,9}"
+          vector_shape = r"\[" + (count + r", ") * 8 + count + r"\]"
+          digest = r"[a-f0-9]{64}"
+          hit = r"t[0-8]@[0-9]{1,6}(?:-[0-9]{1,6})?"
+          ids = rf"(?:{hit}(?:,{hit}){{0,63}})?"
+          flag = r"(?:true|false)"
+          spans = re.compile(heads + rf"spans={count} span_scan_ordinals={count} span_scan_truncated={flag} span_blake3={digest} "
+                             rf"target_counts={vector_shape} fused_count={count} fused_blake3={digest} fused_ids={ids} "
+                             rf"fused_scan_ordinals={count} fused_scan_truncated={flag} split_count={count} split_blake3={digest} "
+                             rf"split_ids={ids} split_scan_ordinals={count} split_scan_windows={count} split_scan_truncated={flag}")
+          summaries = re.compile(heads + rf"bytes={count} blake3={digest} target_counts={vector_shape}")
+          statuses = re.compile(heads + r"status=unavailable")
+
+          def relay(label, stderr, tracing):
+              lines = [line for line in stderr.decode(errors="replace").splitlines()
+                       if line.startswith("XBERG6187_TRACE ")]
+              need(bool(lines) == tracing and len(lines) <= 64, f"{label}_trace_collection")
+              seen = set()
+              for line in lines:
+                  match = spans.fullmatch(line) or summaries.fullmatch(line) or statuses.fullmatch(line)
+                  need(match is not None, f"{label}_invalid_scalar_trace")
+                  seen.add(match[1])
+                  print(f"lane={label} {line}", flush=True)
+              if tracing:
+                  core = {"native_column_aware", "after_margin_filter", "ordered_native", "assembled_native", "after_cleanup"}
+                  need(core <= seen, f"{label}_missing_native_stage")
+                  need("interpreter_comparison" in seen, f"{label}_missing_raw_comparison")
+
+          def one(label, flags, tracing=False):
+              with tempfile.TemporaryDirectory(prefix=f"{label}-", dir=private) as cache:
+                  try:
+                      proc = subprocess.run(
+                          ["cli/xberg", "extract", f"test_documents/{rel}", "--config",
+                           "scripts/ci/corpus-baseline/config.json", "--format", "json",
+                           "--no-cache", "--ocr-no-cache", *flags],
+                          capture_output=True, timeout=600,
+                          env=dict(os.environ, XBERG_CACHE_DIR=cache, RUST_BACKTRACE="0",
+                                   XBERG_PROOF_6187_TRACE="1" if tracing else "0"),
+                      )
+                  except subprocess.TimeoutExpired:
+                      sys.exit(f"proof6187 lane={label} status=timeout")
+              if proc.returncode:
+                  sys.exit(f"proof6187 lane={label} status=cli_exit code={proc.returncode}")
+              relay(label, proc.stderr, tracing)
+              result = json.loads(proc.stdout)["result"]
+              need(result["mime_type"] == "application/pdf", f"{label}_mime")
+              text = result["content"]
+              counts = words_of(text)
+              need(bool(counts), f"{label}_empty")
+              method = result.get("extraction_method")
+              need(method in valid_methods, f"{label}_unclassified_method")
+              tables = result.get("tables", [])
+              pages = result.get("pages", [])
+              document = result.get("document") or {}
+              nodes = document.get("nodes", [])
+              body_text = [
+                  node["content"]["text"]
+                  for node in nodes
+                  if node.get("content_layer") == "body" and "text" in node.get("content", {})
+              ]
+              grid_counts = totals(cells(tables))
+              print(json.dumps({
+                  "lane": label, "method": method, "word_count": sum(counts.values()),
+                  "sha256": sha256(text.encode()).hexdigest(), "pages": len(pages),
+                  "tables": len(tables), "nodes": len(nodes), "body_text_nodes": len(body_text),
+                  "target_counts": vector(counts),
+                  "deficits": [max(0, want[w] - counts[w]) for w in targets],
+                  "table_cell_counts": vector(grid_counts),
+                  "page_counts": [vector(words_of(page["content"])) for page in pages],
+                  "page_table_cell_counts": [vector(totals(cells(page.get("tables", [])))) for page in pages],
+                  "body_counts": vector(totals(body_text)),
+                  "reference_stable_controls_retained": sum(counts[w] == want[w] for w in controls),
+              }), flush=True)
+              return result, counts
+
+          try:
+              stock, stock_counts = one("stock", [])
+              traced, traced_counts = one("stock_trace", [], tracing=True)
+              native, _ = one("native", ["--no-ocr"])
+              no_tables, _ = one("native_pdf_tables_disabled", ["--no-pdf-extract-tables"])
+              published, _ = one("inspect_publication", ["--extract-pages", "--include-structure"])
+              need(stock_counts == stock_grade, "stock_multiset_differs_from_grader")
+              for surface in ("content", "extraction_method", "tables", "processing_warnings", "pages", "document"):
+                  need(stock.get(surface) == traced.get(surface), "trace_changes_public_output")
+              need(stock_counts == traced_counts, "trace_changes_stock_counts")
+              print(json.dumps({"same_binary_trace_output_equal": 1}), flush=True)
+              need(native["extraction_method"] == "native", "no_ocr_control_not_native")
+              need(len(published.get("pages", [])) == 1, "publication_page_count")
+              need(bool((published.get("document") or {}).get("nodes")), "publication_structure_missing")
+              parity = (
+                  stock["content"] == published["content"]
+                  and stock["extraction_method"] == published["extraction_method"]
+                  and [table["cells"] for table in stock.get("tables", [])] ==
+                      [table["cells"] for table in published.get("tables", [])]
+              )
+              print(json.dumps({"qualified_reads": 5, "stock_reference_targets": 9,
+                                "same_output_publication": int(parity),
+                                "remaining_tables_after_native_pdf_table_disable": len(no_tables.get("tables", []))}),
+                    flush=True)
+              need(parity, "publication_changes_stock_output")
+          except (TypeError, ValueError, KeyError, AttributeError):
+              sys.exit("proof6187 status=unexpected_result_schema")
+          PY
