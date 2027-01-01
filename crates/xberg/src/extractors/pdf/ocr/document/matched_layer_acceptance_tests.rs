@@ -102,9 +102,11 @@ fn count(text: &str, token: &str) -> usize {
 fn prepend_above_the_ocr_table(
     rows: &str,
     native_key: &str,
+    adjust_read: impl FnOnce(&mut ExtractedDocument),
 ) -> (crate::types::internal::InternalDocument, [String; 3]) {
     let pdf = source();
-    let read = selected_read(&pdf);
+    let mut read = selected_read(&pdf);
+    adjust_read(&mut read);
     let mut first = layer_lines_to_put_first(
         LAYER,
         &read.content,
@@ -148,8 +150,49 @@ fn prepend_above_the_ocr_table(
 }
 
 #[test]
+fn matched_layer_occurrences_take_geometry_from_the_selected_read() {
+    let pdf = source();
+    let mut read = selected_read(&pdf);
+    read.metadata
+        .additional
+        .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 1.into());
+    assert!(MatchedLayerOccurrences::capture(&pdf, 0, LAYER, &read).is_none());
+
+    let (structured, outputs) = prepend_above_the_ocr_table("769\nNativeOnly", "769", |read| {
+        read.metadata
+            .additional
+            .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 1.into());
+        read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            processed_size: Some((PAGE_SIZE, PAGE_SIZE)),
+            ..Default::default()
+        });
+    });
+
+    assert_eq!(structured.elements[0].text, "NativeOnly");
+    for output in outputs {
+        for token in ["769", "NativeOnly", "OcrOnly", "NativeAlternate"] {
+            assert_eq!(count(&output, token), 1, "{token} in {output:?}");
+        }
+    }
+}
+
+#[test]
+fn matched_layer_occurrences_refuse_to_use_legacy_geometry_for_an_invalid_native_read() {
+    let pdf = source();
+    let mut read = selected_read(&pdf);
+    assert!(MatchedLayerOccurrences::capture(&pdf, 0, LAYER, &read).is_some());
+    for processed_size in [None, Some((0, PAGE_SIZE))] {
+        read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            processed_size,
+            ..Default::default()
+        });
+        assert!(MatchedLayerOccurrences::capture(&pdf, 0, LAYER, &read).is_none());
+    }
+}
+
+#[test]
 fn mixed_prepend_keeps_769_once_and_preserves_a_standalone_ocr_cell() {
-    let (structured, outputs) = prepend_above_the_ocr_table("  769\n  NativeOnly\n\n  \n\n  Tail", "769");
+    let (structured, outputs) = prepend_above_the_ocr_table("  769\n  NativeOnly\n\n  \n\n  Tail", "769", |_| {});
     assert_eq!(structured.elements[0].text, "NativeOnly");
     assert_eq!(structured.elements[1].text, "Tail");
     assert!(outputs[0].starts_with("  NativeOnly\n\n  \n\n  Tail"));
@@ -163,7 +206,7 @@ fn mixed_prepend_keeps_769_once_and_preserves_a_standalone_ocr_cell() {
 #[test]
 fn mixed_prepend_keeps_a_row_whole_when_an_ocr_cell_holds_only_one_of_its_words() {
     let rows = "  769 NativeOnly\n\n  \n\n  Tail";
-    let (structured, outputs) = prepend_above_the_ocr_table(rows, "769 nativeonly");
+    let (structured, outputs) = prepend_above_the_ocr_table(rows, "769 nativeonly", |_| {});
     assert_eq!(structured.elements[0].text, "769 NativeOnly");
     assert_eq!(structured.elements[1].text, "Tail");
     assert!(outputs[0].starts_with(rows));
