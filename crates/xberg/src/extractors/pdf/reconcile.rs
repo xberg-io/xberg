@@ -42,6 +42,8 @@ mod representation;
 pub(super) mod span_edit;
 mod table_continuation;
 #[cfg(feature = "ocr-pipeline")]
+mod table_projection_proof;
+#[cfg(feature = "ocr-pipeline")]
 mod table_read_repair;
 #[cfg(feature = "ocr-pipeline")]
 mod table_replacement;
@@ -242,6 +244,8 @@ pub(super) async fn build_document(
     let image_preprocessing = None;
     apply_annotation_fallback(&mut state, &mut pdf_metadata, config);
     let final_pages = assign_page_tables(&mut state);
+    #[cfg(feature = "ocr-pipeline")]
+    table_projection_proof::pages("assigned_page", final_pages.as_deref());
     let lost_glyphs = remap_boundaries(&mut state, &mut pdf_metadata, config);
     let mut doc = finalize_selection(
         &mut state,
@@ -357,6 +361,8 @@ fn finalize_selection(
     } = inputs;
     let mut selected = select_document(state, mime_type, config, coordinate_frames);
     #[cfg(feature = "ocr-pipeline")]
+    table_projection_proof::trace("selected_document", &selected.doc.tables);
+    #[cfg(feature = "ocr-pipeline")]
     let rejected_text_layer_pages: ahash::AHashSet<u32> = {
         let specific = &pdf_metadata.pdf_specific;
         specific
@@ -416,6 +422,8 @@ fn finalize_selection(
         &rejected_text_layer_pages,
     );
 
+    #[cfg(feature = "ocr-pipeline")]
+    table_projection_proof::trace("after_table_attachment", &selected.doc.tables);
     selected.doc
 }
 
@@ -497,6 +505,11 @@ async fn finish_document(
             },
         };
         crate::extraction::image_ocr::pdf_gap::publish(published);
+    }
+    #[cfg(feature = "ocr-pipeline")]
+    {
+        table_projection_proof::trace("final_document", &doc.tables);
+        table_projection_proof::pages("final_page", doc.prebuilt_pages.as_deref());
     }
     Ok(doc)
 }
@@ -603,6 +616,16 @@ fn strip_lost_glyphs_and_select_tables(
     {
         state.tables_from_ocr = !state.routing.tables.is_empty();
         if state.extraction_method == ExtractionMethod::Ocr {
+            table_projection_proof::trace("native_before_ocr_selection", &state.tables);
+            table_projection_proof::trace("ocr_page_input", &state.routing.tables);
+            table_projection_proof::trace(
+                "ocr_document_input",
+                state
+                    .routing
+                    .internal_doc
+                    .as_ref()
+                    .map_or(&[], |doc| doc.tables.as_slice()),
+            );
             number_whole_document_ocr_tables(
                 &state.tables,
                 &mut state.routing.tables,

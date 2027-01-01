@@ -38,6 +38,11 @@ on:
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      proof_tree:
+        description: Exact #5749 staged source tree without the workflow overlay
+        required: false
+        type: string
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -57,3 +62,210 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  page-grid-projection:
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5749-page-grid-projection' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Reconstruct the exact source tree before running proof
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          base=240d6220423874b165d5cf20844456b14da56664
+          workflow=.github/workflows/ci-rust.yaml
+          test "$PROOF_TREE" = 15bed315d661b2b237213f760ccfdc10d1274a2d
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = 0c2c7dfb9db8fd4c4029a59965ccc606ecfca7d9
+          paths=$(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/extractors/pdf/reconcile.rs
+          crates/xberg/src/extractors/pdf/reconcile/table_projection_proof.rs
+          crates/xberg/tests/ocr_table_page_projection_5749.rs
+          PATHS
+          )
+          test "$(git diff --name-only "$base" HEAD)" = "$paths"
+          scratch="$(mktemp -d "$RUNNER_TEMP/5749-tree.XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          export GIT_INDEX_FILE="$scratch/index"
+          git read-tree HEAD
+          IFS=$' \t' read -r mode type blob name < <(git ls-tree "$base" -- "$workflow")
+          test "$type" = blob
+          test "$name" = "$workflow"
+          git update-index --cacheinfo "$mode,$blob,$workflow"
+          test "$(git write-tree)" = "$PROOF_TREE"
+          test "$(git rev-parse "$base:test_documents")" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: |
+            pdf/regression_pages/budget-fy1997-historical-tables-p26.pdf
+            pdf/regression_pages/irs-i1040tt--2024-p19.pdf
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5749-page-grid-projection
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the two external PDFs and exact layout models
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          sha256sum --check <<'PINNED'
+          4a325da9843c28f6ff6075d62ce61d7865dc5daf0bc3da734109d6328334eade  test_documents/pdf/regression_pages/budget-fy1997-historical-tables-p26.pdf
+          d07c087c1787b82c5b33ec74a9124750b20f819c5ee76be9a9fb4f18825abdb3  test_documents/pdf/regression_pages/irs-i1040tt--2024-p19.pdf
+          PINNED
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          tessdata="$RUNNER_TEMP/5749-grid-tessdata"
+          mkdir "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 "$tessdata/eng.traineddata" |
+            sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\nXBERG_TESSDATA_SYSTEM_PATHS=0\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Trace the two independent table publishers
+        shell: bash
+        env:
+          XBERG_PROOF_5749_GRID_PROJECTION: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5749-grid.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          features=quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,ort-dynamic,api
+          p26=budget_amount_appears_once_in_both_table_projections_and_markdown_views
+          p19=irs_page_and_document_publish_the_same_resolved_ocr_grid
+          run_case() {
+            local label="$1" selector="$2" rc=0
+            cargo test --locked -p xberg --no-default-features --features "$features" \
+              --test ocr_table_page_projection_5749 -- \
+              --exact "$selector" --ignored --show-output --test-threads=1 \
+              > "$dir/$label.log" 2>&1 || rc=$?
+            printf '%s\n' "$rc" > "$dir/$label.exit"
+          }
+          run_case p26 "$p26"
+          run_case p19 "$p19"
+          python3 - "$dir" "$p26" "$p19" <<'PY'
+          import re
+          import sys
+          from collections import Counter, defaultdict
+          from pathlib import Path
+
+          directory, p26, p19 = sys.argv[1:]
+          stage_names = [
+              "native_before_ocr_selection", "ocr_page_input", "ocr_document_input",
+              "assigned_page", "selected_document", "after_table_attachment",
+              "final_document", "final_page",
+          ]
+          stage = "(?P<stage>" + "|".join(stage_names) + ")"
+          number = r"[0-9]{1,10}"
+          flag = "(?:true|false)"
+          shape = re.compile(
+              rf"proof5749 stage={stage} slot=(?P<slot>[0-7]) page=(?P<page>{number}) "
+              rf"rows=(?P<rows>{number}) cols=(?P<cols>{number}) filled=(?P<filled>{number}) "
+              rf"framed=(?P<framed>{flag}) cells=(?P<cells>[0-9a-f]{{16}}) frame=(?P<frame>[0-9a-f]{{16}}) "
+              rf"backend=(?P<backend>{flag}) layout=(?P<layout>{flag})"
+          )
+          end = re.compile(rf"proof5749 stage={stage} end truncated=(?P<truncated>{flag})")
+
+          def identity(row):
+              return tuple(row[key] for key in ("page", "rows", "cols", "cells"))
+
+          qualified = True
+          for lane, selector in (("p26", p26), ("p19", p19)):
+              log = (Path(directory) / f"{lane}.log").read_text(errors="replace")
+              rc = int((Path(directory) / f"{lane}.exit").read_text())
+              collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+              want = "ok" if lane == "p26" else "FAILED"
+              result_count = len(re.findall(rf"^test {re.escape(selector)} \.\.\. {want}$", log, re.M))
+              summaries = re.findall(
+                  r"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored;", log, re.M
+              )
+              red = bool(re.search(
+                  r"assertion `left == right` failed: resolved OCR grid shape parity\n"
+                  r"\s*left: \(68, 18\)\n\s*right: \(68, 9\)", log
+              ))
+              expected = ("ok", "1", "0", "0") if lane == "p26" else ("FAILED", "0", "1", "0")
+              test_ok = (rc == (0 if lane == "p26" else 101) and collected == ["1"]
+                         and result_count == 1 and summaries == [expected] and (lane == "p26" or red))
+              rows = defaultdict(list)
+              endings = Counter()
+              malformed = 0
+              for line in log.splitlines():
+                  if not line.startswith("proof5749 "):
+                      continue
+                  if match := shape.fullmatch(line):
+                      rows[match["stage"]].append(match.groupdict())
+                      print(f"lane={lane} {line}")
+                  elif (match := end.fullmatch(line)) and match["truncated"] == "false":
+                      endings[match["stage"]] += 1
+                      print(f"lane={lane} {line}")
+                  else:
+                      malformed += 1
+
+              def same(stage_a, stage_b):
+                  return Counter(map(identity, rows[stage_a])) == Counter(map(identity, rows[stage_b]))
+
+              trace_ok = (not malformed and endings == Counter(stage_names)
+                          and all(rows[name] for name in (
+                              "ocr_document_input", "assigned_page", "selected_document",
+                              "after_table_attachment", "final_document", "final_page"
+                          ))
+                          and bool(rows["native_before_ocr_selection"] or rows["ocr_page_input"])
+                          and all(
+                              [int(row["slot"]) for row in rows[name]] == list(range(len(rows[name])))
+                              for name in stage_names
+                          ))
+              assigned_final = same("assigned_page", "final_page")
+              selected_final = same("selected_document", "final_document")
+              doc_input_selected = same("ocr_document_input", "selected_document")
+              native_assignment = same("native_before_ocr_selection", "assigned_page")
+              ocr_assignment = same("ocr_page_input", "assigned_page")
+              codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]", log, re.M)))
+              print(f"lane={lane} exit={rc} collection={','.join(collected) or 'none'} "
+                    f"exact_result={result_count} parity_red={int(red)} stages={len(endings)} malformed={malformed} "
+                    f"assigned_final={int(assigned_final)} selected_final={int(selected_final)} "
+                    f"ocr_doc_input_selected={int(doc_input_selected)} native_assigned={int(native_assignment)} "
+                    f"ocr_page_input_assigned={int(ocr_assignment)} compiler_codes={','.join(codes) or 'none'} "
+                    f"qualified={int(test_ok and trace_ok)}")
+              qualified &= test_ok and trace_ok
+          sys.exit(0 if qualified else 1)
+          PY
