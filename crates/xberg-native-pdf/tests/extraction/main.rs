@@ -23,6 +23,7 @@ mod gh1632_whitespace_inferred_glyph;
 mod gh1774_objstm_after_reconstruction;
 mod gh2664_gsub_ligature_letters;
 mod gh3019_cmap_subtable_offset_reject;
+mod issue_192_pdfplumber_join;
 mod issue_1948_abutting_space_word_boundary;
 mod issue_4004_tc_word_gap;
 mod issue_5028_word_start_accent;

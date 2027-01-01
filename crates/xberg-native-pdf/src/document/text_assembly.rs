@@ -2187,6 +2187,64 @@ mod numeric_span_seam_tests {
 }
 
 #[cfg(test)]
+mod measured_ink_continuation_tests {
+    use super::*;
+
+    fn measured_span(text: &str, x: f32, advance_width: f32, ink: (f32, f32)) -> TextSpan {
+        let mut span = TextSpan {
+            text: text.to_owned(),
+            bbox: Rect::new(x, 500.0, advance_width, 9.0),
+            font_name: "Measured-Proportional".into(),
+            font_size: 9.0,
+            char_widths: vec![4.968; text.chars().count()],
+            ..Default::default()
+        };
+        span.set_ink_x_range(Some(ink));
+        span
+    }
+
+    #[test]
+    fn strong_measured_overlap_keeps_a_same_case_word_continuation_whole() {
+        let left = measured_span("trans", 100.0, 24.84, (100.0, 124.49));
+        let right = measured_span("port", 121.6, 20.0, (121.6, 141.6));
+
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "transport");
+    }
+
+    #[test]
+    fn large_advance_overlap_still_separates_without_measured_ink_overlap() {
+        let left = measured_span("trans", 100.0, 24.84, (100.0, 120.0));
+        let right = measured_span("port", 121.6, 20.0, (121.6, 141.6));
+
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "trans port");
+    }
+
+    #[test]
+    fn contained_ink_with_a_later_origin_does_not_count_as_word_continuation() {
+        let left = measured_span("trans", 100.0, 24.84, (100.0, 124.49));
+        let right = measured_span("port", 121.6, 20.0, (121.6, 123.0));
+
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "trans port");
+    }
+
+    #[test]
+    fn measured_ink_exception_does_not_change_numeric_seams() {
+        let left = measured_span("12345", 100.0, 24.84, (100.0, 124.49));
+        let right = measured_span("6789", 121.6, 20.0, (121.6, 141.6));
+
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "12345 6789");
+    }
+
+    #[test]
+    fn strong_measured_overlap_keeps_a_lowercase_to_uppercase_boundary() {
+        let left = measured_span("trans", 100.0, 24.84, (100.0, 124.49));
+        let right = measured_span("Port", 121.6, 20.0, (121.6, 141.6));
+
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "trans Port");
+    }
+}
+
+#[cfg(test)]
 mod frame_tests {
     use super::ReadingFrame;
 
