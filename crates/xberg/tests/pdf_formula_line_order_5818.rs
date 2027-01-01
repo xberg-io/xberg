@@ -99,8 +99,13 @@ fn should_keep_the_order_of_pages_with_few_full_width_lines() {
         (
             "nist-sp811-2008-p34",
             &[
-                "\n*Example*: pressure is force divided by area or pressure is force per area\n",
-                "\n*but not*: pressure is force per unit area\n",
+                // The whole example with its negation, between the rule of section 7.12 and the next heading.
+                concat!(
+                    "with the derived quantity.\n\n",
+                    "*Example*: pressure is force divided by area or pressure is force per area ",
+                    "*but not*: pressure is force per unit area\n\n",
+                    "## 7.13 Distinction between an object and its attribute\n",
+                ),
             ],
         ),
     ];

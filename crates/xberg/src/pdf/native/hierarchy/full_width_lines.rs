@@ -161,24 +161,61 @@ pub(super) fn blocks_stand_side_by_side(lines: &[Vec<usize>], spans: &[&TextSpan
         .collect();
     let rows = group_spans_into_lines(&rest);
     let gaps: Vec<Option<(f32, f32)>> = rows.iter().map(|row| gutter_in_row(row)).collect();
-    let wraps = rows
+    gaps.windows(MIN_PROSE_LINES_PER_SIDE).any(|rows| {
+        rows.iter()
+            .try_fold((f32::NEG_INFINITY, f32::INFINITY), |(start, end), gap| {
+                gap.map(|(left, right)| (start.max(left), end.min(right)))
+            })
+            .is_some_and(|(start, end)| end - start >= MIN_COLUMN_GUTTER_PTS)
+    })
+}
+
+/// Put the second line of a labeled cell before the cell beside it.
+///
+/// NIST SP 811 page 34 sets `Example:`, a cell of two lines, and `but not:` with its own cell. Read across, the
+/// second line of the first cell, which is allowed wording, lands behind `but not:`. ~keep
+pub(super) fn keep_wrapped_cells_whole(spans: &mut Vec<TextSpan>) {
+    let usable: Vec<usize> = (0..spans.len())
+        .filter(|&index| is_usable_span(&spans[index]) && is_unrotated(&spans[index]) && spans[index].wmode == 0)
+        .collect();
+    let pieces: Vec<&TextSpan> = usable.iter().map(|&index| &spans[index]).collect();
+    let place = |piece: &TextSpan| usable.iter().copied().find(|&index| std::ptr::eq(&spans[index], piece));
+    let rows = group_spans_into_lines(&pieces);
+    // Each entry holds the second line of a cell and the first piece of the cell beside it. ~keep
+    let wrapped: Vec<(Vec<usize>, usize)> = rows
         .windows(2)
-        .zip(&gaps)
-        .any(|(rows, gap)| gap.is_some_and(|(_, right)| wraps_beside(&rows[0], &rows[1], right)));
-    wraps
-        || gaps.windows(MIN_PROSE_LINES_PER_SIDE).any(|rows| {
-            rows.iter()
-                .try_fold((f32::NEG_INFINITY, f32::INFINITY), |(start, end), gap| {
-                    gap.map(|(left, right)| (start.max(left), end.min(right)))
-                })
-                .is_some_and(|(start, end)| end - start >= MIN_COLUMN_GUTTER_PTS)
+        .filter_map(|rows| {
+            let (_, right) = gutter_in_row(&rows[0])?;
+            if !wraps_beside(&rows[0], &rows[1], right) {
+                return None;
+            }
+            let beside = rows[0].iter().filter(|piece| piece.bbox.x >= right);
+            let next = rows[1].iter().filter_map(|piece| place(piece)).collect();
+            Some((next, beside.filter_map(|piece| place(piece)).min()?))
         })
+        .collect();
+
+    let mut before: Vec<Vec<usize>> = vec![Vec::new(); spans.len()];
+    let mut moved = vec![false; spans.len()];
+    for (next, beside) in wrapped {
+        // A row that has moved stays as it is, so that no piece is placed before one that is gone. ~keep
+        if moved[beside] {
+            continue;
+        }
+        for index in next.into_iter().filter(|&index| index > beside) {
+            before[beside].push(index);
+            moved[index] = true;
+        }
+    }
+    let mut taken: Vec<Option<TextSpan>> = std::mem::take(spans).into_iter().map(Some).collect();
+    for index in (0..taken.len()).filter(|&index| !moved[index]) {
+        for &piece in before[index].iter().chain([&index]) {
+            spans.extend(taken[piece].take());
+        }
+    }
 }
 
 /// Whether `next` carries on a labeled cell of `row` that ends before `right`, where the next cell of `row` starts.
-///
-/// NIST SP 811 page 34 sets `Example:`, a cell of two lines, and `but not:` with its own cell. Read across, the
-/// second line of the first cell lands behind `but not:`. ~keep
 fn wraps_beside(row: &[&TextSpan], next: &[&TextSpan], right: f32) -> bool {
     let Some(first) = next.first() else {
         return false;
@@ -369,7 +406,7 @@ mod tests {
 
     use super::super::select_reading_order;
     use super::super::test_spans::{span, texts};
-    use super::{full_width_lines, keep_marks_at_their_letter};
+    use super::{full_width_lines, keep_marks_at_their_letter, keep_wrapped_cells_whole};
 
     const SIZE: f32 = 12.0;
 
@@ -623,7 +660,7 @@ mod tests {
 
     /// The first cell runs on below itself, so its second line must not be read behind the second cell.
     #[test]
-    fn a_labeled_cell_of_two_lines_beside_another_cell_stays_apart() {
+    fn a_labeled_cell_of_two_lines_is_read_before_the_cell_beside_it() {
         let mut spans = formula_lines(8);
         spans.extend([
             span("Example:", 72.0, 500.0, 40.0, SIZE),
@@ -632,7 +669,46 @@ mod tests {
             span("pressure is force per unit area", 334.0, 500.0, 120.0, SIZE),
             span("or pressure is force per area", 126.0, 488.0, 110.0, SIZE),
         ]);
-        assert_eq!(select_reading_order(&spans, 612.0, 792.0), ReadingOrder::ColumnAware);
+        assert_eq!(select_reading_order(&spans, 612.0, 792.0), ReadingOrder::TopToBottom);
+        let formulas = spans.len() - 5;
+        keep_wrapped_cells_whole(&mut spans);
+        assert_eq!(
+            texts(&spans)[formulas..],
+            [
+                "Example:",
+                "pressure is force divided by area",
+                "or pressure is force per area",
+                "but not:",
+                "pressure is force per unit area",
+            ]
+        );
+    }
+
+    /// The second row holds two cells of its own before the cell beside the first row.
+    #[test]
+    fn wrapped_cells_that_follow_each_other_keep_every_piece() {
+        let mut spans = vec![
+            span("Example:", 72.0, 500.0, 40.0, SIZE),
+            span("pressure is force", 126.0, 500.0, 90.0, SIZE),
+            span("density is mass", 400.0, 500.0, 90.0, SIZE),
+            span("divided by", 126.0, 488.0, 50.0, SIZE),
+            span("area alone", 180.0, 488.0, 50.0, SIZE),
+            span("per volume", 300.0, 488.0, 50.0, SIZE),
+            span("or weight", 180.0, 476.0, 50.0, SIZE),
+        ];
+        keep_wrapped_cells_whole(&mut spans);
+        assert_eq!(
+            texts(&spans),
+            [
+                "Example:",
+                "pressure is force",
+                "divided by",
+                "area alone",
+                "per volume",
+                "density is mass",
+                "or weight",
+            ]
+        );
     }
 
     /// Six full-width lines do not show how the many shorter lines of the page are set.
