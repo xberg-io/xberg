@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
 
       - uses: actions/checkout@v7
@@ -44,7 +44,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $CURRENT"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA efeafc99db070962f83f162ae767e432ca6adb23"
+          test "$(git rev-parse HEAD~2)" = c36ef6254b07d0ec152741d2e03b80e836b36a10
+          test "$(git rev-parse HEAD~3)" = "$CURRENT"
           test "$(git rev-parse "$CURRENT^{tree}")" = 73dca5392c9ac0611c61c4c666b91c94fc477044
           test "$(git diff --name-only "$CURRENT" HEAD)" = "$(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/rust/proof-6145-labels.py)"
           test "$(git -C paired-good rev-parse HEAD)" = "$GOOD"
