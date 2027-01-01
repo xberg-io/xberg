@@ -10,11 +10,13 @@
 //! of another type leaves open whether the earlier one still counts, so a placement that depends on
 //! either is left out with a warning. ~keep
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::Result;
+use crate::cancellation::CancellationToken;
 use crate::core::config::ExtractionConfig;
-use crate::core::diagnostics::push_warning;
+use crate::core::diagnostics::{push_warning, push_warning_deduped};
 use crate::error::XbergError;
 use crate::extractors::iwork::keynote::natural_path_order;
 use crate::extractors::iwork::numbers::{
@@ -106,10 +108,10 @@ pub(super) async fn attach_children(
     }
     let limits = config.security_limits.clone().unwrap_or_default();
     let warnings = &mut doc.processing_warnings;
-    let found = open_iwork_zip(content, &limits).and_then(|mut archive| {
-        let paths = referenced_files(&mut archive, app, &limits, config, warnings)?;
-        Ok((archive, paths))
-    });
+    let (found, scan_warnings) = scan(content, app, &limits, config).await?;
+    for warning in scan_warnings {
+        push_warning_deduped(warnings, warning);
+    }
     let (mut archive, mut paths) = match found {
         Ok(found) => found,
         Err(XbergError::Cancelled) => return Err(XbergError::Cancelled),
@@ -141,6 +143,10 @@ pub(super) async fn attach_children(
         if is_cancelled(config) {
             return Err(XbergError::Cancelled);
         }
+        // Files that are read but yield no child reach no other await, and the deadline of an
+        // extraction is only seen at one. ~keep
+        #[cfg(feature = "tokio-runtime")]
+        tokio::task::yield_now().await;
         let Some((bytes, mime_type)) = read_file(&mut archive, &path, &limits, &child_config, warnings) else {
             continue;
         };
@@ -174,12 +180,57 @@ pub(super) async fn attach_children(
     Ok(())
 }
 
+/// What a scan found, and the warnings it left.
+type Scan<'a> = (Result<(IworkArchive<'a>, Vec<String>)>, Vec<ProcessingWarning>);
+
+/// Open the package and find the files placed in it, in the blocking pool in batch mode, as the
+/// parse of the text is.
+async fn scan<'a>(
+    content: &'a [u8],
+    app: IworkApp,
+    limits: &SecurityLimits,
+    config: &ExtractionConfig,
+) -> Result<Scan<'a>> {
+    let cancel = config.runtime.cancel_token.as_ref();
+    #[cfg(feature = "tokio-runtime")]
+    if crate::core::batch_mode::is_batch_mode() {
+        if is_cancelled(config) {
+            return Err(XbergError::Cancelled);
+        }
+        let content = content.to_vec();
+        let limits = limits.clone();
+        let cancel = cancel.cloned();
+        let span = tracing::Span::current();
+        return tokio::task::spawn_blocking(move || {
+            let _guard = span.entered();
+            scan_sync(Cow::Owned(content), app, &limits, cancel.as_ref())
+        })
+        .await
+        .map_err(crate::core::runtime::join_error);
+    }
+    Ok(scan_sync(Cow::Borrowed(content), app, limits, cancel))
+}
+
+fn scan_sync<'a>(
+    content: Cow<'a, [u8]>,
+    app: IworkApp,
+    limits: &SecurityLimits,
+    cancel: Option<&CancellationToken>,
+) -> Scan<'a> {
+    let mut warnings = Vec::new();
+    let found = open_iwork_zip(content, limits).and_then(|mut archive| {
+        let paths = referenced_files(&mut archive, app, limits, cancel, &mut warnings)?;
+        Ok((archive, paths))
+    });
+    (found, warnings)
+}
+
 /// The package members that media objects placed in the document name, each once, in member order.
 fn referenced_files(
     archive: &mut IworkArchive<'_>,
     app: IworkApp,
     limits: &SecurityLimits,
-    config: &ExtractionConfig,
+    cancel: Option<&CancellationToken>,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<Vec<String>> {
     let names: Vec<String> = archive
@@ -195,7 +246,7 @@ fn referenced_files(
     let data_folder = format!("{root}Data/");
 
     // This is a second pass over members the text was read from, so it has budgets of its own. ~keep
-    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(config.runtime.cancel_token.as_ref());
+    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(cancel);
     let mut expansion = IwaExpansionBudget::from_limits(limits);
     let files = if listed.is_some() {
         let metadata = read_iwa_file(archive, &format!("{root}{METADATA_MEMBER}"), &mut expansion)?;

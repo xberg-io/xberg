@@ -810,3 +810,61 @@ async fn a_cancelled_extraction_stops() {
 
     assert!(matches!(result, Err(XbergError::Cancelled)));
 }
+
+/// How often `attach` gives the runtime a turn before it is done.
+async fn turns_given(content: &[u8], config: &ExtractionConfig) -> usize {
+    let mut attached = Box::pin(attach(content, IworkApp::Pages, config));
+    let mut turns = 0;
+    std::future::poll_fn(|context| {
+        let poll = attached.as_mut().poll(context);
+        turns += usize::from(poll.is_pending());
+        poll
+    })
+    .await
+    .unwrap();
+    turns
+}
+
+#[test]
+fn the_scan_runs_in_the_blocking_pool_in_batch_mode() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        // Nothing can run in the pool until its only thread is released. ~keep
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let holder = tokio::task::spawn_blocking(move || held.recv());
+        let content = two_files();
+        let config = ExtractionConfig::default();
+        let mut attached = Box::pin(crate::core::batch_mode::with_batch_mode(attach(
+            &content,
+            IworkApp::Pages,
+            &config,
+        )));
+        for _ in 0..8 {
+            assert!(
+                futures::poll!(attached.as_mut()).is_pending(),
+                "the scan did not wait for the pool"
+            );
+        }
+        release.send(()).unwrap();
+        holder.await.unwrap().unwrap();
+        assert_eq!(paths(&attached.await.unwrap()), ["Data/one.txt", "Data/two.txt"]);
+    });
+}
+
+#[tokio::test]
+async fn reading_files_that_are_no_children_gives_the_runtime_turns() {
+    let content = package(&[
+        (
+            "Index/Document.iwa",
+            &document(&[(3005, data_ref(11, 1)), (3005, data_ref(11, 2))]),
+        ),
+        ("Index/Metadata.iwa", &metadata(&["one.txt", "two.txt"])),
+        ("Data/one.txt", b""),
+        ("Data/two.txt", b""),
+    ]);
+    assert_eq!(turns_given(&content, &ExtractionConfig::default()).await, 2);
+}
