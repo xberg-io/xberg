@@ -305,9 +305,11 @@ fn extract_one_page_text(
     options: NativePageTextOptions,
 ) -> Result<NativePageText> {
     let mut page = extract_page_text_column_aware(doc, page_index, excluded_layers, options)?;
+    proof_6187::trace_text("assembled_native", page_index, &page.text);
     if let std::borrow::Cow::Owned(cleaned) = apply_text_cleanup(&page.text) {
         page.text = cleaned;
     }
+    proof_6187::trace_text("after_cleanup", page_index, &page.text);
     Ok(page)
 }
 
@@ -4607,6 +4609,8 @@ fn extract_page_text_column_aware(
             ))
         },
     )?;
+    proof_6187::trace_interpreter_comparison(doc, page_index, excluded_layers);
+    proof_6187::trace_spans("native_column_aware", page_index, &page_text_data.spans);
 
     let provenance_counts = excluded_layers
         .is_empty()
@@ -4614,6 +4618,7 @@ fn extract_page_text_column_aware(
 
     let span_count = page_text_data.spans.len();
     retain_spans_inside_page_margins(&mut page_text_data.spans, page_bottom, page_top, options.margins);
+    proof_6187::trace_spans("after_margin_filter", page_index, &page_text_data.spans);
 
     let complete_page = excluded_layers.is_empty() && widgets.is_empty() && span_count == page_text_data.spans.len();
     let mut producer_order_applied = false;
@@ -4646,6 +4651,7 @@ fn extract_page_text_column_aware(
         }
         None
     };
+    proof_6187::trace_spans("ordered_native", page_index, &page_text_data.spans);
 
     let bounds = (page_bottom, page_top);
     let printed = || page_text_data.spans.as_slice();
@@ -4694,6 +4700,7 @@ fn extract_page_text_column_aware(
             page_text_data.raw.as_ref(),
         )
     {
+        proof_6187::trace_spans("structured_ordered", page_index, &spans);
         let read = with_math_as_latex(doc, page_index, &spans);
         captioned(assemble_page_text(&read), &read)
     } else {
@@ -4774,6 +4781,9 @@ mod scan_grid_rows;
 
 #[path = "text/widget_values.rs"]
 mod widget_values;
+
+#[path = "text/proof_6187.rs"]
+mod proof_6187;
 
 #[cfg(test)]
 #[path = "text/span_carrier_tests.rs"]
