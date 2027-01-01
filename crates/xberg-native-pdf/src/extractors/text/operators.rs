@@ -553,6 +553,7 @@ impl<'doc> TextExtractor<'doc> {
         let severe_overlap_pt = self.merging_config.severe_overlap_threshold_pt;
         if let Some(mut buffer) = self.tj_span_buffer.take() {
             let next = Matrix { a, b, c, d, e, f };
+            buffer.restore_taken_back_tracking();
             if buffer.wmode == 0 && !buffer.is_empty() && self.runs_the_same_way(buffer.start_matrix, next) {
                 let (along, across, scale) = self.baseline_reach(buffer.start_matrix, next);
                 if across < 0.5 * cur_font_size * scale {

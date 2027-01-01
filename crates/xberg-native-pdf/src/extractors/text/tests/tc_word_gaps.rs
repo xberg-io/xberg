@@ -349,3 +349,64 @@ fn should_keep_the_end_of_a_word_under_a_matrix_that_shows_nothing() {
         assert_eq!(texts, expected, "{x}: {spans:?}");
     }
 }
+
+/// A matrix at the end of a glyph with no string after it does not show that its spacing is no gap. The
+/// next matrix, or the end of the text object, finds the spacing in place again.
+#[test]
+fn should_keep_the_spacing_of_a_run_under_a_matrix_that_shows_nothing() {
+    for idle in ["7.6 0 0 10 105.6 700 Tm", "10 0 0 10 105.6 700 Tm"] {
+        let run = format!("0 Tc (rive) Tj 0.36 Tc (rb) Tj {idle}");
+        for spans in spans_at_the_end_of(&run, 105.6, "0 10 -10 0", "0 Tc (ank) Tj") {
+            let span = spans.iter().find(|span| span.text.trim() == "river b");
+            let span = span.unwrap_or_else(|| panic!("{idle}: {spans:?}"));
+            assert!((span.bbox.width - 37.2).abs() < 0.05, "{idle}: {:?}", span.bbox);
+            let widths: f32 = span.char_widths.iter().sum();
+            assert!((widths - 37.2).abs() < 0.05, "{idle}: {:?}", span.char_widths);
+        }
+    }
+}
+
+/// The spacing is taken back once when two matrices in a row name the end of the glyph.
+#[test]
+fn should_split_once_when_two_matrices_set_the_same_place() {
+    for idle in ["7.6 0 0 10 105.6 700 Tm", "10 0 0 10 105.6 700 Tm"] {
+        assert_text(
+            &format!(
+                "BT /F1 1 Tf 10 0 0 10 72 700 Tm 0 Tc (rive) Tj 0.36 Tc (rb) Tj {idle} \
+                 10 0 0 10 105.6 700 Tm 0 Tc (ank) Tj ET"
+            ),
+            "river bank",
+        );
+    }
+}
+
+/// Text raised by a whole em does not go on the word that ends below it.
+#[test]
+fn should_keep_a_raised_two_letter_word_whole_over_the_end_of_a_word() {
+    let mut font = create_test_font();
+    font.widths = Some(vec![500.0; 95]);
+    font.first_char = Some(32);
+    font.last_char = Some(126);
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), font);
+    let stream = "BT /F1 10 Tf 0 Ts 1 0 0 1 72 700 Tm 0 Tc (rive) Tj ET \
+                  BT /F1 10 Tf 10 Ts 1 0 0 1 92 700 Tm 3.6 Tc (of) Tj ET";
+    let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+    let text: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    let text = text.join("|");
+    assert!(text.contains("of") && !text.contains("o f"), "{text}");
+}
+
+/// A `TJ` array at the end of the glyph shows that its spacing is no gap, as a `Tj` does.
+#[test]
+fn should_take_a_spacing_back_when_an_array_shows_the_next_string() {
+    for scale in ["10", "7.6"] {
+        assert_text(
+            &format!(
+                "BT /F1 1 Tf 10 0 0 10 72 700 Tm 0 Tc (rive) Tj 0.36 Tc (rb) Tj \
+                 {scale} 0 0 10 105.6 700 Tm 0 Tc [(ank)] TJ ET"
+            ),
+            "river bank",
+        );
+    }
+}

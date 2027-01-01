@@ -1944,6 +1944,8 @@ struct TjBuffer {
     tm_gap_sum: f32,
     /// Character spacing after the previous glyph of this run, used to see a tracking word gap (#4004).
     last_glyph_tracking: Option<GlyphTracking>,
+    /// The spacing that `take_back_unshown_tracking` took back, until a show after it draws something.
+    taken_back_tracking: Option<GlyphTracking>,
     /// One mark for each continuing `Tm`, read at flush by `drop_redrawn_draws`.
     draws: Vec<redraw::DrawMark>,
     /// A matrix that restates the run's unit (GH#2664) makes the marks unreadable.
@@ -1982,6 +1984,8 @@ struct TrackingSeam {
     em: f32,
     /// The spacing to compare with, in em, for a run that starts at `ink_end`.
     tracking_em: f32,
+    /// The text rise of the run, in em.
+    text_rise: f32,
     /// The word-gap-wide spacing after the last glyph in text-space units, else 0. A run that starts at
     /// `ink_end` shows that the page has no gap there.
     unshown: f32,
@@ -2260,6 +2264,7 @@ impl TjBuffer {
             tm_jumps: 0,
             tm_gap_sum: 0.0,
             last_glyph_tracking: None,
+            taken_back_tracking: None,
             draws: Vec::new(),
             draws_ruled_out: false,
         }
@@ -2338,6 +2343,7 @@ impl TjBuffer {
             self.rooms.push((before, from, pen));
         }
         self.last_ink = Some((pen, end));
+        self.taken_back_tracking = None;
         self.width_before_tms = None;
         self.ink = match self.ink {
             PenInk::Blank => PenInk::Spans(pen, end),
@@ -2348,6 +2354,7 @@ impl TjBuffer {
 
     /// Notes a glyph shown on a path that does not measure its ink.
     fn ink_unknown(&mut self) {
+        self.taken_back_tracking = None;
         self.ink = PenInk::Unknown;
     }
 
@@ -2529,6 +2536,7 @@ impl TjBuffer {
     fn add_width(&mut self, width: f32) {
         self.accumulated_width += width;
         if width != 0.0 {
+            self.taken_back_tracking = None;
             self.tm_extension = None;
         }
     }
@@ -2659,7 +2667,22 @@ impl TjBuffer {
             *width -= gap.min(*width);
         }
         self.accumulated_width = ink_end;
+        self.taken_back_tracking = self.last_glyph_tracking;
         self.last_glyph_tracking = Some(GlyphTracking::untracked(self.tracking_em_once_taken_back()));
+    }
+
+    /// Put back a spacing that a `Tm` took back when no show drew anything after that `Tm`: the page does
+    /// not show that the next string starts there. The run ends at its pen again. ~keep
+    fn restore_taken_back_tracking(&mut self) {
+        let (Some(tracking), Some((_, ink_end))) = (self.taken_back_tracking.take(), self.last_ink) else {
+            return;
+        };
+        if let Some(width) = self.char_widths.last_mut() {
+            *width += tracking.advance;
+        }
+        self.accumulated_width = ink_end + tracking.advance;
+        self.tm_extension = None;
+        self.last_glyph_tracking = Some(tracking);
     }
 
     /// The character spacing after the last glyph, when it is as wide as a word gap and the run's pen
@@ -2698,6 +2721,7 @@ impl TjBuffer {
             ink_end,
             em: self.user_across.0.hypot(self.user_across.1),
             tracking_em: unshown.map_or(tracking.em, |_| self.tracking_em_once_taken_back()),
+            text_rise: self.text_rise,
             unshown: unshown.unwrap_or(0.0),
             sequence,
             font_name: self.font_name.clone(),

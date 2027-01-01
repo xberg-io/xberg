@@ -1026,7 +1026,10 @@ impl<'doc> TextExtractor<'doc> {
         buffer.start_matrix.a = a;
         let pen = Self::text_space_advance(buffer.start_matrix, 0, e, buffer.start_matrix.f);
         buffer.restate_width_under_stretched_tm(ratio, pen);
-        if let Some(tracking) = &mut buffer.last_glyph_tracking {
+        for tracking in [&mut buffer.last_glyph_tracking, &mut buffer.taken_back_tracking]
+            .into_iter()
+            .flatten()
+        {
             tracking.advance *= ratio;
         }
         // A new matrix sets the pen again: the pull-back after a ligature no longer refers to the
@@ -1058,6 +1061,7 @@ impl<'doc> TextExtractor<'doc> {
         if let Some(mut buffer) = self.tj_span_buffer.take()
             && !buffer.is_empty()
         {
+            buffer.restore_taken_back_tracking();
             self.tracking_seam = buffer.tracking_seam(self.span_sequence_counter);
             // A run that a continuing `Tm` moved past its last glyph, with no glyph or width change
             // after it, ends at that glyph, not at the `Tm`'s pen. A `Tm` set back into the run and a

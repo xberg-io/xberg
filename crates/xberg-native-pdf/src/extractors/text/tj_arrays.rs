@@ -220,6 +220,14 @@ impl<'doc> TextExtractor<'doc> {
         continues_pen: bool,
         negates_equals: bool,
     ) -> Result<bool> {
+        // A string of this array starts where the last `Tm` put it, as the next `Tj` would. ~keep
+        if array
+            .iter()
+            .any(|element| matches!(element, TextElement::String(text) if !text.is_empty()))
+            && let Some(run) = self.tj_span_buffer.as_mut()
+        {
+            run.taken_back_tracking = None;
+        }
         // A bare `Tj` immediately before this array leaves `self.tj_span_buffer` open: `Tj`
         // buffers into that field, while `TJ` runs through its own local buffer below and never
         // reads or clears it. Every other run-closing boundary -- Td, TD, T*, a non-continuing
@@ -801,7 +809,7 @@ impl<'doc> TextExtractor<'doc> {
     }
 
     /// Give a run that is about to start the character spacing of the run before it, when it continues the
-    /// word that run ends with: same font, same baseline and direction, and a start within `TRACKING_SEAM_EM` of the end
+    /// word that run ends with: same font, text rise, baseline and direction, and a start within `TRACKING_SEAM_EM` of the end
     /// of its last glyph. A two-letter show that opens the run can then tell a word gap inside it from
     /// uniform letter spacing (#6194). ~keep
     pub(super) fn continue_tracking_seam(&mut self, buffer: &mut TjBuffer) {
@@ -810,6 +818,7 @@ impl<'doc> TextExtractor<'doc> {
         };
         if buffer.wmode != 0
             || buffer.font_name != seam.font_name
+            || buffer.text_rise != seam.text_rise
             || !self.runs_the_same_way(seam.start_matrix, buffer.start_matrix)
         {
             return;
