@@ -1,59 +1,405 @@
-name: CI Rust
+name: Registry AVC decoder qualification
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      product_head:
+        description: Exact signed product commit directly on 684d
+        required: true
+        type: string
+      product_tree:
+        description: Exact tree of that signed product commit
+        required: true
+        type: string
+      proof_tree:
+        description: Exact tree of the signed workflow and helper child
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  native:
+    name: Valid AVC extraction and conversion
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact registry product and proof overlay
+        id: product
+        shell: bash
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+          PRODUCT_TREE: ${{ inputs.product_tree }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = xberg-io/xberg
+          test "$GITHUB_REF" = refs/heads/proof/6086-registry-avc
+          sha_pattern='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha_pattern && "$PRODUCT_TREE" =~ $sha_pattern && "$PROOF_TREE" =~ $sha_pattern ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git show -s --format=%P "$PRODUCT_HEAD")" = 684d323f4bd51fdd631b25cd04fc47df3caa2800
+          test "$PRODUCT_TREE" = 25a427dcbc8696a68a9390192f32815a43946c9b
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test -z "$(git status --porcelain)"
+          printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/proof-6086-verify-registry.py > "$RUNNER_TEMP/6086-proof-paths"
+          git diff --name-only "$PRODUCT_HEAD" HEAD | diff -u "$RUNNER_TEMP/6086-proof-paths" -
+          printf '%s  %s\n' 5cb4ff51f06881bae10dff3fa7a5e5843dec4e611b82db697ec26ca404805488 \
+            scripts/ci/proof-6086-verify-registry.py | sha256sum --check --status
+          python3 scripts/ci/proof-6086-verify-registry.py locks
+          printf 'CARGO_TARGET_DIR=%s/6086-registry-native\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          sha256sum --check <<'PINNED'
+          75e77d3986a42ba70b5b85df95f9dc4ef35e1048c10c80f146e59ce87ceb6fd3  crates/xberg/tests/fixtures/heif_sequence/grayscale.avcs
+          19155458d6f7d2b2322c588b5ae1ae59fd13cd87d05d7f7f2cf0b0c856656970  crates/xberg/tests/fixtures/heif_sequence/color.avcs
+          fd0ef790c7458b76406a184a27f2871a8206473be5eba901ca76f6e7dd95cc2f  crates/xberg/tests/fixtures/heif_sequence/page.png
+          PINNED
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6086-avc-native
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+        id: native_deps
+
+      - name: Stage and verify the English model
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/6086-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Verify genuine forced Tesseract extraction on both AVC sequences
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6086-ocr.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          status=0
+          cargo build --locked -p xberg-cli --no-default-features --features heic,ocr --bin xberg \
+            --message-format=json > "$dir/messages" 2> "$dir/stderr" || status=$?
+          python3 scripts/ci/proof-6086-verify-registry.py messages native "$dir/messages" "$status"
+          bin="$CARGO_TARGET_DIR/debug/xberg"
+          test -x "$bin"
+          sha256sum "$bin" | awk '{print "proof6086 cli_sha256=" $1}'
+          ocr_config="$(python3 -c 'import json, sys; print(json.dumps({"ocr": {"tessdata_path": sys.argv[1]}}))' "$TESSDATA_PREFIX")"
+          for case in grayscale color; do
+            status=0
+            "$bin" extract "crates/xberg/tests/fixtures/heif_sequence/$case.avcs" \
+              --no-config-discovery --config-json "$ocr_config" \
+              --ocr-mode force --ocr-backend tesseract --ocr-language eng \
+              --no-cache --ocr-no-cache --content-format plain --format json \
+              > "$dir/$case.json" 2> "$dir/$case.stderr" || status=$?
+            printf '%s\n' "$status" > "$dir/$case.exit"
+          done
+          python3 - "$dir" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          first = "a491eccc185dc85786088a0e5902b2a7d257a0a64ac70ce0d71ecfedf763a01e"
+          second = "6faa0bacf0cf5ce660093e84cc0cc33fb247fee8b150adc0a723fc2d283c6768"
+
+          def digest(words):
+              return hashlib.sha256(" ".join(words).encode()).hexdigest()
+
+          qualified = 0
+          for case in ("grayscale", "color"):
+              status = int((root / f"{case}.exit").read_text())
+              used = False
+              words = []
+              if status == 0:
+                  try:
+                      result = json.loads((root / f"{case}.json").read_text())["result"]
+                      used = result["metadata"]["ocr_used"] is True and result["extraction_method"] == "ocr"
+                      words = result["content"].split()
+                  except (KeyError, TypeError, ValueError, AttributeError):
+                      pass
+              hits = (digest(words[:6]) == first, digest(words[6:]) == second)
+              ok = status == 0 and used and len(words) == 11 and all(hits)
+              qualified += ok
+              print(f"proof6086 ocr case={case} exit={status} route={int(used)} words={len(words)} "
+                    f"first={int(hits[0])} second={int(hits[1])} sha256={digest(words)}")
+          print(f"proof6086 ocr_runs=2 qualified={qualified}")
+          if qualified != 2:
+              raise SystemExit("both pinned AVC sequences must execute real OCR and preserve both lines")
+          PY
+
+      - name: Verify public metadata and the six ordinary caller controls
+        if: ${{ !cancelled() && steps.product.outcome == 'success' && steps.native_deps.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6086-checks.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          exact() {
+            local selector="$1" log="$2" status=0
+            shift 2
+            cargo test --locked -p xberg --features heic,ocr "$@" \
+              "$selector" -- --exact --test-threads=1 > "$log" 2>&1 || status=$?
+            grep -oE '^error\[E[0-9]{4}\]' "$log" | sort -u || true
+            printf 'proof6086 selector=%s exit=%s\n' "$selector" "$status"
+            test "$status" -eq 0
+            test "$(grep -Fxc 'running 1 test' "$log")" -eq 1
+            test "$(grep -Fxc "test $selector ... ok" "$log")" -eq 1
+            grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          }
+          exact extract_bytes_handles_an_avc_image_sequence "$dir/metadata" --test heic_integration
+          for case in avc_sequences_decode_to_their_page \
+                      an_avc_picture_matches_its_source_page \
+                      the_decoder_receives_only_storage_left_after_callers_buffers \
+                      ordinary_avc_sequences_obey_the_macroblock_work_limit \
+                      transforms_apply_in_order_and_give_the_displayed_size \
+                      avc_metadata_stays_available_when_the_payload_exceeds_the_decode_budget; do
+            exact "extraction::heif::avc::tests::$case" "$dir/$case" --lib
+          done
+
+      - name: Verify the AVCS image re-encode path with a test-only probe
+        if: ${{ !cancelled() && steps.product.outcome == 'success' && steps.native_deps.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6086-encode.XXXXXX")"
+          source=crates/xberg/src/core/image_encode/tests.rs
+          test "$(git hash-object "$source")" = 0080e938a26851ba6e6b57b5e5f881b50e810627
+          cp "$source" "$dir/original"
+          trap 'cp "$dir/original" "$source"; rm -rf -- "$dir"' EXIT
+          cat >> "$source" <<'RUST'
+
+          #[cfg(feature = "heic")]
+          #[test]
+          fn pinned_avc_sequences_reencode_as_png() {
+              for bytes in [
+                  include_bytes!("../../../tests/fixtures/heif_sequence/grayscale.avcs").as_slice(),
+                  include_bytes!("../../../tests/fixtures/heif_sequence/color.avcs").as_slice(),
+              ] {
+                  let mut image = make_image(Bytes::from_static(bytes), "heif");
+                  assert!(matches!(re_encode_default(&mut image, ImageOutputFormat::Png), Ok(true)));
+                  assert_eq!(image.format.as_ref(), "png");
+                  let reencoded = image::load_from_memory_with_format(&image.data, ImageFormat::Png)
+                      .expect("re-encoded PNG");
+                  assert_eq!((reencoded.width(), reencoded.height()), (900, 300));
+                  let expected = crate::extraction::heif::decode_heic_to_png(bytes, &SecurityLimits::default())
+                      .expect("extraction PNG");
+                  let expected = image::load_from_memory_with_format(&expected, ImageFormat::Png)
+                      .expect("valid extraction PNG")
+                      .into_rgba8();
+                  assert!(reencoded.into_rgba8() == expected, "conversion and extraction must return the same pixels");
+              }
+          }
+          RUST
+          selector=core::image_encode::tests::pinned_avc_sequences_reencode_as_png
+          status=0
+          cargo test --locked -p xberg --features heic,ocr --lib "$selector" \
+            -- --exact --test-threads=1 > "$dir/reencode.log" 2>&1 || status=$?
+          grep -oE '^error\[E[0-9]{4}\]' "$dir/reencode.log" | sort -u || true
+          printf 'proof6086 selector=%s exit=%s\n' "$selector" "$status"
+          test "$status" -eq 0
+          test "$(grep -Fxc 'running 1 test' "$dir/reencode.log")" -eq 1
+          test "$(grep -Fxc "test $selector ... ok" "$dir/reencode.log")" -eq 1
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$dir/reencode.log"
+          cp "$dir/original" "$source"
+          git diff --exit-code -- "$source"
+          printf 'proof6086 png_reencodes=2 exact_pixel_matches=2\n'
+
+      - name: Run the pinned public known-text corpus AVC test
+        if: ${{ !cancelled() && steps.product.outcome == 'success' && steps.native_deps.outcome == 'success' }}
+        shell: bash
+        env:
+          XBERG_REQUIRE_TEST_FIXTURES: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6086-corpus.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          corpus_rev=282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          sample_sha=5f24931073239f2460c664f5806203869245aeb87d5b766b977a0c725d19acac
+          tree_line="$(git ls-tree HEAD -- test_documents)"
+          test "$(awk '{print $3}' <<< "$tree_line")" = "$corpus_rev"
+          sample=test_documents/images_extra/sample_avcs.avcs
+          truth=test_documents/ground_truth/avcs/sample_avcs.txt
+          mkdir -p "$(dirname "$sample")" "$(dirname "$truth")"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            "https://storage.googleapis.com/xberg-test-documents/objects/$sample_sha" --output "$sample"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            "https://raw.githubusercontent.com/xberg-io/test_documents/$corpus_rev/ground_truth/avcs/sample_avcs.txt" \
+            --output "$truth"
+          test "$(wc -c < "$sample")" -eq 69403
+          printf '%s  %s\n' "$sample_sha" "$sample" \
+            b917b69446eeb700b6cd0ca930ab23643388eaac82fc002f44a9c88f42085362 "$truth" | sha256sum --check --status
+          test -s "$TESSDATA_PREFIX/eng.traineddata"
+          selector=samples::avc_sequence_sample_keeps_every_word
+          test_source=crates/xberg/tests/known_text_corpus_formats/samples.rs
+          test "$(git hash-object "$test_source")" = 31398b5970b6861c3c3fb08e0515890156742d94
+          status=0
+          cargo test --locked -p xberg --features formats,heic,ocr --test known_text_corpus_formats \
+            "$selector" -- --exact --ignored --test-threads=1 > "$dir/corpus.log" 2>&1 || status=$?
+          grep -oE '^error\[E[0-9]{4}\]' "$dir/corpus.log" | sort -u || true
+          printf 'proof6086 corpus_selector=%s exit=%s sha256=%s\n' "$selector" "$status" "$sample_sha"
+          test "$status" -eq 0
+          test "$(grep -Fxc 'running 1 test' "$dir/corpus.log")" -eq 1
+          test "$(grep -Fxc "test $selector ... ok" "$dir/corpus.log")" -eq 1
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$dir/corpus.log"
+          printf 'proof6086 corpus_real=1 expected_line_order=1\n'
+
+  wasm:
+    name: Declared HEIF WASM feature graph
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact registry product and proof overlay
+        id: product
+        shell: bash
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+          PRODUCT_TREE: ${{ inputs.product_tree }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = xberg-io/xberg
+          test "$GITHUB_REF" = refs/heads/proof/6086-registry-avc
+          sha_pattern='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha_pattern && "$PRODUCT_TREE" =~ $sha_pattern && "$PROOF_TREE" =~ $sha_pattern ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git show -s --format=%P "$PRODUCT_HEAD")" = 684d323f4bd51fdd631b25cd04fc47df3caa2800
+          test "$PRODUCT_TREE" = 25a427dcbc8696a68a9390192f32815a43946c9b
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test -z "$(git status --porcelain)"
+          printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/proof-6086-verify-registry.py > "$RUNNER_TEMP/6086-proof-paths"
+          git diff --name-only "$PRODUCT_HEAD" HEAD | diff -u "$RUNNER_TEMP/6086-proof-paths" -
+          printf '%s  %s\n' 5cb4ff51f06881bae10dff3fa7a5e5843dec4e611b82db697ec26ca404805488 \
+            scripts/ci/proof-6086-verify-registry.py | sha256sum --check --status
+          python3 scripts/ci/proof-6086-verify-registry.py locks
+          printf 'CARGO_TARGET_DIR=%s/6086-registry-wasm\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          target: wasm32-unknown-unknown
+          cache-key-prefix: proof-6086-avc-wasm
+          use-sccache: "true"
+
+      - uses: xberg-io/actions/install-wasi-sdk@v1
+
+      - name: Compile the declared wasm-target profile with the verified registry package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6086-wasm.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          status=0
+          cargo check --locked -p xberg --no-default-features --features wasm-target \
+            --target wasm32-unknown-unknown --message-format=json > "$dir/messages" 2> "$dir/stderr" || status=$?
+          python3 scripts/ci/proof-6086-verify-registry.py messages wasm "$dir/messages" "$status"
+
+
+  release-packages:
+    name: Verify shipping crate archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact registry product and proof overlay
+        id: product
+        shell: bash
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+          PRODUCT_TREE: ${{ inputs.product_tree }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = xberg-io/xberg
+          test "$GITHUB_REF" = refs/heads/proof/6086-registry-avc
+          sha_pattern='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha_pattern && "$PRODUCT_TREE" =~ $sha_pattern && "$PROOF_TREE" =~ $sha_pattern ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git show -s --format=%P "$PRODUCT_HEAD")" = 684d323f4bd51fdd631b25cd04fc47df3caa2800
+          test "$PRODUCT_TREE" = 25a427dcbc8696a68a9390192f32815a43946c9b
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test -z "$(git status --porcelain)"
+          printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/proof-6086-verify-registry.py > "$RUNNER_TEMP/6086-proof-paths"
+          git diff --name-only "$PRODUCT_HEAD" HEAD | diff -u "$RUNNER_TEMP/6086-proof-paths" -
+          printf '%s  %s\n' 5cb4ff51f06881bae10dff3fa7a5e5843dec4e611b82db697ec26ca404805488 \
+            scripts/ci/proof-6086-verify-registry.py | sha256sum --check --status
+          python3 scripts/ci/proof-6086-verify-registry.py locks
+          printf 'CARGO_TARGET_DIR=%s/6086-registry-release\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6086-release-packages
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install-args: python
+
+      - name: Run the release-matched verifier and inspect the shipped Xberg lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6086-package.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          status=0
+          mise run rust:check:packages > "$dir/package.log" 2>&1 || status=$?
+          python3 scripts/ci/proof-6086-verify-registry.py release "$CARGO_TARGET_DIR" "$dir/package.log" "$status"
+          test -z "$(git status --porcelain --untracked-files=no)"
