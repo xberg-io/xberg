@@ -1,59 +1,93 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+  ORT_VERSION: "1.32.0"
+  ORT_PREFER_DYNAMIC_LINK: "1"
+  RUST_MIN_STACK: "16777216"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Renderer name rejection (${{ matrix.binding }})
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5870-renderer-name-current'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        binding: [rust, python]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact staged renderer fixture and binding tests
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse HEAD^1)" = 7594c3622715e736690db6f582b6bec91f5824b7
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 74c6094ac70cddbea969482e4a6a516973372c2d
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: e2e-renderer-${{ matrix.binding }}
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Execute the generated Rust renderer test
+        if: matrix.binding == 'rust'
+        working-directory: e2e/rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_name=test_register_renderer_rejects_whitespace_name
+          cargo test --locked --test renderer_management_test "$test_name" -- --exact --color never | tee "$RUNNER_TEMP/renderer-rust.log"
+          grep -Fx "test $test_name ... ok" "$RUNNER_TEMP/renderer-rust.log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/renderer-rust.log"
+          test "$(grep -Fxc 'running 1 test' "$RUNNER_TEMP/renderer-rust.log")" = 1
+
+      - uses: xberg-io/actions/setup-mise@v1
+        if: matrix.binding == 'python'
+        with:
+          install: "true"
+          install-args: python uv
+
+      - name: Execute the generated Python renderer test
+        if: matrix.binding == 'python'
+        working-directory: e2e/python
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv sync --locked --reinstall-package xberg
+          uv run --no-sync python -c "from xberg import _xberg; assert _xberg.__file__.endswith('.so')"
+          node=tests/test_renderer_management.py::test_register_renderer_rejects_whitespace_name
+          uv run --no-sync python -m pytest "$node" -vv --color=no | tee "$RUNNER_TEMP/renderer-python.log"
+          grep -Eq "^$node PASSED" "$RUNNER_TEMP/renderer-python.log"
+          grep -Eq '=+ 1 passed in ' "$RUNNER_TEMP/renderer-python.log"
