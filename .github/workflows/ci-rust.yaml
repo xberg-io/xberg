@@ -1,59 +1,140 @@
-name: CI Rust
+name: Verify mixed OCR page numbers and hidden-layer tests
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed workflow and test tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  focused:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6208-6209-ocr-test-receipts'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE: 77f2e089e2a4cb9b400c8362f98b574024783372
+      PRODUCT: 838e1d5fda36f1f06729844f56c66111c08dcc5e
+      MIX: crates/xberg/tests/pdf_mixed_structure_4836.rs
+      NACA: crates/xberg/tests/pdf_all_pages_native_preservation_2768/acceptance_controls.rs
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_REQUIRE_TESSDATA: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require only the two exact test changes
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml "$NACA" "$MIX" | sort) \
+            <(git diff --name-only "$BASE" HEAD | sort)
+          idx="$RUNNER_TEMP/6208-6209.index"
+          GIT_INDEX_FILE="$idx" git read-tree HEAD
+          workflow=.github/workflows/ci-rust.yaml
+          blob=$(git rev-parse "$BASE:$workflow")
+          GIT_INDEX_FILE="$idx" git update-index --cacheinfo "100644,$blob,$workflow"
+          test "$(GIT_INDEX_FILE="$idx" git write-tree)" = "$PRODUCT"
+          for fixture in under over table; do
+            file="crates/xberg/tests/fixtures/ocr/mixed_structure_4836/$fixture.pdf"
+            cmp --silent "$file" <(git show "$BASE:$file")
+          done
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: pdf/regression_pages/nasa-naca-report-1135-p25.pdf
+
+      - name: Verify the exact public NASA fixture
+        run: |
+          set -euo pipefail
+          file=test_documents/pdf/regression_pages/nasa-naca-report-1135-p25.pdf
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          test "$(wc -c < "$file")" -eq 135006
+          printf '%s  %s\n' 1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0 "$file" |
+            sha256sum --check
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - uses: ./.github/actions/setup-onnx-runtime
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Prove the old failures and the exact staged replacements
+        run: |
+          set -euo pipefail
+          TESSDATA_PREFIX="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/test-tessdata")"
+          export TESSDATA_PREFIX
+          mixed=a_page_that_is_not_read_keeps_its_text_when_another_page_is_read
+          naca=acceptance_controls::naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read
+          footer=a_running_footer_stays_off_the_typed_pages_when_another_page_is_read
+          run_case() {
+            local phase=$1 suite=$2 selector=$3 want=$4
+            local log="$RUNNER_TEMP/proof-$phase.log" rc=0
+            cargo test --locked -p xberg --features full,bundle-tessdata-eng \
+              --test "$suite" -- --exact "$selector" --test-threads=1 > "$log" 2>&1 || rc=$?
+            if [[ "$rc" != "$want" ]]; then
+              grep -E '^error|^test .* \.\.\.|^test result:' "$log" | head -15 || true
+              printf 'phase=%s unexpected_exit=%s\n' "$phase" "$rc"
+              return 1
+            fi
+            test "$(grep -Fxc 'running 1 test' "$log")" = 1
+            if [[ "$want" == 0 ]]; then
+              test "$(grep -Fxc "test $selector ... ok" "$log")" = 1
+            else
+              test "$(grep -Fxc "test $selector ... FAILED" "$log")" = 1
+            fi
+            case "$phase" in
+              mixed-old) grep -Fq 'over the share, Markdown' "$log";;
+              naca-old) grep -Eq '^ *left: 1209$' "$log"; grep -Eq '^ *right: 1123$' "$log";;
+              naca-count) grep -Fqx '["84"]' "$log";;
+            esac
+            printf 'phase=%s selector=%s expected_exit=%s collected=1\n' "$phase" "$selector" "$want"
+          }
+          git show "$BASE:$MIX" > "$MIX"
+          git show "$BASE:$NACA" > "$NACA"
+          run_case mixed-old pdf_mixed_structure_4836 "$mixed" 101
+          run_case naca-old pdf_all_pages_native_preservation_2768 "$naca" 101
+          old='assert_eq!(native.content.split_whitespace().count(), 1123);'
+          test "$(grep -Fc "$old" "$NACA")" = 1
+          sed -i "s/$old/assert_eq!(native.content.split_whitespace().count(), 1209);/" "$NACA"
+          run_case naca-count pdf_all_pages_native_preservation_2768 "$naca" 101
+          git show "HEAD:$MIX" > "$MIX"
+          git show "HEAD:$NACA" > "$NACA"
+          run_case mixed-new pdf_mixed_structure_4836 "$mixed" 0
+          run_case mixed-footer pdf_mixed_structure_4836 "$footer" 0
+          run_case naca-new pdf_all_pages_native_preservation_2768 "$naca" 0
