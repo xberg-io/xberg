@@ -1,59 +1,177 @@
-name: CI Rust
+name: Focused PDF OCR budget runner receipt
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      product_head:
+        description: Signed merge of exact main and selector fix
+        required: true
+        type: string
+      proof_tree:
+        description: Exact tree of the signed workflow-only child
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  BASE: 67f48167ce3362da4926e742dd7288fb6c755517
+  CANDIDATE: 764caccae92426d92db53e78e1d5c01e3340e55b
+  PRODUCT_TREE: 3764b3cac525661d22432f823ac343280da1d085
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_BACKTRACE: short
+  RUST_MIN_STACK: "16777216"
+  OMP_THREAD_LIMIT: "1"
+  HF_HUB_OFFLINE: "1"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  budget-retry:
+    name: Execute the 18 PDF OCR budget cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact product and workflow-only child
+        env:
+          PRODUCT_HEAD: ${{ inputs.product_head }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          test "$GITHUB_REPOSITORY" = xberg-io/xberg
+          test "$GITHUB_REF" = refs/heads/proof/6215-budget-retry-67f
+          sha_pattern='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha_pattern && "$PROOF_TREE" =~ $sha_pattern ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git show -s --format=%P "$PRODUCT_HEAD")" = "$BASE $CANDIDATE"
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$PRODUCT_HEAD" HEAD)" = .github/workflows/ci-rust.yaml
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          runner=scripts/ci/rust/run-focused-pr-tests.sh
+          test "$(git hash-object "$runner")" = 97497a5e90c1d99f70fac938c019d4deb232bbdb
+          sha256sum --check <<'PINNED'
+          c1d51612ea92e34e7ac0bac621fad1615d14508e4864402839478a45e6001da8  fixtures/repros/tall-scan-strips/jpeg-tall.pdf
+          6c63ee7f951f24aa3a40ad6384e885047697d30fb68f798a5c5892e2c725111c  fixtures/repros/tall-scan-strips/expected.txt
+          15a1fc1facb50bffc8f41f0af8539f42108b08365dc3fdafeff6c73dd9b9f6b9  fixtures/repros/label-scan-over-image-budget/label-scan.pdf
+          4ac4e331d6a005e234dcea91ade7079eb1b6009c066710bbdb64d84c4dbda908  fixtures/repros/label-scan-over-image-budget/label-scan-two-pages.pdf
+          9988818083f07da3d5c9d2fce68424209003c18ea71ae371226f1386aeb15adc  fixtures/repros/label-scan-over-image-budget/label-scan-progressive.pdf
+          a9044adc24ede669a408509ffc262a49d34d6ef28e526b02837a26da1c0b1500  fixtures/repros/label-scan-over-image-budget/label-scan-mixed-progressive.pdf
+          PINNED
+          printf 'proof6215 product=%s tree=%s fixtures=6\n' "$PRODUCT_HEAD" "$PRODUCT_TREE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+          cache: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Stage the English model used by the pdf-ocr runner
+        run: |
+          tessdata="$RUNNER_TEMP/xberg-focused-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Run the product runner's budget function in its normal pdf-ocr profile
+        run: |
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/proof6215.XXXXXX")"
+          driver="$(mktemp "$GITHUB_WORKSPACE/scripts/ci/rust/.proof6215.XXXXXX")"
+          trap 'rm -f -- "$driver"; rm -rf -- "$dir"' EXIT
+          python3 - "$driver" <<'PY'
+          from pathlib import Path
+          import sys
+
+          runner = Path("scripts/ci/rust/run-focused-pr-tests.sh").read_bytes()
+          dispatch = b'case "$suite" in\npdf-ocr)\n  expected=144\n'
+          assert runner.count(dispatch) == 1, "the original suite dispatcher is ambiguous"
+          declarations, _ = runner.split(dispatch, 1)
+          assert declarations.count(b'run_budget_retry_cases() {\n') == 1
+          assert declarations.count(b'run_exact() {\n') == 1
+          Path(sys.argv[1]).write_bytes(declarations + br"""
+          expected=17
+          run_budget_retry_cases
+          printf 'proof6215 function=run_budget_retry_cases suite=%s features=%s passed=%s expected=%s\n' "$suite" "$features" "$passed" "$expected"
+          test "$suite" = pdf-ocr
+          test "$features" = pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types
+          test "$expected" -eq 18
+          test "$passed" -eq 18
+          """)
+          PY
+          bash -n "$driver"
+          status=0
+          bash "$driver" pdf-ocr > "$dir/runner.log" 2>&1 || status=$?
+          python3 - "$dir/runner.log" "$status" <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          import re
+          import sys
+
+          log = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          status = int(sys.argv[2])
+          module = "extractors::pdf::ocr::pipeline::direct_rgb_budget_recovery::tests::"
+          tall = ["tall_gray_jpeg_recovers_every_source_word_after_render_budget_refusal"]
+          unit = [
+              "only_a_typed_source_budget_failure_is_eligible_for_the_direct_rgb_retry",
+              "retry_admission_rejects_each_nondefault_request",
+              "retry_admission_requires_the_registered_builtin_tesseract",
+              "rgb_certificate_rejects_a_source_one_byte_over_the_limit",
+              "rgb_certificate_requires_matching_encoded_and_placed_dimensions",
+              "rgb_certificate_accepts_both_pages_at_the_original_render_budget",
+              "an_uncertified_second_page_disqualifies_the_document_retry",
+              "rgb_certificate_rejects_a_stored_gray_jpeg",
+              "rgb_certificate_rejects_a_second_painted_image",
+              "two_image_reads_do_not_report_one_page_segmentation_mode",
+              "a_budget_failure_without_original_pdf_bytes_is_not_recovered",
+          ]
+          integration = [
+              "automatic_direct_rgb_budget_retry_retains_text_without_xobject_recovery",
+              "explicitly_forced_minimal_direct_ocr_keeps_its_budget_refusal",
+              "layout_request_keeps_the_original_rgb_render_budget_refusal",
+              "minimal_direct_retry_does_not_omit_visible_paint_beside_the_rgb_scan",
+              "direct_rgb_budget_retry_retains_the_producing_tesseract_segmentation_mode",
+              "mixed_pipeline_retry_records_segmentation_mode_without_xobject_recovery",
+          ]
+          wanted = tall + [module + case for case in unit] + integration
+          assert len(tall) == 1 and len(unit) == 11 and len(integration) == 6 and len(set(wanted)) == 18
+          lines = Counter(log)
+          listed = sum(lines[f"{case}: test"] == 1 for case in wanted)
+          executed = sum(lines[f"test {case} ... ok"] == 1 for case in wanted)
+          summaries = sum(line.startswith("test result: ok. 1 passed; 0 failed; 0 ignored;") for line in log)
+          one_test = lines["running 1 test"]
+          receipt = ("proof6215 function=run_budget_retry_cases suite=pdf-ocr "
+                     "features=pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types passed=18 expected=18")
+          compiler_codes = sorted(set(re.findall(r"(?m)^error\[(E[0-9]{4})\]", "\n".join(log))))
+          for case in wanted:
+              print(f"proof6215 selector={case} listed={lines[f'{case}: test']}"
+                    f" executed={lines[f'test {case} ... ok']}")
+          print(f"proof6215 runner_exit={status} listed={listed} executed={executed} running={one_test}"
+                f" single_pass_summaries={summaries} compiler_codes={','.join(compiler_codes) or 'none'}")
+          assert status == 0 and listed == executed == summaries == one_test == 18 and lines[receipt] == 1
+          print("proof6215 qualified=18 tall=1 unit=11 integration=6")
+          PY
+          rm -f -- "$driver"
+          test -z "$(git status --porcelain --untracked-files=normal)"
