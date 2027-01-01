@@ -3930,6 +3930,11 @@ public class BibtexMetadata: BibtexMetadataRefMut {
         }
     }
 }
+extension BibtexMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ entry_count: UInt, _ citation_keys: RustVec<GenericIntoRustString>, _ authors: RustVec<GenericIntoRustString>, _ year_range: Optional<YearRange>, _ entry_types: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$BibtexMetadata$new(entry_count, { let val = citation_keys; val.isOwned = false; return val.ptr }(), { let val = authors; val.isOwned = false; return val.ptr }(), { if let val = year_range { val.isOwned = false; return val.ptr } else { return nil } }(), { let rustString = entry_types.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+    }
+}
 public class BibtexMetadataRefMut: BibtexMetadataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -6335,6 +6340,11 @@ public class ConversionOptions: ConversionOptionsRefMut {
         }
     }
 }
+extension ConversionOptions {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ heading_style: HeadingStyle, _ list_indent_type: ListIndentType, _ list_indent_width: UInt, _ bullets: GenericIntoRustString, _ strong_em_symbol: GenericIntoRustString, _ escape_asterisks: Bool, _ escape_underscores: Bool, _ escape_misc: Bool, _ escape_ascii: Bool, _ code_language: GenericIntoRustString, _ autolinks: Bool, _ expand_abbreviations: Bool, _ include_blockquote_citations: Bool, _ default_title: Bool, _ br_in_tables: Bool, _ compact_tables: Bool, _ highlight_style: HighlightStyle, _ extract_metadata: Bool, _ whitespace_mode: WhitespaceMode, _ strip_newlines: Bool, _ wrap: Bool, _ wrap_width: UInt, _ convert_as_inline: Bool, _ sub_symbol: GenericIntoRustString, _ sup_symbol: GenericIntoRustString, _ newline_style: NewlineStyle, _ code_block_style: CodeBlockStyle, _ keep_inline_images_in: RustVec<GenericIntoRustString>, _ preprocessing: PreprocessingOptions, _ encoding: GenericIntoRustString, _ debug: Bool, _ strip_tags: RustVec<GenericIntoRustString>, _ preserve_tags: RustVec<GenericIntoRustString>, _ skip_images: Bool, _ inline_data_media: InlineDataMedia, _ hidden_content: HiddenContent, _ url_escape_style: UrlEscapeStyle, _ link_style: LinkStyle, _ output_format: HtmlToMarkdownRsOutputFormat, _ include_document_structure: Bool, _ extract_images: Bool, _ max_image_size: UInt64, _ max_input_size: Optional<UInt64>, _ capture_svg: Bool, _ infer_dimensions: Bool, _ max_depth: Optional<UInt>, _ exclude_selectors: RustVec<GenericIntoRustString>, _ data_as_elements: GenericIntoRustString, _ tier_strategy: TierStrategy, _ base_url: Optional<GenericIntoRustString>, _ underline_symbol: GenericIntoRustString, _ preserve_links_in_pre: Bool) {
+        self.init(ptr: __swift_bridge__$ConversionOptions$new({heading_style.isOwned = false; return heading_style.ptr;}(), {list_indent_type.isOwned = false; return list_indent_type.ptr;}(), list_indent_width, { let rustString = bullets.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = strong_em_symbol.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), escape_asterisks, escape_underscores, escape_misc, escape_ascii, { let rustString = code_language.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), autolinks, expand_abbreviations, include_blockquote_citations, default_title, br_in_tables, compact_tables, {highlight_style.isOwned = false; return highlight_style.ptr;}(), extract_metadata, {whitespace_mode.isOwned = false; return whitespace_mode.ptr;}(), strip_newlines, wrap, wrap_width, convert_as_inline, { let rustString = sub_symbol.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = sup_symbol.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), {newline_style.isOwned = false; return newline_style.ptr;}(), {code_block_style.isOwned = false; return code_block_style.ptr;}(), { let val = keep_inline_images_in; val.isOwned = false; return val.ptr }(), {preprocessing.isOwned = false; return preprocessing.ptr;}(), { let rustString = encoding.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), debug, { let val = strip_tags; val.isOwned = false; return val.ptr }(), { let val = preserve_tags; val.isOwned = false; return val.ptr }(), skip_images, {inline_data_media.isOwned = false; return inline_data_media.ptr;}(), {hidden_content.isOwned = false; return hidden_content.ptr;}(), {url_escape_style.isOwned = false; return url_escape_style.ptr;}(), {link_style.isOwned = false; return link_style.ptr;}(), {output_format.isOwned = false; return output_format.ptr;}(), include_document_structure, extract_images, max_image_size, max_input_size.intoFfiRepr(), capture_svg, infer_dimensions, max_depth.intoFfiRepr(), { let val = exclude_selectors; val.isOwned = false; return val.ptr }(), { let rustString = data_as_elements.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), {tier_strategy.isOwned = false; return tier_strategy.ptr;}(), { if let rustString = optionalStringIntoRustString(base_url) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = underline_symbol.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), preserve_links_in_pre))
+    }
+}
 public class ConversionOptionsRefMut: ConversionOptionsRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -6760,6 +6770,20 @@ public class CrawlConfig: CrawlConfigRefMut {
         }
     }
 }
+extension CrawlConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ max_depth: Optional<UInt>, _ max_pages: Optional<UInt>, _ max_links_per_page: Optional<UInt>, _ max_concurrent: Optional<UInt>, _ crawl_strategy: CrawlStrategyKind, _ content_filter: Optional<ContentFilterKind>, _ bm25_query: Optional<GenericIntoRustString>, _ bm25_threshold: Optional<Double>, _ respect_robots_txt: Bool, _ soft_http_errors: Bool, _ user_agent: Optional<GenericIntoRustString>, _ stay_on_domain: Bool, _ allow_subdomains: Bool, _ include_paths: RustVec<GenericIntoRustString>, _ exclude_paths: RustVec<GenericIntoRustString>, _ path_patterns_match_query: Bool, _ path_patterns_match_url: Bool, _ dedup_include_query: Bool, _ strip_tracking_params: Bool, _ tracking_params: RustVec<GenericIntoRustString>, _ custom_headers: GenericIntoRustString, _ request_timeout: UInt64, _ rate_limit_ms: Optional<UInt64>, _ max_redirects: UInt, _ retry_count: UInt, _ retry_codes: RustVec<UInt16>, _ retry_initial_delay_ms: UInt64, _ retry_max_delay_ms: UInt64, _ rate_limit_jitter_ratio: Double, _ cookies_enabled: Bool, _ auth: Optional<AuthConfig>, _ max_body_size: Optional<UInt>, _ remove_tags: RustVec<GenericIntoRustString>, _ content: ContentConfig, _ map_limit: Optional<UInt>, _ map_search: Optional<GenericIntoRustString>, _ download_assets: Bool, _ asset_types: RustVec<AssetCategory>, _ max_asset_size: Optional<UInt>, _ browser: BrowserConfig, _ proxy: Optional<ProxyConfig>, _ user_agents: RustVec<GenericIntoRustString>, _ capture_screenshot: Bool, _ follow_document_urls: Bool, _ document_url_depth: Optional<UInt32>, _ download_documents: Bool, _ document_max_size: Optional<UInt>, _ document_mime_types: RustVec<GenericIntoRustString>, _ document_output_dir: Optional<GenericIntoRustString>, _ document_content_encoding: Optional<DocumentContentEncoding>, _ warc_output: Optional<GenericIntoRustString>, _ browser_profile: Optional<GenericIntoRustString>, _ save_browser_profile: Bool, _ ssrf: SsrfPolicy, _ ssrf_deny_private_explicit: Optional<Bool>) {
+        self.init(ptr: __swift_bridge__$CrawlConfig$new(max_depth.intoFfiRepr(), max_pages.intoFfiRepr(), max_links_per_page.intoFfiRepr(), max_concurrent.intoFfiRepr(), {crawl_strategy.isOwned = false; return crawl_strategy.ptr;}(), { if let val = content_filter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(bm25_query) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), bm25_threshold.intoFfiRepr(), respect_robots_txt, soft_http_errors, { if let rustString = optionalStringIntoRustString(user_agent) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), stay_on_domain, allow_subdomains, { let val = include_paths; val.isOwned = false; return val.ptr }(), { let val = exclude_paths; val.isOwned = false; return val.ptr }(), path_patterns_match_query, path_patterns_match_url, dedup_include_query, strip_tracking_params, { let val = tracking_params; val.isOwned = false; return val.ptr }(), { let rustString = custom_headers.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), request_timeout, rate_limit_ms.intoFfiRepr(), max_redirects, retry_count, { let val = retry_codes; val.isOwned = false; return val.ptr }(), retry_initial_delay_ms, retry_max_delay_ms, rate_limit_jitter_ratio, cookies_enabled, { if let val = auth { val.isOwned = false; return val.ptr } else { return nil } }(), max_body_size.intoFfiRepr(), { let val = remove_tags; val.isOwned = false; return val.ptr }(), {content.isOwned = false; return content.ptr;}(), map_limit.intoFfiRepr(), { if let rustString = optionalStringIntoRustString(map_search) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), download_assets, { let val = asset_types; val.isOwned = false; return val.ptr }(), max_asset_size.intoFfiRepr(), {browser.isOwned = false; return browser.ptr;}(), { if let val = proxy { val.isOwned = false; return val.ptr } else { return nil } }(), { let val = user_agents; val.isOwned = false; return val.ptr }(), capture_screenshot, follow_document_urls, document_url_depth.intoFfiRepr(), download_documents, document_max_size.intoFfiRepr(), { let val = document_mime_types; val.isOwned = false; return val.ptr }(), { if let rustString = optionalStringIntoRustString(document_output_dir) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = document_content_encoding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(warc_output) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(browser_profile) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), save_browser_profile, {ssrf.isOwned = false; return ssrf.ptr;}(), ssrf_deny_private_explicit.intoFfiRepr()))
+    }
+}
+extension CrawlConfig {
+    class public func new_with_fields<GenericIntoRustString: IntoRustString>(_ max_depth: Optional<UInt>, _ max_pages: Optional<UInt>, _ max_links_per_page: Optional<UInt>, _ max_concurrent: Optional<UInt>, _ crawl_strategy: CrawlStrategyKind, _ content_filter: Optional<ContentFilterKind>, _ bm25_query: Optional<GenericIntoRustString>, _ bm25_threshold: Optional<Double>, _ respect_robots_txt: Bool, _ soft_http_errors: Bool, _ user_agent: Optional<GenericIntoRustString>, _ stay_on_domain: Bool, _ allow_subdomains: Bool, _ include_paths: RustVec<GenericIntoRustString>, _ exclude_paths: RustVec<GenericIntoRustString>, _ path_patterns_match_query: Bool, _ path_patterns_match_url: Bool, _ dedup_include_query: Bool, _ strip_tracking_params: Bool, _ tracking_params: RustVec<GenericIntoRustString>, _ custom_headers: GenericIntoRustString, _ request_timeout: UInt64, _ rate_limit_ms: Optional<UInt64>, _ max_redirects: UInt, _ retry_count: UInt, _ retry_codes: RustVec<UInt16>, _ retry_initial_delay_ms: UInt64, _ retry_max_delay_ms: UInt64, _ rate_limit_jitter_ratio: Double, _ cookies_enabled: Bool, _ auth: Optional<AuthConfig>, _ max_body_size: Optional<UInt>, _ remove_tags: RustVec<GenericIntoRustString>, _ content: ContentConfig, _ map_limit: Optional<UInt>, _ map_search: Optional<GenericIntoRustString>, _ download_assets: Bool, _ asset_types: RustVec<AssetCategory>, _ max_asset_size: Optional<UInt>, _ browser: BrowserConfig, _ proxy: Optional<ProxyConfig>, _ user_agents: RustVec<GenericIntoRustString>, _ capture_screenshot: Bool, _ follow_document_urls: Bool, _ document_url_depth: Optional<UInt32>, _ download_documents: Bool, _ document_max_size: Optional<UInt>, _ document_mime_types: RustVec<GenericIntoRustString>, _ document_output_dir: Optional<GenericIntoRustString>, _ document_content_encoding: Optional<DocumentContentEncoding>, _ warc_output: Optional<GenericIntoRustString>, _ browser_profile: Optional<GenericIntoRustString>, _ save_browser_profile: Bool, _ ssrf: SsrfPolicy, _ ssrf_deny_private_explicit: Optional<Bool>, _ danger_accept_invalid_certs: Bool) -> CrawlConfig {
+        CrawlConfig(ptr: __swift_bridge__$CrawlConfig$new_with_fields(max_depth.intoFfiRepr(), max_pages.intoFfiRepr(), max_links_per_page.intoFfiRepr(), max_concurrent.intoFfiRepr(), {crawl_strategy.isOwned = false; return crawl_strategy.ptr;}(), { if let val = content_filter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(bm25_query) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), bm25_threshold.intoFfiRepr(), respect_robots_txt, soft_http_errors, { if let rustString = optionalStringIntoRustString(user_agent) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), stay_on_domain, allow_subdomains, { let val = include_paths; val.isOwned = false; return val.ptr }(), { let val = exclude_paths; val.isOwned = false; return val.ptr }(), path_patterns_match_query, path_patterns_match_url, dedup_include_query, strip_tracking_params, { let val = tracking_params; val.isOwned = false; return val.ptr }(), { let rustString = custom_headers.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), request_timeout, rate_limit_ms.intoFfiRepr(), max_redirects, retry_count, { let val = retry_codes; val.isOwned = false; return val.ptr }(), retry_initial_delay_ms, retry_max_delay_ms, rate_limit_jitter_ratio, cookies_enabled, { if let val = auth { val.isOwned = false; return val.ptr } else { return nil } }(), max_body_size.intoFfiRepr(), { let val = remove_tags; val.isOwned = false; return val.ptr }(), {content.isOwned = false; return content.ptr;}(), map_limit.intoFfiRepr(), { if let rustString = optionalStringIntoRustString(map_search) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), download_assets, { let val = asset_types; val.isOwned = false; return val.ptr }(), max_asset_size.intoFfiRepr(), {browser.isOwned = false; return browser.ptr;}(), { if let val = proxy { val.isOwned = false; return val.ptr } else { return nil } }(), { let val = user_agents; val.isOwned = false; return val.ptr }(), capture_screenshot, follow_document_urls, document_url_depth.intoFfiRepr(), download_documents, document_max_size.intoFfiRepr(), { let val = document_mime_types; val.isOwned = false; return val.ptr }(), { if let rustString = optionalStringIntoRustString(document_output_dir) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = document_content_encoding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(warc_output) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(browser_profile) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), save_browser_profile, {ssrf.isOwned = false; return ssrf.ptr;}(), ssrf_deny_private_explicit.intoFfiRepr(), danger_accept_invalid_certs))
+    }
+
+    class public func new_with_fields<GenericIntoRustString: IntoRustString>(_ max_depth: Optional<UInt>, _ max_pages: Optional<UInt>, _ max_links_per_page: Optional<UInt>, _ max_concurrent: Optional<UInt>, _ crawl_strategy: CrawlStrategyKind, _ content_filter: Optional<ContentFilterKind>, _ bm25_query: Optional<GenericIntoRustString>, _ bm25_threshold: Optional<Double>, _ respect_robots_txt: Bool, _ soft_http_errors: Bool, _ user_agent: Optional<GenericIntoRustString>, _ stay_on_domain: Bool, _ allow_subdomains: Bool, _ include_paths: RustVec<GenericIntoRustString>, _ exclude_paths: RustVec<GenericIntoRustString>, _ path_patterns_match_query: Bool, _ path_patterns_match_url: Bool, _ dedup_include_query: Bool, _ strip_tracking_params: Bool, _ tracking_params: RustVec<GenericIntoRustString>, _ custom_headers: GenericIntoRustString, _ request_timeout: UInt64, _ rate_limit_ms: Optional<UInt64>, _ max_redirects: UInt, _ retry_count: UInt, _ retry_codes: RustVec<UInt16>, _ retry_initial_delay_ms: UInt64, _ retry_max_delay_ms: UInt64, _ rate_limit_jitter_ratio: Double, _ cookies_enabled: Bool, _ auth: Optional<AuthConfig>, _ max_body_size: Optional<UInt>, _ remove_tags: RustVec<GenericIntoRustString>, _ content: ContentConfig, _ map_limit: Optional<UInt>, _ map_search: Optional<GenericIntoRustString>, _ download_assets: Bool, _ asset_types: RustVec<AssetCategory>, _ max_asset_size: Optional<UInt>, _ browser: BrowserConfig, _ proxy: Optional<ProxyConfig>, _ user_agents: RustVec<GenericIntoRustString>, _ capture_screenshot: Bool, _ follow_document_urls: Bool, _ document_url_depth: Optional<UInt32>, _ download_documents: Bool, _ document_max_size: Optional<UInt>, _ document_mime_types: RustVec<GenericIntoRustString>, _ document_output_dir: Optional<GenericIntoRustString>, _ document_content_encoding: Optional<DocumentContentEncoding>, _ warc_output: Optional<GenericIntoRustString>, _ browser_profile: Optional<GenericIntoRustString>, _ save_browser_profile: Bool, _ ssrf: SsrfPolicy, _ ssrf_deny_private_explicit: Optional<Bool>, _ danger_accept_invalid_certs: Bool, _ subdomain_header_allowlist: RustVec<GenericIntoRustString>) -> CrawlConfig {
+        CrawlConfig(ptr: __swift_bridge__$CrawlConfig$__alef_constructor_history_1(max_depth.intoFfiRepr(), max_pages.intoFfiRepr(), max_links_per_page.intoFfiRepr(), max_concurrent.intoFfiRepr(), {crawl_strategy.isOwned = false; return crawl_strategy.ptr;}(), { if let val = content_filter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(bm25_query) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), bm25_threshold.intoFfiRepr(), respect_robots_txt, soft_http_errors, { if let rustString = optionalStringIntoRustString(user_agent) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), stay_on_domain, allow_subdomains, { let val = include_paths; val.isOwned = false; return val.ptr }(), { let val = exclude_paths; val.isOwned = false; return val.ptr }(), path_patterns_match_query, path_patterns_match_url, dedup_include_query, strip_tracking_params, { let val = tracking_params; val.isOwned = false; return val.ptr }(), { let rustString = custom_headers.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), request_timeout, rate_limit_ms.intoFfiRepr(), max_redirects, retry_count, { let val = retry_codes; val.isOwned = false; return val.ptr }(), retry_initial_delay_ms, retry_max_delay_ms, rate_limit_jitter_ratio, cookies_enabled, { if let val = auth { val.isOwned = false; return val.ptr } else { return nil } }(), max_body_size.intoFfiRepr(), { let val = remove_tags; val.isOwned = false; return val.ptr }(), {content.isOwned = false; return content.ptr;}(), map_limit.intoFfiRepr(), { if let rustString = optionalStringIntoRustString(map_search) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), download_assets, { let val = asset_types; val.isOwned = false; return val.ptr }(), max_asset_size.intoFfiRepr(), {browser.isOwned = false; return browser.ptr;}(), { if let val = proxy { val.isOwned = false; return val.ptr } else { return nil } }(), { let val = user_agents; val.isOwned = false; return val.ptr }(), capture_screenshot, follow_document_urls, document_url_depth.intoFfiRepr(), download_documents, document_max_size.intoFfiRepr(), { let val = document_mime_types; val.isOwned = false; return val.ptr }(), { if let rustString = optionalStringIntoRustString(document_output_dir) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = document_content_encoding { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(warc_output) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(browser_profile) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), save_browser_profile, {ssrf.isOwned = false; return ssrf.ptr;}(), ssrf_deny_private_explicit.intoFfiRepr(), danger_accept_invalid_certs, { let val = subdomain_header_allowlist; val.isOwned = false; return val.ptr }()))
+    }
+}
 public class CrawlConfigRefMut: CrawlConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -7151,6 +7175,11 @@ public class CsvMetadata: CsvMetadataRefMut {
         if isOwned {
             __swift_bridge__$CsvMetadata$_free(ptr)
         }
+    }
+}
+extension CsvMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ row_count: UInt32, _ column_count: UInt32, _ delimiter: Optional<GenericIntoRustString>, _ has_header: Bool, _ column_types: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$CsvMetadata$new(row_count, column_count, { if let rustString = optionalStringIntoRustString(delimiter) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), has_header, { let rustString = column_types.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 }
 public class CsvMetadataRefMut: CsvMetadataRef {
@@ -8892,6 +8921,11 @@ public class DocxMetadata: DocxMetadataRefMut {
         }
     }
 }
+extension DocxMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ core_properties: Optional<CoreProperties>, _ app_properties: Optional<DocxAppProperties>, _ custom_properties: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$DocxMetadata$new({ if let val = core_properties { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = app_properties { val.isOwned = false; return val.ptr } else { return nil } }(), { let rustString = custom_properties.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+    }
+}
 public class DocxMetadataRefMut: DocxMetadataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -9053,6 +9087,11 @@ public class DxfMetadata: DxfMetadataRefMut {
         if isOwned {
             __swift_bridge__$DxfMetadata$_free(ptr)
         }
+    }
+}
+extension DxfMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ version: Optional<GenericIntoRustString>, _ code_page: Optional<GenericIntoRustString>, _ units: Optional<Int32>, _ bounds: GenericIntoRustString, _ entity_count: UInt64, _ entity_types: GenericIntoRustString, _ layers: GenericIntoRustString, _ block_references: GenericIntoRustString, _ text_entity_count: UInt64) {
+        self.init(ptr: __swift_bridge__$DxfMetadata$new({ if let rustString = optionalStringIntoRustString(version) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(code_page) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), units.intoFfiRepr(), { let rustString = bounds.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), entity_count, { let rustString = entity_types.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = layers.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = block_references.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), text_entity_count))
     }
 }
 public class DxfMetadataRefMut: DxfMetadataRef {
@@ -10360,6 +10399,11 @@ public class ExcelMetadata: ExcelMetadataRefMut {
         }
     }
 }
+extension ExcelMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ sheet_count: Optional<UInt32>, _ sheet_names: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$ExcelMetadata$new(sheet_count.intoFfiRepr(), { let rustString = sheet_names.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+    }
+}
 public class ExcelMetadataRefMut: ExcelMetadataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -11006,6 +11050,10 @@ extension ExtractedDocumentRef {
 
     public func outputFormatDowngraded() -> Bool {
         __swift_bridge__$ExtractedDocument$output_format_downgraded(ptr)
+    }
+
+    public func __alef_json_images() throws -> RustString {
+        try { let val = __swift_bridge__$ExtractedDocument$__alef_json_images(ptr); if val.is_ok { return RustString(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
     }
 }
 extension ExtractedDocument: Vectorizable {
@@ -13021,6 +13069,11 @@ public class GeoJsonMetadata: GeoJsonMetadataRefMut {
         }
     }
 }
+extension GeoJsonMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ document_type: GenericIntoRustString, _ name: Optional<GenericIntoRustString>, _ name_truncated: Bool, _ feature_count: UInt64, _ geometry_count: UInt64, _ null_geometry_count: UInt64, _ invalid_geometry_count: UInt64, _ invalid_feature_count: UInt64, _ geometry_types: GeoJsonGeometryTypes, _ property_count: UInt64, _ property_keys: RustVec<GenericIntoRustString>, _ property_keys_truncated: Bool, _ position_count: UInt64, _ malformed_position_array_count: UInt64, _ empty_coordinate_array_count: UInt64, _ bounds: GenericIntoRustString, _ discarded_categories: RustVec<GenericIntoRustString>) {
+        self.init(ptr: __swift_bridge__$GeoJsonMetadata$new({ let rustString = document_type.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let rustString = optionalStringIntoRustString(name) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), name_truncated, feature_count, geometry_count, null_geometry_count, invalid_geometry_count, invalid_feature_count, {geometry_types.isOwned = false; return geometry_types.ptr;}(), property_count, { let val = property_keys; val.isOwned = false; return val.ptr }(), property_keys_truncated, position_count, malformed_position_array_count, empty_coordinate_array_count, { let rustString = bounds.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let val = discarded_categories; val.isOwned = false; return val.ptr }()))
+    }
+}
 public class GeoJsonMetadataRefMut: GeoJsonMetadataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -13262,6 +13315,11 @@ public class GeoTiffMetadata: GeoTiffMetadataRefMut {
         }
     }
 }
+extension GeoTiffMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ model_type: Optional<GenericIntoRustString>, _ raster_type: Optional<GenericIntoRustString>, _ crs_epsg: Optional<UInt32>, _ projected_crs_epsg: Optional<UInt32>, _ geographic_crs_epsg: Optional<UInt32>, _ vertical_crs_epsg: Optional<UInt32>, _ citation: Optional<GenericIntoRustString>, _ pixel_scale: GenericIntoRustString, _ tiepoint_count: Optional<UInt64>, _ tiepoints: GenericIntoRustString, _ transformation: GenericIntoRustString, _ bounds: Optional<GeoTiffBounds>) {
+        self.init(ptr: __swift_bridge__$GeoTiffMetadata$new({ if let rustString = optionalStringIntoRustString(model_type) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(raster_type) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), crs_epsg.intoFfiRepr(), projected_crs_epsg.intoFfiRepr(), geographic_crs_epsg.intoFfiRepr(), vertical_crs_epsg.intoFfiRepr(), { if let rustString = optionalStringIntoRustString(citation) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = pixel_scale.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), tiepoint_count.intoFfiRepr(), { let rustString = tiepoints.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = transformation.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let val = bounds { val.isOwned = false; return val.ptr } else { return nil } }()))
+    }
+}
 public class GeoTiffMetadataRefMut: GeoTiffMetadataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -13487,6 +13545,11 @@ public class GmlMetadata: GmlMetadataRefMut {
         }
     }
 }
+extension GmlMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ root_element: GenericIntoRustString, _ reference_systems: RustVec<GenericIntoRustString>, _ envelope_reference_system: Optional<GenericIntoRustString>, _ bounds: GenericIntoRustString, _ feature_count: UInt64, _ feature_types: GenericIntoRustString, _ geometry_types: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$GmlMetadata$new({ let rustString = root_element.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let val = reference_systems; val.isOwned = false; return val.ptr }(), { if let rustString = optionalStringIntoRustString(envelope_reference_system) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = bounds.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), feature_count, { let rustString = feature_types.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = geometry_types.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+    }
+}
 public class GmlMetadataRefMut: GmlMetadataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -13589,6 +13652,11 @@ public class GpxMetadata: GpxMetadataRefMut {
         if isOwned {
             __swift_bridge__$GpxMetadata$_free(ptr)
         }
+    }
+}
+extension GpxMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ version: Optional<GenericIntoRustString>, _ creator: Optional<GenericIntoRustString>, _ waypoint_count: UInt64, _ route_count: UInt64, _ track_count: UInt64, _ track_segment_count: UInt64, _ position_count: UInt64, _ invalid_point_count: UInt64, _ bounds: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$GpxMetadata$new({ if let rustString = optionalStringIntoRustString(version) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(creator) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), waypoint_count, route_count, track_count, track_segment_count, position_count, invalid_point_count, { let rustString = bounds.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 }
 public class GpxMetadataRefMut: GpxMetadataRef {
@@ -14357,6 +14425,11 @@ public class HtmlMetadata: HtmlMetadataRefMut {
         }
     }
 }
+extension HtmlMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ title: Optional<GenericIntoRustString>, _ description: Optional<GenericIntoRustString>, _ keywords: RustVec<GenericIntoRustString>, _ author: Optional<GenericIntoRustString>, _ canonical_url: Optional<GenericIntoRustString>, _ base_href: Optional<GenericIntoRustString>, _ language: Optional<GenericIntoRustString>, _ text_direction: Optional<TextDirection>, _ open_graph: GenericIntoRustString, _ twitter_card: GenericIntoRustString, _ meta_tags: GenericIntoRustString, _ headers: RustVec<HeaderMetadata>, _ links: RustVec<LinkMetadata>, _ images: RustVec<ImageMetadataType>, _ structured_data: RustVec<StructuredData>) {
+        self.init(ptr: __swift_bridge__$HtmlMetadata$new({ if let rustString = optionalStringIntoRustString(title) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(description) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let val = keywords; val.isOwned = false; return val.ptr }(), { if let rustString = optionalStringIntoRustString(author) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(canonical_url) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(base_href) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(language) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = text_direction { val.isOwned = false; return val.ptr } else { return nil } }(), { let rustString = open_graph.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = twitter_card.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = meta_tags.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let val = headers; val.isOwned = false; return val.ptr }(), { let val = links; val.isOwned = false; return val.ptr }(), { let val = images; val.isOwned = false; return val.ptr }(), { let val = structured_data; val.isOwned = false; return val.ptr }()))
+    }
+}
 public class HtmlMetadataRefMut: HtmlMetadataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -14594,6 +14667,11 @@ public class IfcMetadata: IfcMetadataRefMut {
         }
     }
 }
+extension IfcMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ schemas: RustVec<GenericIntoRustString>, _ entity_count: UInt64, _ entity_types: GenericIntoRustString, _ units: RustVec<GenericIntoRustString>, _ spatial_element_count: UInt64, _ element_count: UInt64, _ property_count: UInt64, _ product_count: UInt64, _ assembly_count: UInt64) {
+        self.init(ptr: __swift_bridge__$IfcMetadata$new({ let val = schemas; val.isOwned = false; return val.ptr }(), entity_count, { let rustString = entity_types.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let val = units; val.isOwned = false; return val.ptr }(), spatial_element_count, element_count, property_count, product_count, assembly_count))
+    }
+}
 public class IfcMetadataRefMut: IfcMetadataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -14704,6 +14782,11 @@ public class IgesMetadata: IgesMetadataRefMut {
         if isOwned {
             __swift_bridge__$IgesMetadata$_free(ptr)
         }
+    }
+}
+extension IgesMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ product: Optional<GenericIntoRustString>, _ file_name: Optional<GenericIntoRustString>, _ system: Optional<GenericIntoRustString>, _ units: Optional<GenericIntoRustString>, _ units_name: Optional<GenericIntoRustString>, _ author: Optional<GenericIntoRustString>, _ organization: Optional<GenericIntoRustString>, _ entity_count: UInt64, _ entity_types: GenericIntoRustString, _ text_entity_count: UInt64) {
+        self.init(ptr: __swift_bridge__$IgesMetadata$new({ if let rustString = optionalStringIntoRustString(product) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(file_name) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(system) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(units) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(units_name) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(author) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(organization) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), entity_count, { let rustString = entity_types.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), text_entity_count))
     }
 }
 public class IgesMetadataRefMut: IgesMetadataRef {
@@ -15250,6 +15333,11 @@ public class ImageMetadata: ImageMetadataRefMut {
         }
     }
 }
+extension ImageMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ width: UInt32, _ height: UInt32, _ format: GenericIntoRustString, _ exif: GenericIntoRustString, _ georeferencing: Optional<GeoTiffMetadata>) {
+        self.init(ptr: __swift_bridge__$ImageMetadata$new(width, height, { let rustString = format.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = exif.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let val = georeferencing { val.isOwned = false; return val.ptr } else { return nil } }()))
+    }
+}
 public class ImageMetadataRefMut: ImageMetadataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -15681,6 +15769,11 @@ public class JatsMetadata: JatsMetadataRefMut {
         if isOwned {
             __swift_bridge__$JatsMetadata$_free(ptr)
         }
+    }
+}
+extension JatsMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ copyright: Optional<GenericIntoRustString>, _ license: Optional<GenericIntoRustString>, _ history_dates: GenericIntoRustString, _ contributor_roles: RustVec<ContributorRole>) {
+        self.init(ptr: __swift_bridge__$JatsMetadata$new({ if let rustString = optionalStringIntoRustString(copyright) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(license) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = history_dates.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let val = contributor_roles; val.isOwned = false; return val.ptr }()))
     }
 }
 public class JatsMetadataRefMut: JatsMetadataRef {
@@ -16991,6 +17084,11 @@ public class LlmBudgetConfig: LlmBudgetConfigRefMut {
         }
     }
 }
+extension LlmBudgetConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ global_limit: Optional<Double>, _ model_limits: GenericIntoRustString, _ enforcement: Optional<GenericIntoRustString>) {
+        self.init(ptr: __swift_bridge__$LlmBudgetConfig$new(global_limit.intoFfiRepr(), { let rustString = model_limits.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let rustString = optionalStringIntoRustString(enforcement) { rustString.isOwned = false; return rustString.ptr } else { return nil } }()))
+    }
+}
 public class LlmBudgetConfigRefMut: LlmBudgetConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -17077,6 +17175,11 @@ public class LlmCacheConfig: LlmCacheConfigRefMut {
         if isOwned {
             __swift_bridge__$LlmCacheConfig$_free(ptr)
         }
+    }
+}
+extension LlmCacheConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ max_entries: Optional<UInt>, _ ttl_seconds: Optional<UInt64>, _ backend: Optional<GenericIntoRustString>, _ backend_config: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$LlmCacheConfig$new(max_entries.intoFfiRepr(), ttl_seconds.intoFfiRepr(), { if let rustString = optionalStringIntoRustString(backend) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = backend_config.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 }
 public class LlmCacheConfigRefMut: LlmCacheConfigRef {
@@ -17921,6 +18024,11 @@ public class MeasureData: MeasureDataRefMut {
         }
     }
 }
+extension MeasureData {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ subtype: Optional<GenericIntoRustString>, _ scale_ratio: Optional<GenericIntoRustString>, _ x: GenericIntoRustString, _ y: GenericIntoRustString, _ distance: GenericIntoRustString, _ area: GenericIntoRustString, _ angle: GenericIntoRustString, _ slope: GenericIntoRustString, _ origin: Optional<GenericIntoRustString>) {
+        self.init(ptr: __swift_bridge__$MeasureData$new({ if let rustString = optionalStringIntoRustString(subtype) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(scale_ratio) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = x.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = y.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = distance.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = area.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = angle.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = slope.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let rustString = optionalStringIntoRustString(origin) { rustString.isOwned = false; return rustString.ptr } else { return nil } }()))
+    }
+}
 public class MeasureDataRefMut: MeasureDataRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -18031,6 +18139,11 @@ public class Metadata: MetadataRefMut {
         if isOwned {
             __swift_bridge__$Metadata$_free(ptr)
         }
+    }
+}
+extension Metadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ title: Optional<GenericIntoRustString>, _ subject: Optional<GenericIntoRustString>, _ authors: GenericIntoRustString, _ keywords: GenericIntoRustString, _ language: Optional<GenericIntoRustString>, _ created_at: Optional<GenericIntoRustString>, _ modified_at: Optional<GenericIntoRustString>, _ created_by: Optional<GenericIntoRustString>, _ modified_by: Optional<GenericIntoRustString>, _ pages: Optional<PageStructure>, _ format: Optional<FormatMetadata>, _ image_preprocessing: Optional<ImagePreprocessingMetadata>, _ extraction_duration_ms: Optional<UInt64>, _ category: Optional<GenericIntoRustString>, _ tags: GenericIntoRustString, _ document_version: Optional<GenericIntoRustString>, _ abstract_text: Optional<GenericIntoRustString>, _ output_format: Optional<GenericIntoRustString>, _ ocr_used: Bool, _ source: Optional<SourceInfo>, _ additional: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$Metadata$new({ if let rustString = optionalStringIntoRustString(title) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(subject) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = authors.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = keywords.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let rustString = optionalStringIntoRustString(language) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(created_at) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(modified_at) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(created_by) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(modified_by) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = pages { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = format { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = image_preprocessing { val.isOwned = false; return val.ptr } else { return nil } }(), extraction_duration_ms.intoFfiRepr(), { if let rustString = optionalStringIntoRustString(category) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = tags.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let rustString = optionalStringIntoRustString(document_version) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(abstract_text) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(output_format) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), ocr_used, { if let val = source { val.isOwned = false; return val.ptr } else { return nil } }(), { let rustString = additional.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 }
 public class MetadataRefMut: MetadataRef {
@@ -19174,6 +19287,11 @@ public class OcrElement: OcrElementRefMut {
         }
     }
 }
+extension OcrElement {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ text: GenericIntoRustString, _ geometry: OcrBoundingGeometry, _ confidence: OcrConfidence, _ level: OcrElementLevel, _ rotation: Optional<OcrRotation>, _ page_number: UInt32, _ parent_id: Optional<GenericIntoRustString>, _ backend_metadata: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$OcrElement$new({ let rustString = text.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), {geometry.isOwned = false; return geometry.ptr;}(), {confidence.isOwned = false; return confidence.ptr;}(), {level.isOwned = false; return level.ptr;}(), { if let val = rotation { val.isOwned = false; return val.ptr } else { return nil } }(), page_number, { if let rustString = optionalStringIntoRustString(parent_id) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = backend_metadata.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+    }
+}
 public class OcrElementRefMut: OcrElementRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -19851,6 +19969,11 @@ public class OcrPipelineStage: OcrPipelineStageRefMut {
         if isOwned {
             __swift_bridge__$OcrPipelineStage$_free(ptr)
         }
+    }
+}
+extension OcrPipelineStage {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ backend: GenericIntoRustString, _ priority: UInt32, _ language: GenericIntoRustString, _ tesseract_config: Optional<TesseractConfig>, _ preprocessing: Optional<ImagePreprocessingConfig>, _ paddle_ocr_settings: Optional<PaddleOcrConfig>, _ vlm_config: Optional<LlmConfig>, _ backend_options: Optional<GenericIntoRustString>) {
+        self.init(ptr: __swift_bridge__$OcrPipelineStage$new({ let rustString = backend.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), priority, { let rustString = language.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let val = tesseract_config { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = preprocessing { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = paddle_ocr_settings { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = vlm_config { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(backend_options) { rustString.isOwned = false; return rustString.ptr } else { return nil } }()))
     }
 }
 public class OcrPipelineStageRefMut: OcrPipelineStageRef {
@@ -22789,6 +22912,11 @@ public class PdfConfig: PdfConfigRefMut {
         }
     }
 }
+extension PdfConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ extract_images: Bool, _ extract_tables: Bool, _ passwords: GenericIntoRustString, _ extract_metadata: Bool, _ hierarchy: Optional<HierarchyConfig>, _ extract_annotations: Bool, _ top_margin_fraction: Optional<Float>, _ bottom_margin_fraction: Optional<Float>, _ allow_single_column_tables: Bool, _ ocr_inline_images: Bool, _ extract_form_fields: Bool, _ reading_order: Bool, _ backend: PdfBackend, _ extract_vector_geometry: Bool, _ plan_regions: Optional<PlanRegionConfig>, _ keep_white_text: Bool, _ annotations_in_content: Bool) {
+        self.init(ptr: __swift_bridge__$PdfConfig$new(extract_images, extract_tables, { let rustString = passwords.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), extract_metadata, { if let val = hierarchy { val.isOwned = false; return val.ptr } else { return nil } }(), extract_annotations, top_margin_fraction.intoFfiRepr(), bottom_margin_fraction.intoFfiRepr(), allow_single_column_tables, ocr_inline_images, extract_form_fields, reading_order, {backend.isOwned = false; return backend.ptr;}(), extract_vector_geometry, { if let val = plan_regions { val.isOwned = false; return val.ptr } else { return nil } }(), keep_white_text, annotations_in_content))
+    }
+}
 public class PdfConfigRefMut: PdfConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -23047,6 +23175,11 @@ public class PdfMetadata: PdfMetadataRefMut {
         if isOwned {
             __swift_bridge__$PdfMetadata$_free(ptr)
         }
+    }
+}
+extension PdfMetadata {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ pdf_version: Optional<GenericIntoRustString>, _ producer: Optional<GenericIntoRustString>, _ is_encrypted: Optional<Bool>, _ width: Optional<Int64>, _ height: Optional<Int64>, _ page_count: Optional<UInt32>, _ scanned_confidence: Optional<Float>, _ scanned_pages: GenericIntoRustString, _ fabricated_text_pages: GenericIntoRustString, _ implausible_text_pages: GenericIntoRustString, _ layout_gated_pages: GenericIntoRustString, _ layout_gate_reasons: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$PdfMetadata$new({ if let rustString = optionalStringIntoRustString(pdf_version) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(producer) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), is_encrypted.intoFfiRepr(), width.intoFfiRepr(), height.intoFfiRepr(), page_count.intoFfiRepr(), scanned_confidence.intoFfiRepr(), { let rustString = scanned_pages.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = fabricated_text_pages.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = implausible_text_pages.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = layout_gated_pages.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = layout_gate_reasons.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 }
 public class PdfMetadataRefMut: PdfMetadataRef {
@@ -23651,6 +23784,11 @@ public class PostProcessorConfig: PostProcessorConfigRefMut {
         if isOwned {
             __swift_bridge__$PostProcessorConfig$_free(ptr)
         }
+    }
+}
+extension PostProcessorConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ enabled: Bool, _ enabled_processors: GenericIntoRustString, _ disabled_processors: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$PostProcessorConfig$new(enabled, { let rustString = enabled_processors.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = disabled_processors.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 }
 public class PostProcessorConfigRefMut: PostProcessorConfigRef {
@@ -25987,6 +26125,11 @@ public class ShapefileBounds: ShapefileBoundsRefMut {
         }
     }
 }
+extension ShapefileBounds {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ x: GenericIntoRustString, _ y: GenericIntoRustString, _ z: GenericIntoRustString, _ m: GenericIntoRustString) {
+        self.init(ptr: __swift_bridge__$ShapefileBounds$new({ let rustString = x.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = y.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = z.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = m.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+    }
+}
 public class ShapefileBoundsRefMut: ShapefileBoundsRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -27885,6 +28028,11 @@ public class Table: TableRefMut {
         }
     }
 }
+extension Table {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ cells: GenericIntoRustString, _ page_number: UInt32, _ bounding_box: Optional<BoundingBox>, _ table_id: Optional<GenericIntoRustString>, _ cell_styles: RustVec<TableCellStyle>, _ columns: GenericIntoRustString, _ has_header: Bool, _ cell_annotations: RustVec<TableCellAnnotation>) {
+        self.init(ptr: __swift_bridge__$Table$new({ let rustString = cells.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), page_number, { if let val = bounding_box { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(table_id) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let val = cell_styles; val.isOwned = false; return val.ptr }(), { let rustString = columns.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), has_header, { let val = cell_annotations; val.isOwned = false; return val.ptr }()))
+    }
+}
 public class TableRefMut: TableRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -29092,6 +29240,11 @@ public class TreeSitterConfig: TreeSitterConfigRefMut {
         if isOwned {
             __swift_bridge__$TreeSitterConfig$_free(ptr)
         }
+    }
+}
+extension TreeSitterConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ enabled: Bool, _ cache_dir: Optional<GenericIntoRustString>, _ languages: GenericIntoRustString, _ groups: GenericIntoRustString, _ process: TreeSitterProcessConfig) {
+        self.init(ptr: __swift_bridge__$TreeSitterConfig$new(enabled, { if let rustString = optionalStringIntoRustString(cache_dir) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let rustString = languages.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = groups.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), {process.isOwned = false; return process.ptr;}()))
     }
 }
 public class TreeSitterConfigRefMut: TreeSitterConfigRef {

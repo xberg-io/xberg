@@ -11,6 +11,14 @@
   ],
   "name": "@xberg-io/xberg-darwin-arm64",
   "version": "2.0.0-rc.1",
+  "description": "High-performance document intelligence library (darwin-arm64 native binary)",
+  "keywords": [
+    "document",
+    "extraction",
+    "ocr",
+    "pdf",
+    "text"
+  ],
   "license": "MIT",
   "homepage": "https://xberg.io",
   "bugs": {
@@ -22,7 +30,10 @@
   },
   "main": "xberg-node.darwin-arm64.node",
   "files": [
-    "xberg-node.darwin-arm64.node"
+    "xberg-node.darwin-arm64.node",
+    "ATTRIBUTIONS.md",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "os": [
     "darwin"

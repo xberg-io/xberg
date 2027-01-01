@@ -45,7 +45,10 @@
     "loader.mjs",
     "index.mjs",
     "index.d.ts",
-    "*.node"
+    "*.node",
+    "ATTRIBUTIONS.md",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "napi": {
     "packageName": "@xberg-io/xberg",

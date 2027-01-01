@@ -3088,7 +3088,7 @@ return plugin(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  PlatformInt64 dimensions,  String? modelFile,  String? revision,  String? pooling,  List<String> additionalFiles)?  custom,TResult Function( LlmConfig llm)?  llm,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String name)?  preset,TResult Function( String modelId,  BigInt dimensions,  String? modelFile,  String? revision,  String? pooling,  List<String> additionalFiles)?  custom,TResult Function( LlmConfig llm)?  llm,TResult Function( String name)?  plugin,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case EmbeddingModelType_Preset() when preset != null:
 return preset(_that.name);case EmbeddingModelType_Custom() when custom != null:
@@ -3112,7 +3112,7 @@ return plugin(_that.name);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  PlatformInt64 dimensions,  String? modelFile,  String? revision,  String? pooling,  List<String> additionalFiles)  custom,required TResult Function( LlmConfig llm)  llm,required TResult Function( String name)  plugin,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String name)  preset,required TResult Function( String modelId,  BigInt dimensions,  String? modelFile,  String? revision,  String? pooling,  List<String> additionalFiles)  custom,required TResult Function( LlmConfig llm)  llm,required TResult Function( String name)  plugin,}) {final _that = this;
 switch (_that) {
 case EmbeddingModelType_Preset():
 return preset(_that.name);case EmbeddingModelType_Custom():
@@ -3132,7 +3132,7 @@ return plugin(_that.name);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  PlatformInt64 dimensions,  String? modelFile,  String? revision,  String? pooling,  List<String> additionalFiles)?  custom,TResult? Function( LlmConfig llm)?  llm,TResult? Function( String name)?  plugin,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String name)?  preset,TResult? Function( String modelId,  BigInt dimensions,  String? modelFile,  String? revision,  String? pooling,  List<String> additionalFiles)?  custom,TResult? Function( LlmConfig llm)?  llm,TResult? Function( String name)?  plugin,}) {final _that = this;
 switch (_that) {
 case EmbeddingModelType_Preset() when preset != null:
 return preset(_that.name);case EmbeddingModelType_Custom() when custom != null:
@@ -3226,7 +3226,7 @@ class EmbeddingModelType_Custom extends EmbeddingModelType {
  final  String modelId;
 /// Number of values in each vector the model returns. A model that returns another number
 /// is an error.
- final  PlatformInt64 dimensions;
+ final  BigInt dimensions;
 /// Path of the ONNX model file inside the repository. Defaults to `onnx/model.onnx`.
 /// Files it reads, such as external data, go in `additional_files`.
  final  String? modelFile;
@@ -3278,7 +3278,7 @@ abstract mixin class $EmbeddingModelType_CustomCopyWith<$Res> implements $Embedd
   factory $EmbeddingModelType_CustomCopyWith(EmbeddingModelType_Custom value, $Res Function(EmbeddingModelType_Custom) _then) = _$EmbeddingModelType_CustomCopyWithImpl;
 @useResult
 $Res call({
- String modelId, PlatformInt64 dimensions, String? modelFile, String? revision, String? pooling, List<String> additionalFiles
+ String modelId, BigInt dimensions, String? modelFile, String? revision, String? pooling, List<String> additionalFiles
 });
 
 
@@ -3299,7 +3299,7 @@ class _$EmbeddingModelType_CustomCopyWithImpl<$Res>
   return _then(EmbeddingModelType_Custom(
 modelId: null == modelId ? _self.modelId : modelId // ignore: cast_nullable_to_non_nullable
 as String,dimensions: null == dimensions ? _self.dimensions : dimensions // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,modelFile: freezed == modelFile ? _self.modelFile : modelFile // ignore: cast_nullable_to_non_nullable
+as BigInt,modelFile: freezed == modelFile ? _self.modelFile : modelFile // ignore: cast_nullable_to_non_nullable
 as String?,revision: freezed == revision ? _self.revision : revision // ignore: cast_nullable_to_non_nullable
 as String?,pooling: freezed == pooling ? _self.pooling : pooling // ignore: cast_nullable_to_non_nullable
 as String?,additionalFiles: null == additionalFiles ? _self._additionalFiles : additionalFiles // ignore: cast_nullable_to_non_nullable
@@ -12328,7 +12328,7 @@ return sheet(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( PlatformInt64 index)?  paragraph,TResult Function( PlatformInt64 row,  PlatformInt64 col,  PlatformInt64 tableIndex)?  tableCell,TResult Function( PlatformInt64 index)?  page,TResult Function( PlatformInt64 index)?  slide,TResult Function( PlatformInt64 index,  String? name)?  sheet,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( BigInt index)?  paragraph,TResult Function( BigInt row,  BigInt col,  BigInt tableIndex)?  tableCell,TResult Function( BigInt index)?  page,TResult Function( BigInt index)?  slide,TResult Function( BigInt index,  String? name)?  sheet,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case RevisionAnchor_Paragraph() when paragraph != null:
 return paragraph(_that.index);case RevisionAnchor_TableCell() when tableCell != null:
@@ -12353,7 +12353,7 @@ return sheet(_that.index,_that.name);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( PlatformInt64 index)  paragraph,required TResult Function( PlatformInt64 row,  PlatformInt64 col,  PlatformInt64 tableIndex)  tableCell,required TResult Function( PlatformInt64 index)  page,required TResult Function( PlatformInt64 index)  slide,required TResult Function( PlatformInt64 index,  String? name)  sheet,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( BigInt index)  paragraph,required TResult Function( BigInt row,  BigInt col,  BigInt tableIndex)  tableCell,required TResult Function( BigInt index)  page,required TResult Function( BigInt index)  slide,required TResult Function( BigInt index,  String? name)  sheet,}) {final _that = this;
 switch (_that) {
 case RevisionAnchor_Paragraph():
 return paragraph(_that.index);case RevisionAnchor_TableCell():
@@ -12374,7 +12374,7 @@ return sheet(_that.index,_that.name);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( PlatformInt64 index)?  paragraph,TResult? Function( PlatformInt64 row,  PlatformInt64 col,  PlatformInt64 tableIndex)?  tableCell,TResult? Function( PlatformInt64 index)?  page,TResult? Function( PlatformInt64 index)?  slide,TResult? Function( PlatformInt64 index,  String? name)?  sheet,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( BigInt index)?  paragraph,TResult? Function( BigInt row,  BigInt col,  BigInt tableIndex)?  tableCell,TResult? Function( BigInt index)?  page,TResult? Function( BigInt index)?  slide,TResult? Function( BigInt index,  String? name)?  sheet,}) {final _that = this;
 switch (_that) {
 case RevisionAnchor_Paragraph() when paragraph != null:
 return paragraph(_that.index);case RevisionAnchor_TableCell() when tableCell != null:
@@ -12397,7 +12397,7 @@ class RevisionAnchor_Paragraph extends RevisionAnchor {
 
 
 /// Zero-based index of the paragraph in document order.
- final  PlatformInt64 index;
+ final  BigInt index;
 
 /// Create a copy of RevisionAnchor
 /// with the given fields replaced by the non-null parameter values.
@@ -12431,7 +12431,7 @@ abstract mixin class $RevisionAnchor_ParagraphCopyWith<$Res> implements $Revisio
   factory $RevisionAnchor_ParagraphCopyWith(RevisionAnchor_Paragraph value, $Res Function(RevisionAnchor_Paragraph) _then) = _$RevisionAnchor_ParagraphCopyWithImpl;
 @useResult
 $Res call({
- PlatformInt64 index
+ BigInt index
 });
 
 
@@ -12451,7 +12451,7 @@ class _$RevisionAnchor_ParagraphCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? index = null,}) {
   return _then(RevisionAnchor_Paragraph(
 index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,
+as BigInt,
   ));
 }
 
@@ -12466,11 +12466,11 @@ class RevisionAnchor_TableCell extends RevisionAnchor {
 
 
 /// Zero-based row index within the table.
- final  PlatformInt64 row;
+ final  BigInt row;
 /// Zero-based column index within the table.
- final  PlatformInt64 col;
+ final  BigInt col;
 /// Zero-based index of the table in document order.
- final  PlatformInt64 tableIndex;
+ final  BigInt tableIndex;
 
 /// Create a copy of RevisionAnchor
 /// with the given fields replaced by the non-null parameter values.
@@ -12504,7 +12504,7 @@ abstract mixin class $RevisionAnchor_TableCellCopyWith<$Res> implements $Revisio
   factory $RevisionAnchor_TableCellCopyWith(RevisionAnchor_TableCell value, $Res Function(RevisionAnchor_TableCell) _then) = _$RevisionAnchor_TableCellCopyWithImpl;
 @useResult
 $Res call({
- PlatformInt64 row, PlatformInt64 col, PlatformInt64 tableIndex
+ BigInt row, BigInt col, BigInt tableIndex
 });
 
 
@@ -12524,9 +12524,9 @@ class _$RevisionAnchor_TableCellCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? row = null,Object? col = null,Object? tableIndex = null,}) {
   return _then(RevisionAnchor_TableCell(
 row: null == row ? _self.row : row // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,col: null == col ? _self.col : col // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,tableIndex: null == tableIndex ? _self.tableIndex : tableIndex // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,
+as BigInt,col: null == col ? _self.col : col // ignore: cast_nullable_to_non_nullable
+as BigInt,tableIndex: null == tableIndex ? _self.tableIndex : tableIndex // ignore: cast_nullable_to_non_nullable
+as BigInt,
   ));
 }
 
@@ -12541,7 +12541,7 @@ class RevisionAnchor_Page extends RevisionAnchor {
 
 
 /// Zero-based page index.
- final  PlatformInt64 index;
+ final  BigInt index;
 
 /// Create a copy of RevisionAnchor
 /// with the given fields replaced by the non-null parameter values.
@@ -12575,7 +12575,7 @@ abstract mixin class $RevisionAnchor_PageCopyWith<$Res> implements $RevisionAnch
   factory $RevisionAnchor_PageCopyWith(RevisionAnchor_Page value, $Res Function(RevisionAnchor_Page) _then) = _$RevisionAnchor_PageCopyWithImpl;
 @useResult
 $Res call({
- PlatformInt64 index
+ BigInt index
 });
 
 
@@ -12595,7 +12595,7 @@ class _$RevisionAnchor_PageCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? index = null,}) {
   return _then(RevisionAnchor_Page(
 index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,
+as BigInt,
   ));
 }
 
@@ -12610,7 +12610,7 @@ class RevisionAnchor_Slide extends RevisionAnchor {
 
 
 /// Zero-based slide index.
- final  PlatformInt64 index;
+ final  BigInt index;
 
 /// Create a copy of RevisionAnchor
 /// with the given fields replaced by the non-null parameter values.
@@ -12644,7 +12644,7 @@ abstract mixin class $RevisionAnchor_SlideCopyWith<$Res> implements $RevisionAnc
   factory $RevisionAnchor_SlideCopyWith(RevisionAnchor_Slide value, $Res Function(RevisionAnchor_Slide) _then) = _$RevisionAnchor_SlideCopyWithImpl;
 @useResult
 $Res call({
- PlatformInt64 index
+ BigInt index
 });
 
 
@@ -12664,7 +12664,7 @@ class _$RevisionAnchor_SlideCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? index = null,}) {
   return _then(RevisionAnchor_Slide(
 index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,
+as BigInt,
   ));
 }
 
@@ -12679,7 +12679,7 @@ class RevisionAnchor_Sheet extends RevisionAnchor {
 
 
 /// Zero-based sheet index.
- final  PlatformInt64 index;
+ final  BigInt index;
 /// Sheet display name when available.
  final  String? name;
 
@@ -12715,7 +12715,7 @@ abstract mixin class $RevisionAnchor_SheetCopyWith<$Res> implements $RevisionAnc
   factory $RevisionAnchor_SheetCopyWith(RevisionAnchor_Sheet value, $Res Function(RevisionAnchor_Sheet) _then) = _$RevisionAnchor_SheetCopyWithImpl;
 @useResult
 $Res call({
- PlatformInt64 index, String? name
+ BigInt index, String? name
 });
 
 
@@ -12735,7 +12735,7 @@ class _$RevisionAnchor_SheetCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? index = null,Object? name = freezed,}) {
   return _then(RevisionAnchor_Sheet(
 index: null == index ? _self.index : index // ignore: cast_nullable_to_non_nullable
-as PlatformInt64,name: freezed == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
+as BigInt,name: freezed == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
 }
