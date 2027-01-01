@@ -3437,6 +3437,7 @@ mod ocr_layer_rows;
 mod operators;
 pub(crate) use operators::ext_g_state_font;
 mod form_replay;
+mod letter_spacing;
 mod ordering_snap;
 mod placed_paint;
 use placed_paint::PlacedPaint;
