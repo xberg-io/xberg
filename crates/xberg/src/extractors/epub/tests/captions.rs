@@ -483,3 +483,28 @@ async fn should_keep_a_word_boundary_where_an_equation_is_cut_from_the_tail_of_a
         assert_eq!(content.matches("Wk").count(), 1, "{output_format:?}: {content}");
     }
 }
+
+// `Before<math/>, after` in a cell of an unclosed table (review of #6094): the cut must not put a
+// space before the comma; an opening bracket before the cut gets none after it either. Words
+// around an equation stay apart (the test above).
+#[tokio::test]
+async fn should_keep_the_punctuation_spacing_where_an_equation_is_cut_from_the_tail_of_an_unclosed_table() {
+    let body = format!(
+        "<body><table><caption>Rates</caption><tr><td>Before{MATH_ZQ}, after</td><td>({MATH_ZQ}x)</td>\
+         <td>Word {MATH_ZQ}; end{MATH_ZQ}.</td></tr><p>More text</p></body>"
+    );
+
+    for output_format in [OutputFormat::Html, OutputFormat::Djot] {
+        let content = rendered(&body, output_format.clone()).await;
+
+        for spaced in ["Before ,", "( x", "end ."] {
+            assert!(!content.contains(spaced), "{output_format:?} {spaced:?}: {content}");
+        }
+        assert!(content.contains("Before, after"), "{output_format:?}: {content}");
+        assert!(content.contains("(x)"), "{output_format:?}: {content}");
+        assert!(content.contains("end."), "{output_format:?}: {content}");
+        // the space the source already had before the cut stays
+        assert!(content.contains("Word ; end"), "{output_format:?}: {content}");
+        assert_eq!(content.matches("Zq").count(), 4, "{output_format:?}: {content}");
+    }
+}

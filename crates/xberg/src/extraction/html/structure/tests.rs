@@ -1338,6 +1338,8 @@ fn test_picture_in_a_caption_stays_in_its_item_between_the_caption_halves() {
 /// caption halves and the formula are children of the item, in order, and not roots written
 /// before the caption; the bold that spans the equation goes on over both halves.
 #[test]
+// MathML becomes a formula node only where the converter is compiled in
+#[cfg(feature = "office")]
 fn test_equation_in_a_caption_stays_in_its_item_between_the_caption_halves() {
     let html = r#"<ol><li>Parts<table><caption><b>Stock <math xmlns="http://www.w3.org/1998/Math/MathML"><mi>Zq</mi></math> in May</b></caption><tr><td>Bolt</td></tr></table>after</li></ol>"#;
     let doc = build_document_structure(html);

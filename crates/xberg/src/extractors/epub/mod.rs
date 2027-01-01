@@ -634,9 +634,11 @@ impl EpubExtractor {
                     let mut from = resume;
                     for span in formula_spans.iter().filter(|span| span.start >= resume) {
                         kept.push_str(&sanitized[from..span.start]);
-                        // A space, not nothing: `Before<math/>after` would fuse into `Beforeafter`; text
-                        // extraction collapses runs of spaces.
-                        kept.push(' ');
+                        // A gap only where the cut would fuse two words (`Before<math/>after`); the
+                        // original spacing stays where punctuation or a block edge meets the cut.
+                        if cut_fuses_words(&kept, sanitized, span.end, &formula_spans) {
+                            kept.push(' ');
+                        }
                         from = span.end;
                     }
                     kept.push_str(&sanitized[from..]);
@@ -662,6 +664,87 @@ impl EpubExtractor {
         doc.render_settings.pad_tables = false;
 
         Ok(doc)
+    }
+}
+
+/// Tags that end a run of text: a cut next to one cannot fuse two words.
+#[cfg(feature = "office")]
+fn is_block_tag(tag: &str) -> bool {
+    let name = tag
+        .trim_start_matches(['<', '/'])
+        .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "p" | "div"
+            | "br"
+            | "li"
+            | "ul"
+            | "ol"
+            | "td"
+            | "th"
+            | "tr"
+            | "table"
+            | "caption"
+            | "section"
+            | "body"
+            | "blockquote"
+            | "pre"
+            | "hr"
+            | "figure"
+            | "figcaption"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+    )
+}
+
+/// Whether removing an equation between `before` (text kept so far) and the source from `at`
+/// would glue a word to the next one. Inline tags are looked through; an adjacent equation is
+/// cut too, so it is skipped.
+#[cfg(feature = "office")]
+fn cut_fuses_words(before: &str, src: &str, mut at: usize, spans: &[std::ops::Range<usize>]) -> bool {
+    let mut head = before;
+    let prev = loop {
+        let Some(c) = head.chars().next_back() else { break None };
+        if c == '>'
+            && let Some(open) = head.rfind('<')
+        {
+            if is_block_tag(&head[open..]) {
+                break None;
+            }
+            head = &head[..open];
+            continue;
+        }
+        break Some(c);
+    };
+    let next = loop {
+        if let Some(span) = spans.iter().find(|span| span.start == at) {
+            at = span.end;
+            continue;
+        }
+        let tail = &src[at..];
+        let Some(c) = tail.chars().next() else { break None };
+        if c == '<' {
+            let Some(close) = tail.find('>') else { break None };
+            if is_block_tag(&tail[..=close]) {
+                break None;
+            }
+            at += close + 1;
+            continue;
+        }
+        break Some(c);
+    };
+    match (prev, next) {
+        (Some(p), Some(n)) => {
+            !p.is_whitespace() && !"([{«“‘¿¡".contains(p) && !n.is_whitespace() && !",.;:!?)]}»”’…%".contains(n)
+        }
+        _ => false,
     }
 }
 
