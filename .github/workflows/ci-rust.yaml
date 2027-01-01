@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
 
       - uses: actions/checkout@v7
@@ -44,9 +44,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA efeafc99db070962f83f162ae767e432ca6adb23"
-          test "$(git rev-parse HEAD~2)" = c36ef6254b07d0ec152741d2e03b80e836b36a10
-          test "$(git rev-parse HEAD~3)" = "$CURRENT"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA 58a2c8013a4d2011fd2125b250aba3373d83302c"
+          test "$(git rev-parse HEAD~2)" = efeafc99db070962f83f162ae767e432ca6adb23
+          test "$(git rev-parse HEAD~3)" = c36ef6254b07d0ec152741d2e03b80e836b36a10
+          test "$(git rev-parse HEAD~4)" = "$CURRENT"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
           test "$(git rev-parse "$CURRENT^{tree}")" = 73dca5392c9ac0611c61c4c666b91c94fc477044
           test "$(git diff --name-only "$CURRENT" HEAD)" = "$(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/rust/proof-6145-labels.py)"
           test "$(git -C paired-good rev-parse HEAD)" = "$GOOD"
@@ -131,43 +133,79 @@ jobs:
               "Station Plaza", "Willow Court", "Garden Terrace", "Market Square", "Riverside Avenue", "Meadow Street",
           )
           expected = Counter(word for label in labels for word in label.split())
-          counts = {"curved_pass": 0, "curved_red": 0, "straight_pass": 0}
-          available = {role: (directory / role).is_file() for role in ("good", "bad", "current")}
+          roles = ("good", "bad", "current")
+          formats = ("plain", "markdown")
+          fixtures = (("curved", "labels.pdf"), ("straight", "straight.pdf"))
+          available = {role: (directory / role).is_file() for role in roles}
           for role, built in available.items():
               print(f"role={role} build_available={int(built)}")
-          for case, filename in (("curved", "labels.pdf"), ("straight", "straight.pdf")):
+
+          def failure_class(status, stderr):
+              if status < 0:
+                  return "signal"
+              stderr = stderr.lower()
+              if b"a value is required" in stderr and b"--no-cache" in stderr:
+                  return "missing_cache_value"
+              if b"unexpected argument" in stderr or b"unrecognized option" in stderr:
+                  return "unexpected_argument"
+              if b"invalid value" in stderr:
+                  return "invalid_value"
+              if b"invalid config" in stderr or b"failed to parse config" in stderr:
+                  return "invalid_config"
+              return "unclassified"
+
+          completed = set()
+          qualified = set()
+          for case, filename in fixtures:
               fixture = directory / filename
               with fixture.open("rb") as stream:
                   digest = hashlib.file_digest(stream, "sha256").hexdigest()
               print(f"case={case} fixture_sha256={digest}")
-              for role in ("good", "bad", "current"):
+              for role in roles:
                   if not available[role]:
-                      print(f"case={case} role={role} format=both build_available=0")
                       continue
-                  for fmt in ("plain", "markdown"):
-                      result = subprocess.run(
-                          [directory / role, "extract", fixture, "--no-config-discovery", "--no-cache",
-                           "--content-format", fmt, "--format", "text",
-                           "--config-json", '{"ocr_mode":{"mode":"disabled"}}'],
-                          capture_output=True, timeout=90, check=False,
-                          env={**os.environ, "RUST_LOG": "xberg::pdf::native::text=debug"},
-                      )
+                  # The historical flag took an explicit bool. The current flag is a switch.
+                  cache_args = ["--no-cache"] if role == "current" else ["--no-cache", "true"]
+                  for fmt in formats:
+                      key = (case, role, fmt)
+                      prefix = f"case={case} role={role} format={fmt}"
+                      try:
+                          result = subprocess.run(
+                              [directory / role, "extract", fixture, "--no-config-discovery", *cache_args,
+                               "--content-format", fmt, "--format", "text",
+                               "--config-json", '{"ocr_mode":{"mode":"disabled"}}'],
+                              capture_output=True, timeout=90, check=False,
+                              env={**os.environ, "RUST_LOG": "xberg::pdf::native::text=debug"},
+                          )
+                      except subprocess.TimeoutExpired:
+                          print(f"{prefix} failure_class=timeout")
+                          continue
+                      if result.returncode:
+                          reason = failure_class(result.returncode, result.stderr)
+                          print(f"{prefix} exit={result.returncode} failure_class={reason} "
+                                f"stdout_bytes={len(result.stdout)} stderr_bytes={len(result.stderr)}")
+                          continue
                       content = result.stdout.decode("utf-8", errors="replace")
                       lines = [line.strip() for line in content.splitlines() if line.strip()]
+                      if not lines:
+                          print(f"{prefix} exit=0 failure_class=empty_output")
+                          continue
+                      completed.add(key)
                       actual = Counter(re.findall(r"[A-Za-z]+", content))
                       whole = sum((expected & actual).values())
                       single = sum(bool(re.fullmatch(r"[A-Za-z]", line)) for line in lines)
-                      print(f"case={case} role={role} format={fmt} exit={result.returncode} whole={whole} single={single} lines={len(lines)}")
                       rebuild = result.stderr.count(b"glyph fragmentation detected")
-                      print(f"case={case} role={role} format={fmt} fragment_rebuild_events={rebuild}")
-                      if result.returncode or not lines:
-                          continue
-                      if case == "straight" or role == "good":
-                          if actual == expected and not single:
-                              counts[f"{case}_pass"] += 1
-                      elif whole == 0 and single > 0:
-                          counts["curved_red"] += 1
-          print(" ".join(f"{key}={value}" for key, value in counts.items()))
-          if counts != {"curved_pass": 2, "curved_red": 4, "straight_pass": 6}:
-              raise SystemExit("Historical/ordinary label outcomes differed from the stated reproduction")
+                      expects_complete = case == "straight" or role == "good"
+                      matches = (actual == expected and single == 0) if expects_complete else (whole == 0 and single == 117)
+                      print(f"{prefix} exit=0 whole={whole} single={single} lines={len(lines)} "
+                            f"unexpected_words={sum((actual - expected).values())} "
+                            f"fragment_rebuild_events={rebuild} expected_outcome={int(matches)}")
+                      if matches:
+                          qualified.add(key)
+          expected_curved = {("curved", role, fmt) for role in roles for fmt in formats}
+          expected_straight = {("straight", role, fmt) for role in roles for fmt in formats}
+          print(f"completed={len(completed)}/12 curved_expected={len(qualified & expected_curved)}/6 "
+                f"straight_exact={len(qualified & expected_straight)}/6")
+          if qualified != expected_curved | expected_straight:
+              raise SystemExit("Require the expected curved outcomes and all exact straight controls")
           PYCODE
