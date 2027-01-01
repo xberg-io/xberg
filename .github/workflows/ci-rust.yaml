@@ -1,59 +1,178 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+  ORT_VERSION: "1.32.0"
+  ORT_PREFER_DYNAMIC_LINK: "1"
+  RUST_MIN_STACK: "16777216"
+  CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Renderer name rejection (Python)
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6201-python-exact-mock' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact staged renderer fixture and binding tests
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF}')" = 2
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse HEAD^1)" = f77586062c54c1b4f1163695b5b7f7b6c692a5b9
+          test "$(git rev-parse 'HEAD^1^{tree}')" = c3f4133ce2545567b632a21847b2b3a5071ce127
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          git switch --detach HEAD^1
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          persist-credentials: false
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: |
+            archives/documents.zip
+            docx/equations.docx
+            docx/fake.docx
+            docx/unit_test_headers.docx
+            hwpx/simple.hwpx
+            images/sample.png
+            images/test.heic
+            images/test_hello_world.png
+            pdf/corrupt_truncated.pdf
+            pdf/embedded_images_tables.pdf
+            pdf/fake_memo.pdf
+            pptx/simple.pptx
+            xlsx/stanley_cups.xlsx
+          cache: "false"
+      - name: Verify all pinned mock server files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          test "$(git -C test_documents hash-object corpus.lock.json)" = "$(git -C test_documents rev-parse "$CORPUS:corpus.lock.json")"
+          count=0
+          archived=0
+          while IFS= read -r path; do
+            file="test_documents/$path"
+            test -s "$file"
+            if digest=$(jq -er --arg path "$path" '.objects[$path].sha256 // empty' test_documents/corpus.lock.json); then
+              size=$(jq -er --arg path "$path" '.objects[$path].size' test_documents/corpus.lock.json)
+              test "$(wc -c < "$file" | tr -d '[:space:]')" = "$size"
+              printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status
+              archived=$((archived + 1))
+            else
+              test "$(git -C test_documents hash-object "$path")" = "$(git -C test_documents rev-parse "$CORPUS:$path")"
+            fi
+            count=$((count + 1))
+          done <<'MOCK_ASSETS'
+          archives/documents.zip
+          code/hello.py
+          code/script.sh
+          docx/equations.docx
+          docx/fake.docx
+          docx/unit_test_headers.docx
+          html/simple_table.html
+          hwpx/simple.hwpx
+          images/sample.png
+          images/test.heic
+          images/test_hello_world.png
+          json/simple.json
+          markdown/comprehensive.md
+          pdf/corrupt_truncated.pdf
+          pdf/embedded_images_tables.pdf
+          pdf/fake_memo.pdf
+          pptx/simple.pptx
+          text/book_war_and_peace_1p.txt
+          text/fake_text.txt
+          text/plain.txt
+          text/report.txt
+          xlsx/stanley_cups.xlsx
+          MOCK_ASSETS
+          test "$count:$archived" = "22:13"
+          printf 'mock_fixtures=%d archived=%d tracked=%d\n' "$count" "$archived" "$((count - archived))"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: e2e-renderer-python-exact
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Build the stock mock server at the pinned revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/6201-mock-target"
+          bash scripts/e2e/build-mock-server.sh
+          git diff --exit-code -- e2e/rust/Cargo.lock
+          test -x "$CARGO_TARGET_DIR/release/mock-server"
+          printf 'ALEF_E2E_MOCK_SERVER=%s\n' "$CARGO_TARGET_DIR/release/mock-server" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "true"
+          install-args: python uv
+
+      - name: Execute the generated Python renderer test
+        working-directory: e2e/python
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv sync --locked --reinstall-package xberg
+          uv run --no-sync python -c "from xberg import _xberg; assert _xberg.__file__.endswith('.so')"
+          test -x "$ALEF_E2E_MOCK_SERVER"
+          unset MOCK_SERVER_URL MOCK_SERVERS
+          node=tests/test_renderer_management.py::test_register_renderer_rejects_whitespace_name
+          log="$RUNNER_TEMP/renderer-python.log"
+          status=0
+          uv run --no-sync python -m pytest "$node" -vv --color=no > "$log" 2>&1 || status=$?
+          python3 - "$log" "$node" "$status" <<'PYTEST_RECEIPT'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          name = re.escape(sys.argv[2])
+          status = int(sys.argv[3])
+          collected = re.findall(r"(?m)^[^\r\n]*collected (\d+) items?\s*$", log)
+          passed = len(re.findall(rf"(?m)^{name} PASSED(?:\s+\[100%\])?\s*$", log))
+          summary = len(re.findall(r"(?m)^=+ 1 passed in [0-9.]+s =+\s*$", log))
+          failures = sum(e in log for e in ("FileNotFoundError", "ModuleNotFoundError", "ImportError", "TimeoutError", "AssertionError"))
+          print(f"python_exit={status} collected={','.join(collected) or 'none'} named_passes={passed} successful_summaries={summary} known_error_categories={failures}")
+          if not (status == 0 and collected == ["1"] and passed == summary == 1):
+              raise SystemExit("Required Python renderer contract did not qualify")
+          PYTEST_RECEIPT
