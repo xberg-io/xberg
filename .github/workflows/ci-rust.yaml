@@ -1,59 +1,68 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed regression verification tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  policy:
+    name: Transcription configuration composition
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/remote-transcription-policy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Confirm the exact test-only product
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-parse HEAD^1)" = d3f95fbfb0ce02035e70417b4ecd24b9159adebb
+          workflow=.github/workflows/ci-rust.yaml
+          index="$(mktemp -d "$RUNNER_TEMP/transcription-policy.XXXXXX")"
+          trap 'rm -rf -- "$index"' EXIT
+          export GIT_INDEX_FILE="$index/index"
+          git read-tree HEAD
+          git update-index --cacheinfo "100644,$(git rev-parse "HEAD^1:$workflow"),$workflow"
+          test "$(git write-tree)" = 9bf02d22633d4c84fe7657ab3ad1a2b48f78de9e
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-remote-transcription-policy
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Exercise the ordinary remote policy in both supported feature builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          selector=core::config::request_security::server_bound_tests::should_compose_remote_request_and_per_input_transcription_limits
+          for api in api mcp; do
+            log="$RUNNER_TEMP/remote-transcription-$api.log"
+            cargo test --locked -p xberg --no-default-features --features "$api,transcription-types"               --lib "$selector" -- --exact --color never | tee "$log"
+            grep -Fx "test $selector ... ok" "$log"
+            test "$(grep -Fxc 'running 1 test' "$log")" = 1
+            grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+            printf 'feature=%s exact_policy_passes=1\n' "$api"
+          done

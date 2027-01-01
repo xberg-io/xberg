@@ -89,3 +89,80 @@ fn should_hold_a_per_input_override_to_the_server_transcription_limits_when_the_
         Some((Some(1000), Some(2000), 30, false, true))
     );
 }
+
+#[cfg(feature = "transcription-types")]
+#[test]
+fn should_compose_remote_request_and_per_input_transcription_limits() {
+    use crate::core::config::TranscriptionConfig;
+    use crate::service::remote::{self, RemotePolicy};
+
+    let operator: ExtractionConfig = serde_json::from_value(json!({
+        "transcription": {
+            "max_duration_ms": 30_000,
+            "max_bytes": 4_194_304,
+            "transcription_timeout_secs": 40,
+            "allow_network": false,
+            "verify_hash": true
+        }
+    }))
+    .expect("operator config");
+    let policy = RemotePolicy {
+        remote_caller: true,
+        allow_local_paths: false,
+        allow_caller_llm_env_credentials: false,
+    };
+    let request = policy
+        .resolve_request(
+            &operator,
+            Some(&json!({
+                "transcription": {
+                    "language": "en",
+                    "max_duration_ms": 12_000,
+                    "transcription_timeout_secs": 25
+                }
+            })),
+        )
+        .expect("ordinary request settings resolve");
+    let config_values = |config: &TranscriptionConfig| {
+        (
+            config.max_duration_ms,
+            config.max_bytes,
+            config.transcription_timeout_secs,
+            config.allow_network,
+            config.verify_hash,
+        )
+    };
+    let request_limits = (Some(12_000), Some(4_194_304), 25, false, true);
+    assert_eq!(request.transcription.as_ref().map(config_values), Some(request_limits));
+
+    let resolve_input = |mut value| {
+        remote::prepare_input_override(&request, &mut value).expect("input overrides merge");
+        let mut input: FileExtractionConfig = serde_json::from_value(value).expect("typed input config");
+        policy
+            .check_input_llm_stages(&request, &input)
+            .expect("ordinary options do not change provider selection");
+        remote::adopt_input_operator_policy(&mut input, &request);
+        remote::hold_input_to_server_limits(&mut input, &operator);
+        request.with_file_overrides(&input)
+    };
+
+    let first = resolve_input(json!({
+        "transcription": {
+            "language": "fr",
+            "timestamps": true,
+            "max_duration_ms": 15_000,
+            "max_bytes": 1_048_576
+        }
+    }));
+    let first = first.transcription.expect("per-input transcription settings");
+    assert_eq!(config_values(&first), (Some(12_000), Some(1_048_576), 25, false, true));
+    assert_eq!(first.language.as_deref(), Some("fr"));
+    assert!(first.timestamps);
+
+    let second = resolve_input(json!({"pages": {"extract_pages": true}}));
+    assert!(second.pages.expect("per-input page setting").extract_pages);
+    let second = second.transcription.expect("inherited transcription settings");
+    assert_eq!(config_values(&second), request_limits);
+    assert_eq!(second.language.as_deref(), Some("en"));
+    assert!(!second.timestamps);
+}
