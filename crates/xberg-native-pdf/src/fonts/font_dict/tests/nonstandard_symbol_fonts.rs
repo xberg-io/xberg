@@ -268,6 +268,17 @@ fn tex_product_glyph_names_keep_the_operator_without_tounicode() {
     assert_codes(&font, &[(65, "∏"), (66, "∏")]);
 }
 
+/// The public algebra fixture draws `lscript` at Type 1 CMMI code 96 on page 1524 (#5994).
+#[test]
+fn tex_script_ell_uses_the_named_glyph_when_tounicode_omits_its_slot() {
+    let program = type1_program(&[(65, "lscript"), (96, "lscript"), (97, "lsquare"), (98, "zzUnknown")]);
+    let mut font = type1_font("/BaseFont /ABCDEF+CMMI12", &program);
+    font.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+
+    assert_codes(&font, &[(65, "Z"), (97, "ℓ"), (98, "�")]);
+    assert_codes(&font, &[(96, "ℓ")]);
+}
+
 /// The glyphs are `A` on code 65 and `H` on code 1.
 #[test]
 fn the_glyph_names_of_a_type1c_program_come_before_the_chart() {
