@@ -55,6 +55,42 @@ fn assert_refused(renderer: &mut PageRenderer, document: &PdfDocument) {
 }
 
 #[test]
+fn ocr_rgb8_bridge_retries_a_measured_source_refusal_but_keeps_an_admitted_dpi() {
+    let document = source::document(&source::jpeg(600), 600, false);
+    let render = |max_working_bytes| {
+        crate::rendering::render_rgb8_page_with_source_budget_retries(&document, 0, 300, 72, max_working_bytes)
+            .expect("the ordinary unmasked image is reducible within the supplied cap")
+    };
+
+    let (retried, retry_dpi, _) = render(300 * 1024);
+    assert!((72..300).contains(&retry_dpi), "retry DPI was {retry_dpi}");
+    assert!(retried.data.chunks_exact(3).any(|pixel| pixel == [0, 0, 0]));
+
+    let (_, admitted_dpi, _) = render(8 * 1024 * 1024);
+    assert_eq!(admitted_dpi, 300);
+
+    let mut fixed = PageRenderer::new(RenderOptions {
+        dpi: 300,
+        ..Default::default()
+    });
+    fixed.options.scale_override = Some(300.0 / 72.0);
+    fixed.retry_source_image_budget = true;
+    let error = match fixed.render_page_with_budget(
+        0,
+        &document,
+        Some(PngRenderBudget {
+            max_working_bytes: 300 * 1024,
+            minimum_dpi: 72,
+        }),
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("a fixed-scale render must keep its measured source refusal"),
+    };
+    assert!(error.to_string().contains("working budget"), "{error}");
+    assert!(fixed.reported_source_budget_exceeded);
+}
+
+#[test]
 fn render_bridge_marks_only_a_qualified_source_image_budget_excess() {
     let oversized = source::document(&source::jpeg(LARGE), LARGE, false);
     let (error, exceeded) = super::super::render_png_page_with_budget_evidence(&oversized, 0, 72, 72, TIGHT)
