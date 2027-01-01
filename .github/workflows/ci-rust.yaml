@@ -38,6 +38,12 @@ on:
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact proof branch commit to verify
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -57,3 +63,135 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  proof-5996:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5996-bounded-ocr-refresh' &&
+          github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
+    name: 5996 bounded OCR whitespace proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the dispatched proof projection
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          EXPECTED_PARENT: fb4e102798d3bcd753f7f81101c3433d630aa8d0
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "expected_commit must be a full lowercase commit SHA" >&2; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_COMMIT" && "$EXPECTED_COMMIT" == "$GITHUB_SHA" ]] || {
+            echo "checked out commit differs from the dispatched proof commit" >&2
+            exit 1
+          }
+          [[ "$(git rev-parse HEAD^)" == "$EXPECTED_PARENT" ]] || {
+            echo "proof commit does not have the reviewed current-main parent" >&2
+            exit 1
+          }
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: |
+            pdf/regression_pages/nasa-naca-report-1135-p25.pdf
+            pdf/regression_pages/usgs-ofr20221090-p26.pdf
+            pdf/regression_pages/gsa-sf1449-p2.pdf
+            pdf/regression_pages/gutenberg-38769-p281.pdf
+            pdf/regression_pages/irs-p946--2024-p4.pdf
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime for the layout route
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - name: Stage and verify the pinned layout models
+        uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the staged layout models
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "${XBERG_CACHE_DIR:?}/layout"
+
+      - name: Install pinned English OCR data
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/xberg-5996-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Collect and run the bounded semantic comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=pdf,ocr,layout-detection,bundle-tessdata-eng
+          args=(test --locked -p xberg --features "$features" --test pdf_5996_bounded_whitespace_receipt)
+          test_names=(
+            nasa_naca_report_1135_p25
+            usgs_ofr20221090_p26
+            gsa_sf1449_p2
+            gutenberg_38769_p281
+            irs_p946__2024_p4
+          )
+          passed=0
+          failures=0
+          for test_name in "${test_names[@]}"; do
+            page="${test_name//_/-}"
+            list_log="$RUNNER_TEMP/5996-${test_name}-list.log"
+            run_log="$RUNNER_TEMP/5996-${test_name}-run.log"
+            if ! cargo "${args[@]}" -- --exact "$test_name" --list --color never 2>&1 | tee "$list_log"; then
+              echo "could not collect page proof: $page" >&2
+              failures=$((failures + 1))
+              continue
+            fi
+            if ! grep -Fxq "$test_name: test" "$list_log" || ! grep -Fxq '1 test, 0 benchmarks' "$list_log"; then
+              echo "page proof did not collect exactly one test: $page" >&2
+              failures=$((failures + 1))
+              continue
+            fi
+            if ! cargo "${args[@]}" -- --exact "$test_name" --color never --nocapture 2>&1 | tee "$run_log"; then
+              echo "page proof failed: $page" >&2
+              failures=$((failures + 1))
+              continue
+            fi
+            if ! grep -Fxq "test $test_name ... ok" "$run_log" || \
+              ! grep -Fq 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$run_log" || \
+              ! grep -Fq "5996_candidate page=$page " "$run_log"; then
+              echo "page proof is missing its exact positive receipt: $page" >&2
+              failures=$((failures + 1))
+              continue
+            fi
+            passed=$((passed + 1))
+          done
+          if [[ "$passed" -ne 5 || "$failures" -ne 0 ]]; then
+            echo "expected five individually successful page receipts, passed=$passed failed=$failures" >&2
+            exit 1
+          fi
