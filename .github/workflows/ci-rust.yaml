@@ -1,59 +1,198 @@
-name: CI Rust
+name: Qualify current Docling OCR cache lifecycle
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof commit tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  caption-full-profile:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5725-d7-cache' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 160
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      RUST_TEST_THREADS: "1"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_REQUIRE_TESSDATA: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      BASE: d7aeae83f4c65cf4f889edb5ae85add3c69cf4c2
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      DISPATCH_TREE: ${{ inputs.proof_tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          submodules: true
+          persist-credentials: false
+
+      - name: Require exact scratch instrumentation on signed main
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$DISPATCH_TREE" = "$(git rev-parse 'HEAD^{tree}')"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml crates/xberg/src/ocr/processor/execution.rs \
+            crates/xberg/tests/helpers/mod.rs crates/xberg/tests/pdf_ocr_caption_2530.rs) \
+            <(git diff --name-only "$BASE" HEAD)
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          test "$(git rev-parse HEAD:crates/xberg/src/ocr/processor/execution.rs)" = 22b87fa59748e3f3ad5a4a1e0c6fb5cbd7ffb541
+          test "$(git rev-parse HEAD:crates/xberg/tests/helpers/mod.rs)" = b131695b9a065f564ee5931760cdc5b86a4ed91e
+          test "$(git rev-parse HEAD:crates/xberg/tests/pdf_ocr_caption_2530.rs)" = 6ed6af9141559f6942c4fde21d148bbb32dc30cd
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: pdf_scanned/docling_scanned.pdf
+
+      - name: Verify the exact public fixture bytes
+        shell: bash
+        run: |
+          printf '%s  %s\n' 874bada67b7bf700d42df25265823799955ae37ba3ec0e283747d1f2cd5d94f7 \
+            test_documents/pdf_scanned/docling_scanned.pdf | sha256sum --check
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Provision the pinned English and orientation models
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5725-d7-tessdata")"
+          test -s "$tessdata/eng.traineddata"
+          test -s "$tessdata/osd.traineddata"
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Verify the exact cache test and relay only scalar receipts
+        shell: bash
+        env:
+          XBERG_PROOF_5725_CACHE: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/5725-cache.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          selector=caption_prose_is_identical_with_the_caches_cold_warm_and_off
+          rc=0
+          cargo test --locked -p xberg \
+            --features full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng \
+            --test pdf_ocr_caption_2530 -- --exact --show-output --test-threads=1 "$selector" \
+            >"$log" 2>&1 || rc=$?
+          python3 - "$log" "$rc" "$selector" <<'PY'
+          """Relay only scalar OCR lifecycle receipts from the isolated Docling test child."""
+
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          name = sys.argv[3]
+          outer = re.findall(rf"^test {re.escape(name)} \.\.\. (ok|FAILED)$", log, re.M)
+          collected = log.splitlines().count("running 1 test")
+          errors = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", log, re.M)))
+          phase_names = ("off", "cold", "warm")
+          begin = log.splitlines().count("proof5725 child=begin")
+          end = re.findall(r"^proof5725 child=end passed=([01])$", log, re.M)
+          block = re.search(
+              r"^proof5725 child=begin\n(.*?)^proof5725 child=end passed=[01]$", log, re.M | re.S
+          )
+          trace = {
+              phase: {key: 0 for key in ("attempted", "disk_hits", "disk_misses", "lookup_errors", "accepted", "submitted", "completed", "written")}
+              for phase in phase_names
+          }
+          phase = None
+          rounds = []
+          payloads = {}
+          counts = {}
+          invalid = 0
+
+          for line in block.group(1).splitlines() if block else ():
+              if match := re.fullmatch(r"proof5725 round=(off|cold|warm)", line):
+                  phase = match[1]
+                  rounds.append(phase)
+              elif phase is None:
+                  invalid += 1
+                  continue
+              elif match := re.fullmatch(r"proof5725 payload bytes=([0-9]{1,9}) sha256=([0-9a-f]{64}) suffix=(wrapped|joined|unmatched)", line):
+                  if phase in payloads:
+                      invalid += 1
+                  payloads[phase] = (int(match[1]), match[2], match[3])
+              elif match := re.fullmatch(r"proof5725 lookups round=(off|cold|warm) total=([0-9]{1,5}) hits=([0-9]{1,5})", line):
+                  if match[1] != phase or phase in counts:
+                      invalid += 1
+                  counts[phase] = (int(match[2]), int(match[3]))
+              elif match := re.fullmatch(r"proof5725 cache=lookup outcome=(hit|miss|error)", line):
+                  trace[phase]["attempted"] += 1
+                  trace[phase][{"hit": "disk_hits", "miss": "disk_misses", "error": "lookup_errors"}[match[1]]] += 1
+              elif line == "proof5725 cache=usable_hit":
+                  trace[phase]["accepted"] += 1
+              elif line == "proof5725 cache=store_submitted":
+                  trace[phase]["submitted"] += 1
+              elif match := re.fullmatch(r"proof5725 cache=store_completed ok=([01])", line):
+                  trace[phase]["completed"] += 1
+                  trace[phase]["written"] += int(match[1])
+              elif not re.fullmatch(r"proof5725 cache=store_gate enabled=[01] orientation_failed=[01] stopped=[01]", line):
+                  invalid += 1
+                  continue
+              print(line)
+
+          for key in phase_names:
+              print(f"proof5725 phase={key}", *(f"{name}={value}" for name, value in trace[key].items()))
+
+          warm_fail = "the warm read was not answered by the OCR cache" in log
+          suffix_fail = any(payload[-1] == "unmatched" for payload in payloads.values())
+          print(
+              f"proof5725 summary exit={status} collected={collected} named={','.join(outer) or 'none'} "
+              f"rounds={len(rounds)} payloads={len(payloads)} lookup_rows={len(counts)} "
+              f"child_sections={begin} invalid={invalid} warm_assertion={int(warm_fail)} "
+              f"suffix_assertion={int(suffix_fail)} compiler_codes={','.join(errors) or 'none'}"
+          )
+          if status or outer != ["ok"] or errors or collected != 1 or begin != 1 or end != ["1"] or invalid:
+              sys.exit(1)
+          if rounds != list(phase_names) or set(payloads) != set(phase_names) or set(counts) != set(phase_names):
+              sys.exit("cache receipt incomplete")
+          if len(set(payloads.values())) != 1 or suffix_fail or payloads["off"][0] <= 0:
+              sys.exit("cache payload receipt mismatch")
+          if (
+              counts["off"] != (0, 0)
+              or trace["off"]["attempted"] != 0
+              or counts["cold"][0] <= counts["cold"][1]
+              or trace["cold"]["disk_misses"] == 0
+              or trace["cold"]["written"] == 0
+              or not counts["warm"][0] == counts["warm"][1] > 0
+              or not trace["warm"]["attempted"] == trace["warm"]["disk_hits"] == trace["warm"]["accepted"] > 0
+          ):
+              sys.exit("cache lookup or accepted-hit receipt mismatch")
+          PY

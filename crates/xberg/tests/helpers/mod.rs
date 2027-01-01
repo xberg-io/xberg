@@ -524,6 +524,21 @@ pub fn run_with_private_cache(test: &str) {
         .env("XBERG_CACHE_DIR", cache.path())
         .output()
         .expect("run isolated cache test");
+    if std::env::var_os("XBERG_PROOF_5725_CACHE").is_some() {
+        eprintln!("proof5725 child=begin");
+        for line in String::from_utf8_lossy(&output.stderr).lines() {
+            if line.starts_with("proof5725 ") {
+                eprintln!("{line}");
+            }
+        }
+        let passed = output.status.success()
+            && String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;"))
+                .count()
+                == 1;
+        eprintln!("proof5725 child=end passed={}", u8::from(passed));
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success()
@@ -570,17 +585,38 @@ impl OcrCacheTrace {
         T: PartialEq + std::fmt::Debug,
     {
         self.take_lookups();
+        let proof = std::env::var_os("XBERG_PROOF_5725_CACHE").is_some();
+        let observe = |phase: &str, hits: &[bool]| {
+            if proof {
+                eprintln!(
+                    "proof5725 lookups round={phase} total={} hits={}",
+                    hits.len(),
+                    hits.iter().filter(|&&hit| hit).count()
+                );
+            }
+        };
+        if proof {
+            eprintln!("proof5725 round=off");
+        }
         let uncached = read(false).await;
-        assert_eq!(
-            self.take_lookups(),
-            Vec::<bool>::new(),
-            "a read with the cache off looked it up"
-        );
-        assert_eq!(read(true).await, uncached, "cold");
+        let off = self.take_lookups();
+        observe("off", &off);
+        assert_eq!(off, Vec::<bool>::new(), "a read with the cache off looked it up");
+        if proof {
+            eprintln!("proof5725 round=cold");
+        }
+        let cold_payload = read(true).await;
         let cold = self.take_lookups();
+        observe("cold", &cold);
+        assert_eq!(cold_payload, uncached, "cold");
         assert!(cold.contains(&false), "the cold read missed nothing: {cold:?}");
-        assert_eq!(read(true).await, uncached, "warm");
+        if proof {
+            eprintln!("proof5725 round=warm");
+        }
+        let warm_payload = read(true).await;
         let warm = self.take_lookups();
+        observe("warm", &warm);
+        assert_eq!(warm_payload, uncached, "warm");
         assert!(
             !warm.is_empty() && warm.iter().all(|&hit| hit),
             "the warm read was not answered by the OCR cache: {warm:?}"
