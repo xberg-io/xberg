@@ -11,9 +11,12 @@ const CLEAR_WORD_CONFIDENCE: f64 = 0.80;
 /// reach a high confidence too. ~keep
 const CLEAR_WORD_MIN_CHARACTERS: usize = 3;
 
-/// Recognition confidence from which a lone digit is a number. A stray mark of a photo reads as one at
-/// 0.80 (`textocr_scene_02.jpg` reads a `4` that is not printed on it). ~keep
-const LONE_DIGIT_CONFIDENCE: f64 = 0.90;
+/// Recognition confidence from which a word of the primary must not be lost, whatever its length: a
+/// unit such as `kg` is worth as much as a long word. ~keep
+const PRESERVED_WORD_CONFIDENCE: f64 = 0.80;
+/// The same for a lone letter or digit. A stray mark of a photo reads as one at 0.80
+/// (`textocr_scene_02.jpg` reads a `4` that is not printed on it). ~keep
+const PRESERVED_CHARACTER_CONFIDENCE: f64 = 0.90;
 
 /// Most words, noise included, that a read may hold for each of its clear words. `cord_receipt_16.jpg`
 /// reads 6 clear words among 20; the sideways page `complex_document_rotated_270.png` reads 5 among 63
@@ -23,7 +26,7 @@ const WORDS_PER_CLEAR_WORD: usize = 5;
 /// Whether `fallback` holds enough clearly read words to vouch for itself beside its noise, and keeps
 /// what the primary is sure of. On a photo the background reads as a few low-confidence marks
 /// beside the text, and one such mark more or less must not decide between the text and a read of
-/// nothing (#5204). A clear word or number that the primary read more often keeps the primary. ~keep
+/// nothing (#5204). A word that only the primary is sure of, or sure of more often, keeps the primary. ~keep
 pub(super) fn reads_clearly_more(primary: &ExtractedDocument, fallback: &ExtractedDocument) -> bool {
     let clear = clear_word_count(fallback);
     clear >= SPARSE_IMAGE_OCR_MIN_JUDGEABLE_WORDS
@@ -32,9 +35,7 @@ pub(super) fn reads_clearly_more(primary: &ExtractedDocument, fallback: &Extract
         && keeps_certain_words(primary, fallback)
 }
 
-/// Whether `fallback` is sure of each word and number of the primary at least as many times. A short
-/// amount is worth as much as a long one, so numbers count from two characters, and a lone digit counts
-/// when it reads at [`LONE_DIGIT_CONFIDENCE`]. ~keep
+/// Whether `fallback` is sure of each word of the primary at least as many times. ~keep
 fn keeps_certain_words(primary: &ExtractedDocument, fallback: &ExtractedDocument) -> bool {
     let kept = certain_word_counts(fallback);
     certain_word_counts(primary)
@@ -44,11 +45,13 @@ fn keeps_certain_words(primary: &ExtractedDocument, fallback: &ExtractedDocument
 
 fn certain_word_counts(result: &ExtractedDocument) -> HashMap<&str, usize> {
     let mut counts = HashMap::new();
-    for (word, confidence) in confident_words(result) {
-        let number = word.chars().any(char::is_numeric)
-            && (word.chars().filter(|character| character.is_alphanumeric()).count() > 1
-                || confidence >= LONE_DIGIT_CONFIDENCE);
-        if number || is_clear_length(word) {
+    for (word, confidence) in words(result) {
+        let certain = match alphanumeric_count(word) {
+            0 => false,
+            1 => confidence >= PRESERVED_CHARACTER_CONFIDENCE,
+            _ => confidence >= PRESERVED_WORD_CONFIDENCE,
+        };
+        if certain {
             *counts.entry(word).or_insert(0) += 1;
         }
     }
@@ -56,22 +59,22 @@ fn certain_word_counts(result: &ExtractedDocument) -> HashMap<&str, usize> {
 }
 
 fn clear_word_count(result: &ExtractedDocument) -> usize {
-    confident_words(result)
-        .filter(|(word, _)| is_clear_length(word))
+    words(result)
+        .filter(|(word, confidence)| {
+            *confidence >= CLEAR_WORD_CONFIDENCE && alphanumeric_count(word) >= CLEAR_WORD_MIN_CHARACTERS
+        })
         .count()
 }
 
-fn is_clear_length(word: &str) -> bool {
-    word.chars().filter(|character| character.is_alphanumeric()).count() >= CLEAR_WORD_MIN_CHARACTERS
+fn alphanumeric_count(word: &str) -> usize {
+    word.chars().filter(|character| character.is_alphanumeric()).count()
 }
 
-fn confident_words(result: &ExtractedDocument) -> impl Iterator<Item = (&str, f64)> {
+fn words(result: &ExtractedDocument) -> impl Iterator<Item = (&str, f64)> {
     result
         .ocr_elements
         .iter()
-        .filter(|element| {
-            element.level == OcrElementLevel::Word && element.confidence.recognition >= CLEAR_WORD_CONFIDENCE
-        })
+        .filter(|element| element.level == OcrElementLevel::Word)
         .map(|element| (element.text.trim(), element.confidence.recognition))
 }
 
@@ -153,13 +156,22 @@ mod tests {
     }
 
     #[test]
-    fn a_short_number_that_only_the_primary_reads_keeps_the_primary() {
-        for number in ["42", "7", "5%"] {
-            let primary = read(&[(number, 0.95), ("-", 0.0), ("|", 0.05), ("~", 0.1)]);
+    fn a_short_word_that_only_the_primary_reads_keeps_the_primary() {
+        for (word, confidence) in [
+            ("42", 0.95),
+            ("7", 0.95),
+            ("5%", 0.95),
+            ("kg", 0.95),
+            ("kg", 0.80),
+            ("L", 0.95),
+        ] {
+            let primary = read(&[(word, confidence), ("-", 0.0), ("|", 0.05), ("~", 0.1)]);
             let mut words = PHOTO_FALLBACK.to_vec();
-            assert!(!should_select_sparse_fallback(&primary, &read(&words)), "{number}");
-            words.push((number, 0.95));
-            assert!(should_select_sparse_fallback(&primary, &read(&words)), "{number}");
+            assert!(!has_robust_word_confidence_distribution(&primary), "{word}");
+            assert!(!has_robust_word_confidence_distribution(&read(&words)), "{word}");
+            assert!(!should_select_sparse_fallback(&primary, &read(&words)), "{word}");
+            words.push((word, 0.95));
+            assert!(should_select_sparse_fallback(&primary, &read(&words)), "{word}");
         }
     }
 
@@ -171,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_word_that_the_primary_reads_more_often_keeps_the_primary() {
-        for (word, kept) in [("45,455", 1), ("42", 1)] {
+        for (word, kept) in [("45,455", 1), ("42", 1), ("kg", 1)] {
             let primary = read(&[(word, 0.95), (word, 0.95), ("-", 0.0), ("|", 0.05), ("~", 0.1)]);
             let mut words = PHOTO_FALLBACK.to_vec();
             words.extend(vec![(word, 0.95); kept]);
