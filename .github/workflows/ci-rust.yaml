@@ -1,59 +1,165 @@
-name: CI Rust
+name: Verify ordered OCR cell coverage
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Signed workflow and test tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  comparison:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5749-page-table-coverage-evidence'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+      BASE: 77f2e089e2a4cb9b400c8362f98b574024783372
+      TEST_TREE: d10df4560893a7b8c20893fd3991c661809bf969
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact current main and test-only scope
+        shell: bash
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse HEAD:test_documents)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          root=crates/xberg/tests/ocr_table_page_projection_5749
+          workflow=.github/workflows/ci-rust.yaml
+          diff -u <(printf '%s\n' "$workflow" "$root.rs" "$root/coverage.rs") <(git diff --name-only "$BASE" HEAD)
+          index="$RUNNER_TEMP/5749-test.index"
+          GIT_INDEX_FILE="$index" git read-tree HEAD
+          blob=$(git rev-parse "$BASE:$workflow")
+          GIT_INDEX_FILE="$index" git update-index --cacheinfo "100644,$blob,$workflow"
+          test "$(GIT_INDEX_FILE="$index" git write-tree)" = "$TEST_TREE"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          cache: "false"
+          include: |
+            pdf/regression_pages/budget-fy1997-historical-tables-p26.pdf
+            pdf/regression_pages/irs-i1040tt--2024-p19.pdf
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5749-page-grid-projection
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the two external PDFs and exact layout models
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          sha256sum --check <<'PINNED'
+          4a325da9843c28f6ff6075d62ce61d7865dc5daf0bc3da734109d6328334eade  test_documents/pdf/regression_pages/budget-fy1997-historical-tables-p26.pdf
+          d07c087c1787b82c5b33ec74a9124750b20f819c5ee76be9a9fb4f18825abdb3  test_documents/pdf/regression_pages/irs-i1040tt--2024-p19.pdf
+          PINNED
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          tessdata="$RUNNER_TEMP/5749-grid-tessdata"
+          mkdir "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 "$tessdata/eng.traineddata" |
+            sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\nXBERG_TESSDATA_SYSTEM_PATHS=0\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Measure exact native and OCR cell coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5749-coverage.XXXXXX")"
+          control=coverage::ordered_cell_coverage_requires_each_repeated_cell_in_order
+          p26=budget_amount_appears_once_in_both_table_projections_and_markdown_views
+          p19=irs_page_and_document_publish_the_same_resolved_ocr_grid
+          features=quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,ort-dynamic,api
+          run_case() {
+            local label=$1 selector=$2 rc=0
+            shift 2
+            cargo test --locked -p xberg --no-default-features --features "$features" \
+              --test ocr_table_page_projection_5749 -- \
+              --exact "$selector" --show-output --test-threads=1 "$@" \
+              > "$dir/$label.log" 2>&1 || rc=$?
+            printf '%s\n' "$rc" > "$dir/$label.exit"
+          }
+          run_case unit "$control"
+          run_case p26 "$p26" --ignored
+          run_case p19 "$p19" --ignored
+          python3 - "$dir" "$control" "$p26" "$p19" <<'PYTHON'
+          import re
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          names = 'page_rows document_rows page_overlap document_overlap page_cells document_cells absent unique ambiguous same_row repeated_target out_of_order'.split()
+          pattern = re.compile('proof5749_coverage ' + ' '.join(fr'{key}=([0-9]{{1,6}})' for key in names))
+          qualified = True
+          for lane, selector in zip(('unit', 'p26', 'p19'), sys.argv[2:], strict=True):
+              log = (directory / f'{lane}.log').read_text(errors='replace')
+              rc = int((directory / f'{lane}.exit').read_text())
+              expected = 'FAILED' if lane == 'p19' else 'ok'
+              exactly_one = log.splitlines().count('running 1 test') == 1
+              exact_name = log.splitlines().count(f'test {selector} ... {expected}') == 1
+              shape_red = re.search(r'failed: resolved OCR grid shape parity\n\s*left: \(68, 18\)\n\s*right: \(68, 9\)', log)
+              rows = [line for line in log.splitlines() if line.startswith('proof5749_coverage ')]
+              codes = sorted(set(re.findall(r'^error\[([A-Z][0-9]{4})\]:', log, re.M)))
+              good = exactly_one and exact_name and not codes and rc == (101 if lane == 'p19' else 0)
+              good &= lane != 'p19' or bool(shape_red)
+              if lane == 'unit':
+                  good &= not rows
+              else:
+                  match = pattern.fullmatch(rows[0]) if len(rows) == 1 else None
+                  if match is None:
+                      unavailable = re.fullmatch(r'proof5749_coverage unavailable=table_count page_tables=[0-9]{1,6} document_tables=[0-9]{1,6}', rows[0]) if len(rows) == 1 else None
+                      if unavailable:
+                          print(f'lane={lane} {rows[0]}')
+                      good = False
+                  else:
+                      fields = dict(zip(names, map(int, match.groups()), strict=True))
+                      total = fields['absent'] + fields['unique'] + fields['ambiguous']
+                      good &= 0 < total <= fields['page_rows'] and fields['page_cells'] >= total
+                      good &= 0 < fields['document_rows'] and 0 < fields['document_cells']
+                      good &= 0 <= fields['page_overlap'] <= 1000 and 0 <= fields['document_overlap'] <= 1000
+                      good &= fields['same_row'] <= total and fields['repeated_target'] <= fields['unique']
+                      good &= fields['out_of_order'] <= fields['unique']
+                      print(f'lane={lane} {rows[0]}')
+              print(f'lane={lane} exit={rc} exactly_one={int(exactly_one)} named={int(exact_name)} rows={len(rows)} compiler_codes={",".join(codes) or "none"} qualified={int(good)}')
+              qualified &= good
+          if not qualified:
+              sys.exit('Required ordered cell coverage receipts were missing or changed')
+          PYTHON
