@@ -28,6 +28,7 @@ pub(super) fn printed_lines(
     if source_entries == 0 || !within_work_limit(lines, tables.len(), source_entries) {
         return HashMap::new();
     }
+    let trace = std::env::var_os("XBERG_PROOF_5993_SOURCE_IDENTITY").is_some();
     let mut candidates = Vec::new();
     let mut body_occurrences = HashMap::<SourceWord, usize>::new();
     for (paragraph_index, (paragraph, texts)) in paragraphs.iter().zip(texts).enumerate() {
@@ -58,6 +59,12 @@ pub(super) fn printed_lines(
             let Some(rows) = table.ocr_read.layout_words() else {
                 continue;
             };
+            if trace {
+                let anchors = proof_5993_anchor_bits(text);
+                if matches!(anchors, 3 | 12) {
+                    trace_source((anchors, paragraph_index, line_index), rows, rect, text, line);
+                }
+            }
             let Some(words) = matching_source_words(rows, rect, text) else {
                 continue;
             };
@@ -180,4 +187,95 @@ mod tests {
         assert!(!within_work_limit(100, 7, 1000));
         assert!(!within_work_limit(usize::MAX, usize::MAX, usize::MAX));
     }
+}
+
+fn proof_5993_anchor_bits(text: &str) -> u8 {
+    text.split_whitespace().fold(0, |bits, word| {
+        bits | match word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.') {
+            "Canola" => 1,
+            "31.83" => 2,
+            "Sesame" => 4,
+            "16.83" => 8,
+            _ => 0,
+        }
+    })
+}
+
+#[allow(clippy::print_stderr)]
+fn trace_source(
+    (anchors, paragraph, line): (u8, usize, usize),
+    rows: &[Vec<LayoutOcrWord>],
+    (left, bottom, right, top): (f32, f32, f32, f32),
+    text: &str,
+    body: &PdfLine,
+) {
+    #[cfg(any(feature = "office", feature = "quality"))]
+    use unicode_normalization::UnicodeNormalization;
+    fn nfc(text: &str) -> String {
+        #[cfg(any(feature = "office", feature = "quality"))]
+        return text.nfc().collect();
+        #[cfg(not(any(feature = "office", feature = "quality")))]
+        text.to_owned()
+    }
+    fn boundary(text: &str) -> String {
+        nfc(text.trim_matches(|c: char| c.is_ascii_punctuation()))
+    }
+    let inside = |word: &LayoutOcrWord| {
+        let b = word.bounds;
+        (f64::from(left)..=f64::from(right)).contains(&f64::midpoint(b.x0, b.x1))
+            && (f64::from(bottom)..=f64::from(top)).contains(&f64::midpoint(b.y0, b.y1))
+    };
+    let mut placed: Vec<_> = rows.iter().flatten().filter(|word| inside(word)).take(33).collect();
+    let words: Vec<_> = text.split_whitespace().take(33).collect();
+    if placed.len() > 32 || words.len() > 32 {
+        return;
+    }
+    let source: Vec<_> = placed.iter().copied().map(|word| word.text.as_ref()).collect();
+    let body_nfc: Vec<_> = words.iter().map(|word| nfc(word)).collect();
+    let source_nfc: Vec<_> = source.iter().map(|word| nfc(word)).collect();
+    let mut body_sorted = body_nfc.clone();
+    let mut source_sorted = source_nfc.clone();
+    body_sorted.sort_unstable();
+    source_sorted.sort_unstable();
+    let participating: Vec<_> = rows.iter().filter(|row| row.iter().any(inside)).collect();
+    let missing_in_row_outside = body_nfc
+        .iter()
+        .filter(|token| {
+            !source_nfc.contains(token)
+                && participating
+                    .iter()
+                    .flat_map(|row| row.iter())
+                    .any(|word| nfc(&word.text) == token.as_str())
+        })
+        .count();
+    let segment_exact = placed
+        .iter()
+        .filter(|word| {
+            let b = word.bounds;
+            let x = f64::midpoint(b.x0, b.x1);
+            let y = f64::midpoint(b.y0, b.y1);
+            body.segments.iter().any(|segment| {
+                (f64::from(segment.x)..=f64::from(segment.x + segment.width)).contains(&x)
+                    && (f64::from(segment.y)..=f64::from(segment.y + segment.height)).contains(&y)
+                    && segment.text.split_whitespace().any(|text| text == word.text.as_ref())
+            })
+        })
+        .count();
+    placed.sort_by(|a, b| a.bounds.x0.total_cmp(&b.bounds.x0));
+    eprintln!(
+        "proof5993_identity anchors={anchors} paragraph={paragraph} line={line} body={} placed={} rows={} exact={} nfc={} nfc_available={} boundary={} reorder={} x_order={} concat={} segment_exact={segment_exact} missing_in_row_outside={missing_in_row_outside} ids=unavailable",
+        words.len(),
+        source.len(),
+        participating.len(),
+        words == source,
+        body_nfc == source_nfc,
+        cfg!(any(feature = "office", feature = "quality")),
+        words
+            .iter()
+            .map(|word| boundary(word))
+            .eq(source.iter().map(|word| boundary(word))),
+        body_sorted == source_sorted,
+        placed.iter().map(|word| word.text.as_ref()).eq(words.iter().copied()),
+        body_nfc.concat() == source_nfc.concat(),
+    );
 }
