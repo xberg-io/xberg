@@ -113,3 +113,117 @@ fn tracked_header_digits_stay_separate_columns() {
         assert_text(&stream, expected);
     }
 }
+
+/// Shows each string at its own `Tm`, `(scale, string, tracking, gap)`: `tracking` is the `Tc` in em and
+/// `gap` the room in em between the end of the string's last glyph and the next string (#6194).
+fn placed_strings(shows: &[(f32, &str, f32, f32)], open: &str, close: &str) -> String {
+    let mut x = 72.0;
+    let mut stream = String::new();
+    for &(scale, string, tracking, gap) in shows {
+        stream.push_str(&format!(
+            "{open} {scale:.2} 0 0 10 {x:.2} 700 Tm {tracking:.2} Tc ({string}) Tj {close} "
+        ));
+        let letters = string.len() as f32;
+        x += (0.5 * letters + tracking * (letters - 1.0) + gap) * scale;
+    }
+    stream
+}
+
+/// Reads `shows` in one text object and in a text object for each string.
+fn assert_placed(shows: &[(f32, &str, f32, f32)], text: &str) {
+    assert_text(&format!("BT /F1 1 Tf {} ET", placed_strings(shows, "", "")), text);
+    assert_text(&placed_strings(shows, "BT /F1 1 Tf", "ET"), text);
+}
+
+#[test]
+fn should_split_a_two_letter_show_that_opens_a_run() {
+    assert_placed(
+        &[(8.2, "rive", 0.0, 0.0), (9.0, "rb", 0.36, 0.0), (7.6, "ank", 0.0, 0.0)],
+        "river bank",
+    );
+}
+
+#[test]
+fn should_not_split_after_a_two_letter_show_whose_last_spacing_a_tm_takes_back() {
+    let shows = [
+        (10.0, "rive", 0.0, 0.0),
+        (10.0, "rb", 0.36, 0.0),
+        (10.0, "ank", 0.0, 0.0),
+    ];
+    assert_placed(&shows, "river bank");
+}
+
+#[test]
+fn should_split_after_a_two_letter_show_when_the_next_string_starts_past_its_spacing() {
+    let shows = [
+        (10.0, "rive", 0.0, 0.0),
+        (10.0, "ra", 0.36, 0.36),
+        (10.0, "bank", 0.0, 0.0),
+    ];
+    let stream = format!("BT /F1 1 Tf {} ET", placed_strings(&shows, "", ""));
+    assert_text(&stream, "river a bank");
+}
+
+#[test]
+fn should_split_two_letter_shows_that_follow_each_other() {
+    for scales in [[10.0; 4], [8.2, 9.0, 7.6, 8.7]] {
+        let shows = [
+            (scales[0], "g", 0.0, 0.0),
+            (scales[1], "ot", 0.36, 0.0),
+            (scales[2], "oi", 0.36, 0.0),
+            (scales[3], "t", 0.0, 0.0),
+        ];
+        assert_placed(&shows, "go to it");
+    }
+}
+
+/// Letter spacing that runs on from string to string is no word gap, whatever the matrices are.
+#[test]
+fn should_keep_a_letter_spaced_word_of_two_letter_shows_whole() {
+    for scales in [[10.0; 3], [8.2, 9.0, 7.6]] {
+        let shows = [
+            (scales[0], "ga", 0.3, 0.3),
+            (scales[1], "rd", 0.3, 0.3),
+            (scales[2], "en", 0.3, 0.3),
+        ];
+        assert_placed(&shows, "garden");
+    }
+}
+
+/// A spaced two-letter word a word gap after other text does not continue that text's word.
+#[test]
+fn should_keep_a_letter_spaced_two_letter_word_whole_after_a_word_gap() {
+    assert_placed(
+        &[(8.2, "made", 0.0, 0.6), (9.0, "of", 0.3, 0.9), (7.6, "wood", 0.0, 0.0)],
+        "made of wood",
+    );
+}
+
+/// The glyph before a `Tm` that takes its spacing back keeps its own width, so the letters after it keep
+/// their places.
+#[test]
+fn should_keep_the_letters_at_their_places_after_a_spacing_is_taken_back() {
+    let mut font = create_test_font();
+    font.widths = Some(vec![500.0; 95]);
+    font.first_char = Some(32);
+    font.last_char = Some(126);
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), font);
+    let shows = [
+        (10.0, "rive", 0.0, 0.0),
+        (10.0, "rb", 0.36, 0.0),
+        (10.0, "ank", 0.0, 0.0),
+    ];
+    let stream = format!("BT /F1 1 Tf {} ET", placed_strings(&shows, "", ""));
+    let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+    let [span] = spans.as_slice() else {
+        panic!("expected one span: {spans:?}");
+    };
+    assert_eq!(span.text, "river bank");
+    let expected = [5.0, 5.0, 5.0, 5.0, 5.0, 3.6, 5.0, 5.0, 5.0, 5.0];
+    assert_eq!(span.char_widths.len(), expected.len());
+    for (width, expected) in span.char_widths.iter().zip(expected) {
+        assert!((width - expected).abs() < 0.01, "{:?}", span.char_widths);
+    }
+    assert!((span.bbox.width - 48.6).abs() < 0.05, "{:?}", span.bbox);
+}

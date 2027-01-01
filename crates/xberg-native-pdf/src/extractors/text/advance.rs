@@ -1058,6 +1058,7 @@ impl<'doc> TextExtractor<'doc> {
         if let Some(mut buffer) = self.tj_span_buffer.take()
             && !buffer.is_empty()
         {
+            self.tracking_seam = buffer.tracking_seam(self.span_sequence_counter);
             // A run that a continuing `Tm` moved past its last glyph, with no glyph or width change
             // after it, ends at that glyph, not at the `Tm`'s pen. A `Tm` set back into the run and a
             // word-gap lead in the next `TJ` keep the pen width (`ends_at_continuing_tm`). ~keep

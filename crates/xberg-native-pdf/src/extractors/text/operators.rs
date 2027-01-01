@@ -551,6 +551,15 @@ impl<'doc> TextExtractor<'doc> {
         // run's own writing axis (ISO 32000-1 §9.4.4). ~keep
         let cur_font_size = self.state_stack.current().font_size;
         let severe_overlap_pt = self.merging_config.severe_overlap_threshold_pt;
+        if let Some(mut buffer) = self.tj_span_buffer.take() {
+            if buffer.wmode == 0 && !buffer.is_empty() {
+                let (along, across, scale) = self.baseline_reach(buffer.start_matrix, Matrix { a, b, c, d, e, f });
+                if across < 0.5 * cur_font_size * scale {
+                    buffer.take_back_unshown_tracking(along / scale);
+                }
+            }
+            self.tj_span_buffer = Some(buffer);
+        }
         let is_continuation = self.merging_config.merge_tm_tj_runs
             && match self.tj_span_buffer {
                 Some(ref mut buffer)
@@ -728,12 +737,14 @@ impl<'doc> TextExtractor<'doc> {
                     buffer.note_fill(self.state_stack.current());
                 }
                 if self.tj_span_buffer.is_none() {
-                    self.tj_span_buffer = Some(TjBuffer::new_with_provenance_cache(
+                    let mut buffer = TjBuffer::new_with_provenance_cache(
                         self.state_stack.current(),
                         self.current_mcid,
                         self.cached_current_font.clone(),
                         &self.font_provenance_cache,
-                    ));
+                    );
+                    self.continue_tracking_seam(&mut buffer);
+                    self.tj_span_buffer = Some(buffer);
                 }
 
                 self.append_and_advance(&text)?;

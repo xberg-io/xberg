@@ -797,6 +797,26 @@ impl<'doc> TextExtractor<'doc> {
     pub(super) fn forget_drawn_end(&mut self) {
         self.positioned_pen = None;
         self.drawn_end = None;
+        self.tracking_seam = None;
+    }
+
+    /// Give a run that is about to start the character spacing of the run before it, when it continues the
+    /// word that run ends with: same font, same baseline, and a start within `TRACKING_SEAM_EM` of the end
+    /// of its last glyph. A two-letter show that opens the run can then tell a word gap inside it from
+    /// uniform letter spacing (#6194). ~keep
+    pub(super) fn continue_tracking_seam(&mut self, buffer: &mut TjBuffer) {
+        let Some(seam) = self.tracking_seam.take() else {
+            return;
+        };
+        if buffer.wmode != 0 || buffer.font_name != seam.font_name {
+            return;
+        }
+        let (along, across, scale) = self.baseline_reach(seam.start_matrix, buffer.start_matrix);
+        let reach = TRACKING_SEAM_EM * seam.em;
+        if (along - seam.ink_end * scale).abs() <= reach && across <= reach {
+            buffer.last_glyph_tracking = Some(GlyphTracking::untracked(seam.tracking_em));
+            self.trim_unshown_tracking(&seam, scale);
+        }
     }
 
     /// The set-back depth of the pen, when a positioning operator set it back into the run drawn last and
@@ -844,6 +864,24 @@ impl<'doc> TextExtractor<'doc> {
         }
     }
 
+    /// Take the spacing that the page does not show out of the span that the run of `seam` flushed to, so
+    /// that the span ends where the next run starts. `scale` is the user-space length of a text-space unit
+    /// of that run. ~keep
+    fn trim_unshown_tracking(&mut self, seam: &TrackingSeam, scale: f32) {
+        if seam.unshown == 0.0 || self.judges_placed_text() {
+            return;
+        }
+        let Some(span) = self.spans.last_mut().filter(|span| span.sequence == seam.sequence) else {
+            return;
+        };
+        let width = seam.unshown * scale;
+        super::placed_paint::trim_after_last_glyph(span, width, width);
+        // Recording the ink again drops the font of a digit that ends the span. ~keep
+        if let Some(font) = &self.cached_current_font {
+            span.set_terminal_digit_base_font(&font.base_font);
+        }
+    }
+
     /// How far the run drawn last reaches past `pen`, in text space along the baseline of `pen`, when `pen`
     /// is on the baseline of that run and more than a quarter em before its end. ~keep
     fn set_back_depth(&self, pen: Matrix) -> Option<f32> {
@@ -855,7 +893,7 @@ impl<'doc> TextExtractor<'doc> {
 
     /// The user-space distance from the origin of `from` to the origin of `to`, along and across the baseline
     /// of `from`, and the user-space length of one text-space unit of `from`. ~keep
-    fn baseline_reach(&self, from: Matrix, to: Matrix) -> (f32, f32, f32) {
+    pub(super) fn baseline_reach(&self, from: Matrix, to: Matrix) -> (f32, f32, f32) {
         let ctm = self.state_stack.current().ctm;
         let user = |m: &Matrix, x: f32| {
             let p = m.transform_point(x, 0.0);
