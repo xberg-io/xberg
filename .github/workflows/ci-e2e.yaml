@@ -1,49 +1,210 @@
 name: CI E2E
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-6167-typed-callback-runtime-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+  callbacks:
+    name: Callback fixtures (${{ matrix.lang }})
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6167-typed-callback-runtime' && github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lang: csharp
+            runner: ubuntu-latest
+            lto: fat
+          - lang: dart
+            runner: ubuntu-24.04-arm
+            lto: thin
+          - lang: kotlin-android
+            runner: ubuntu-24.04-arm
+            lto: thin
+          - lang: swift
+            runner: ubuntu-24.04-arm
+            lto: thin
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      ORT_VERSION: "1.32.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Require exact candidate and workflow-only overlay
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          product=9a49bb3685021ca10aeb0c8c4a5aa790ce357803
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = cc9e6ee59ac52602f40cdd54ea5c326d4c76f7b6
+          test "$(git show -s --format=%P "$product")" = "66dd17639568d4bf90e368a337aab32cbeb6f74e b71783b72855c557ddb42194af368a8a4edfc42f"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-e2e.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6167-${{ matrix.lang }}-${{ matrix.lto }}
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: ${{ matrix.lang == 'kotlin-android' && 'true' || 'false' }}
+          install-args: ${{ matrix.lang == 'kotlin-android' && 'java' || '' }}
+
+      - uses: actions/setup-dotnet@v6
+        if: matrix.lang == 'csharp'
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: dart-lang/setup-dart@v1
+        if: matrix.lang == 'dart'
+        with:
+          sdk: "3.13.7"
+
+      - uses: android-actions/setup-android@v4
+        if: matrix.lang == 'kotlin-android'
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+          accept-android-sdk-licenses: true
+
+      - uses: xberg-io/actions/setup-gradle@v1
+        if: matrix.lang == 'kotlin-android'
+        with:
+          gradle-version: "9.6.0"
+
+      - uses: xberg-io/actions/setup-swift@v1
+        if: matrix.lang == 'swift'
+        with:
+          swift-version: "6.0"
+
+      - name: Build the required native binding and run exact callback cases
+        shell: bash
+        env:
+          PROOF_LANG: ${{ matrix.lang }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6167-callbacks.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          export PKG_CONFIG_PATH="$PWD/crates/xberg-ffi:${PKG_CONFIG_PATH:-}"
+          export LD_LIBRARY_PATH="$PWD/target/release:/usr/local/lib:${ORT_LIB_LOCATION:-}:${LD_LIBRARY_PATH:-}"
+          root=$PWD
+          rc=0
+          case "$PROOF_LANG" in
+            csharp)
+              bash scripts/e2e/build-mock-server.sh
+              cargo build --locked --release -p xberg-ffi
+              bash scripts/stage_csharp_native_local.sh
+              mkdir -p e2e/csharp/bin/Debug/net10.0
+              cp target/release/libxberg_ffi.so e2e/csharp/bin/Debug/net10.0/
+              filter='FullyQualifiedName=Xberg.PluginApiTests.Test_RegisterEmbeddingBackendTraitBridge|FullyQualifiedName=Xberg.PluginApiTests.Test_RegisterValidatorTraitBridge|FullyQualifiedName=Xberg.PluginApiTests.Test_UnregisterEmbeddingBackendAfterRegister|FullyQualifiedName=Xberg.PluginApiTests.Test_UnregisterValidatorAfterRegister'
+              dotnet test e2e/csharp --filter "$filter" --results-directory "$dir" --logger 'trx;LogFileName=callbacks.trx'                 > "$dir/run.log" 2>&1 || rc=$?
+              ;;
+            dart)
+              (cd packages/dart && dart pub get)
+              cargo build --locked --release -p xberg-dart
+              test -s target/release/libxberg_dart.so
+              export FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR="$root/target/release"
+              export DYLD_FALLBACK_LIBRARY_PATH="$root/target/release"
+              filter='^(register_embedding_backend: trait bridge|register_validator: trait bridge|unregister_embedding_backend|unregister_validator)$'
+              (cd e2e/dart && dart pub get && dart test test/plugin_api_test.dart --concurrency=1 --reporter=json --name "$filter")                 > "$dir/run.log" 2>&1 || rc=$?
+              ;;
+            kotlin-android)
+              # Gradle's normal buildHostJni/copyHostJni builds and loads the real JNI library.
+              suite=io.xberg.e2e.PluginApiTest
+              (cd e2e/kotlin_android && timeout --signal=TERM --kill-after=60 100m gradle test --no-daemon                 --tests "$suite.testRegisterEmbeddingBackendTraitBridge"                 --tests "$suite.testRegisterValidatorTraitBridge"                 --tests "$suite.testUnregisterEmbeddingBackendAfterRegister"                 --tests "$suite.testUnregisterValidatorAfterRegister") > "$dir/run.log" 2>&1 || rc=$?
+              ;;
+            swift)
+              swift --version
+              cargo build --locked --release -p xberg-swift
+              bash scripts/setup-swift-bridge.sh
+              filter='PluginApiTests[./]test(Register(EmbeddingBackend|Validator)TraitBridge|Unregister(EmbeddingBackend|Validator)AfterRegister)$'
+              bash scripts/e2e/run-with-mock-server.sh bash -c 'cd e2e/swift_e2e && swift test --filter "$1"' \
+                _ "$filter" > "$dir/run.log" 2>&1 || rc=$?
+              ;;
+            *) exit 2 ;;
+          esac
+          printf 'language=%s runtime_exit=%d\n' "$PROOF_LANG" "$rc"
+          if [[ "$rc" != 0 ]]; then
+            grep -Eo 'error (CS[0-9]{4}|E[0-9]{4})|UnsatisfiedLinkError|DllNotFoundException|No tests found' "$dir/run.log"               | sort -u | head -15 || true
+            exit "$rc"
+          fi
+          python3 - "$PROOF_LANG" "$dir" <<'PYCODE'
+          import json
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          lang, scratch = sys.argv[1:]
+          scratch = Path(scratch)
+          suffixes = {"RegisterEmbeddingBackendTraitBridge", "RegisterValidatorTraitBridge",
+                      "UnregisterEmbeddingBackendAfterRegister", "UnregisterValidatorAfterRegister"}
+          dart_names = {"register_embedding_backend: trait bridge", "register_validator: trait bridge",
+                        "unregister_embedding_backend", "unregister_validator"}
+          def qualify():
+              if lang == "csharp":
+                  root = ET.parse(scratch / "callbacks.trx")
+                  rows = [(row.attrib["testName"].rsplit(".", 1)[-1], row.attrib["outcome"])
+                          for row in root.findall(".//{*}UnitTestResult")]
+                  return len(rows) == 4 and set(rows) == {("Test_" + name, "Passed") for name in suffixes}
+              if lang == "kotlin-android":
+                  files = list(Path("e2e/kotlin_android/build/test-results").glob("**/TEST-io.xberg.e2e.PluginApiTest.xml"))
+                  if len(files) != 1:
+                      return False
+                  rows = ET.parse(files[0]).findall("./testcase")
+                  wanted = {"test" + name for name in suffixes}
+                  return (len(rows) == 4 and {row.attrib["name"].removesuffix("()") for row in rows} == wanted
+                          and all(not any(row.find(kind) is not None for kind in ("failure", "error", "skipped")) for row in rows))
+              text = (scratch / "run.log").read_text(errors="replace")
+              if lang == "dart":
+                  events = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+                  started = {e["test"]["id"]: e["test"]["name"] for e in events if e.get("type") == "testStart"
+                             and e["test"]["name"] in dart_names}
+                  done = [(started[e["testID"]], e.get("result"), e.get("skipped")) for e in events
+                          if e.get("type") == "testDone" and e["testID"] in started]
+                  return (len(started) == len(done) == 4
+                          and set(done) == {(name, "success", False) for name in dart_names}
+                          and sum(e.get("type") == "done" and e.get("success") is True for e in events) == 1)
+              passed = re.findall(r"^Test Case '.*PluginApiTests[./](test\w+)' passed", text, re.M)
+              return (len(passed) == 4 and set(passed) == {"test" + name for name in suffixes}
+                      and bool(re.search(r"Executed 4 tests, with 0 failures", text)))
+          try:
+              qualified = qualify()
+          except (OSError, ValueError, KeyError, ET.ParseError):
+              qualified = False
+          if not qualified:
+              raise SystemExit("Required four named callback registration and teardown cases did not qualify")
+          print(f"language={lang} registration_cases=2 teardown_cases=2 passed=4 skipped=0")
+          PYCODE
