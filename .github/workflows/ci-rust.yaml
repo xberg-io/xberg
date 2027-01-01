@@ -1,59 +1,250 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed final tree with the workflow overlay
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-5856-tall-source-read-rotation-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
+  qualify-source-strip-read-rotation:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5856-tall-source-read-rotation' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      BASE: 2f94867c7d726cc94ca2dfbf66b230815a736145
+      BASE_TREE: 05645aa2be751a9e2dde6764dcdaab1f70da9117
+      TEST_TREE: f664b9bc4d699e35e27438876dffdb4f038e1e4d
+      PRODUCT_TREE: 186186a06c3697fda93d824ae6738fde0f824477
+      DISPATCH_TREE: ${{ inputs.proof_tree }}
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      GUIDE_SHA256: 04c76db01e20d7641e886b2403bea2df5757dfe9b4be7a283ee44d1861081a06
+      ROTATED_CONTROL_SHA256: 32ce4046db6286cfc75ca941ffcbbe08d584c1fdfc2d1cfd128ecc0fdf9f5936
+      ENGLISH_SHA256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+      NATIVE_FEATURES: pdf,ocr,tokio-runtime,bundle-tessdata-eng
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: "0"
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Require exact base, tests, product, and workflow-only overlay
+        shell: bash
+        id: exact
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ "$DISPATCH_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse 'HEAD^{tree}')" = "$DISPATCH_TREE"
+          product="$(git rev-parse HEAD^)"
+          red="$(git rev-parse "$product^")"
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git show -s --format=%P "$product")" = "$red"
+          test "$(git show -s --format=%P "$red")" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = "$BASE_TREE"
+          test "$(git rev-parse "$red^{tree}")" = "$TEST_TREE"
+          test "$(git rev-parse "$product^{tree}")" = "$PRODUCT_TREE"
+          source_file=crates/xberg/src/extractors/pdf/ocr/tall_source/read_geometry.rs
+          test "$(git diff --name-only "$BASE" "$red")" = "$source_file"
+          test "$(git diff --name-only "$red" "$product")" = "$source_file"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse "$red:$source_file")" = 7b365c8606501ff71529426d7c59bb76e791cf81
+          test "$(git rev-parse "$product:$source_file")" = cd5e71a107c1a2e59251ee37219f26f72f756b6a
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          printf 'red=%s\nproduct=%s\n' "$red" "$product" >> "$GITHUB_OUTPUT"
+          printf 'base=%s red=%s red_tree=%s product=%s product_tree=%s overlay_tree=%s\n' \
+            "$BASE" "$red" "$TEST_TREE" "$product" "$PRODUCT_TREE" "$DISPATCH_TREE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5856-tall-source-read-rotation
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the public guide manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          jq -e --arg sha "$GUIDE_SHA256" \
+            '.objects["pdf/sharable_web_guide.pdf"] == {"sha256": $sha, "size": 3990371}' \
+            test_documents/corpus.lock.json >/dev/null
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: test_documents
+          include: pdf/sharable_web_guide.pdf
+          cache: "false"
+
+      - name: Verify the exact guide, rotated control, and isolated English model
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/5856-tall-source-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' \
+            "$GUIDE_SHA256" test_documents/pdf/sharable_web_guide.pdf \
+            "$ROTATED_CONTROL_SHA256" fixtures/repros/tall-scan-strips/large-text-150.pdf \
+            "$ENGLISH_SHA256" "$tessdata/eng.traineddata" |
+            sha256sum --check --status
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+          printf 'verified_guide=1 verified_rotated_control=1 verified_english=1\n'
+
+      - name: Run exact RED, compatible metadata, product geometry, and cache contracts
+        shell: bash
+        env:
+          RED: ${{ steps.exact.outputs.red }}
+          PRODUCT: ${{ steps.exact.outputs.product }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PYCODE'
+          import hashlib
+          import os
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          env = os.environ
+          module = "extractors::pdf::ocr::tall_source::read_geometry"
+          regression = f"{module}::tests::typed_rotation_rejects_a_same_aspect_read_even_with_upright_metadata"
+          compatibility = f"{module}::tests::unturned_and_legacy_frames_keep_the_conservative_orientation_checks"
+          green_units = {
+              regression,
+              compatibility,
+              f"{module}::tests::read_width_selection_falls_back_for_absent_zero_wide_and_non_integer_values",
+              f"{module}::tests::native_read_width_uses_the_selected_frame_ahead_of_legacy_metadata",
+              f"{module}::tests::an_applied_rotation_cannot_supply_a_narrower_unrotated_read_width",
+              f"{module}::tests::transposed_then_shrunk_frame_is_not_a_downscale_of_the_rendered_frame",
+              f"{module}::tests::missing_or_invalid_height_cannot_claim_a_proven_downscale",
+              f"{module}::tests::rotation_provenance_is_not_erased_by_geometry_restoration",
+              f"{module}::tests::fractional_pixel_rounding_preserves_the_downscaled_aspect_ratio",
+              f"{module}::frame_tests::original_frame_diagnostic_keeps_observed_dimensions_and_page_identity",
+              f"{module}::frame_tests::rotated_pdf_page_is_refused_even_when_reported_width_would_admit_it",
+          }
+          integration = "pdf_tall_right_column_2426"
+          cargo = [
+              "cargo", "test", "--locked", "-p", "xberg", "--no-default-features",
+              "--features", env["NATIVE_FEATURES"],
+          ]
+
+          def checkout(name, tree):
+              commit = env[name]
+              subprocess.run(["git", "switch", "--quiet", "--detach", commit], check=True)
+              def rev_parse(ref):
+                  return subprocess.check_output(["git", "rev-parse", ref], text=True).strip()
+              if rev_parse("HEAD") != commit or rev_parse("HEAD^{tree}") != env[tree]:
+                  raise SystemExit(f"{name} checkout did not match its approved tree")
+              subprocess.run(["git", "diff", "--quiet", "--ignore-submodules=untracked"], check=True)
+              print(f"phase={name} exact_tree={env[tree]}", flush=True)
+
+          def run_case(directory, label, selector, expected, *, red=False, target=None, exact=True):
+              cargo_target = ["--test", target] if target else ["--lib"]
+              flags = ["--exact"] if exact else []
+              log_path = directory / f"{label}.log"
+              with log_path.open("wb") as stream:
+                  status = subprocess.run(
+                      [*cargo, *cargo_target, "--", *flags, "--test-threads=1", "--show-output", selector],
+                      stdout=stream, stderr=subprocess.STDOUT, check=False,
+                  ).returncode
+              log = log_path.read_text(errors="replace")
+              collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+              outcomes = re.findall(r"^test (\S+) \.\.\. (ok|FAILED|ignored)$", log, re.M)
+              summaries = re.findall(r"^test result: (.+)$", log, re.M)
+              expected_runner = f"tests/{target}.rs" if target else "unittests src/lib.rs"
+              binaries = re.findall(r"^\s*Running " + re.escape(expected_runner) + r" \((.+)\)$", log, re.M)
+              diagnostics = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", log, re.M)))
+              binary_sha = None
+              if len(binaries) == 1 and Path(binaries[0]).is_file():
+                  with Path(binaries[0]).open("rb") as binary:
+                      binary_sha = hashlib.file_digest(binary, "sha256").hexdigest()
+              print(
+                  f"case={label} cargo_status={status} collected={collected} "
+                  f"result_rows={len(outcomes)} binary_sha256={binary_sha} compiler_codes={diagnostics}",
+                  flush=True,
+              )
+              wanted_outcomes = {(case, "FAILED" if red else "ok") for case in expected}
+              expected_summary = (
+                  "FAILED. 0 passed; 1 failed; 0 ignored;"
+                  if red else f"ok. {len(expected)} passed; 0 failed; 0 ignored;"
+              )
+              if not (
+                  status == (101 if red else 0)
+                  and collected == [str(len(expected))]
+                  and len(outcomes) == len(expected)
+                  and set(outcomes) == wanted_outcomes
+                  and len(summaries) == 1 and summaries[0].startswith(expected_summary)
+                  and binary_sha and not diagnostics
+              ):
+                  raise SystemExit(f"{label} did not return the exact named result")
+              if red:
+                  intended = re.search(
+                      r"^thread '" + re.escape(regression) + r"'(?: \([0-9]+\))? panicked at "
+                      r"crates/xberg/src/extractors/pdf/ocr/tall_source/read_geometry\.rs:150:\d+:\n"
+                      r"assertion `left == right` failed: HalfTurn\n"
+                      r"  left: Some\(500\)\n right: None$",
+                      log, re.M,
+                  )
+                  if not intended:
+                      raise SystemExit("the HalfTurn rotation test failed before the intended width assertion")
+                  print("red_rotation=HalfTurn stale_public_upright=true selected_width=500 expected_width=none")
+              for case in sorted(expected):
+                  print(f"case={label} selector={case} status={'intended-red' if red else 'passed'}")
+              return binary_sha
+
+          with tempfile.TemporaryDirectory(prefix="5856-tall-source-", dir=env["RUNNER_TEMP"]) as receipts:
+              directory = Path(receipts)
+              checkout("RED", "TEST_TREE")
+              red_sha = run_case(directory, "half-turn", regression, {regression}, red=True)
+              if run_case(directory, "legacy-compatibility", compatibility, {compatibility}) != red_sha:
+                  raise SystemExit("RED and compatibility must use the same test binary")
+
+              checkout("PRODUCT", "PRODUCT_TREE")
+              green_sha = run_case(directory, "product-geometry", module, green_units, exact=False)
+              if green_sha == red_sha:
+                  raise SystemExit("product geometry reused the RED binary")
+              for case in (
+                  "recovery_is_identical_with_the_caches_cold_warm_and_off",
+                  "region_hocr_capture_is_identical_with_the_caches_cold_warm_and_off",
+              ):
+                  run_case(directory, case, case, {case}, target=integration)
+          PYCODE
