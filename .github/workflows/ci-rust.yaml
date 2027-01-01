@@ -1,59 +1,315 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact selected-read source tree before the workflow overlay
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_WARNINGS: deny
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+  RUST_MIN_STACK: "33554432"
+  OMP_THREAD_LIMIT: "1"
+  HF_HUB_OFFLINE: "1"
+  XBERG_TESSDATA_SYSTEM_PATHS: "0"
+  EXPECTED_PARENT: 50c076db4c813f17cda87bfb3cff5c94b9958562
+  EXPECTED_PARENT_TREE: fbc1fff480d2665d4e6486638ee5a3777c9257fa
+  EXPECTED_PROOF_TREE: 8f2efa0046b1d1472dcb4a52b4e11f47395c7743
+  DISPATCH_PROOF_TREE: ${{ inputs.proof_tree }}
+  CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+  ENGLISH_SHA256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+
 jobs:
-  execute:
+  native-selected-read:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5790-selected-read-corrected' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NATIVE_FEATURES: pdf,ocr,tokio-runtime,layout-detection,ort-dynamic,paddle-ocr-ort,bundle-tessdata-eng
+      GUIDE_SHA256: 04c76db01e20d7641e886b2403bea2df5757dfe9b4be7a283ee44d1861081a06
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - &verify_source
+        name: Require exact base and selected-read source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$DISPATCH_PROOF_TREE" = "$EXPECTED_PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$EXPECTED_PARENT"
+          test "$(git rev-parse "$EXPECTED_PARENT^{tree}")" = "$EXPECTED_PARENT_TREE"
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          diff -u <(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages/selected_read_preparation.rs
+          PATHS
+          ) <(git diff --name-only "$EXPECTED_PARENT" HEAD)
+          while read -r blob file; do
+            test "$(git rev-parse "HEAD:$file")" = "$blob"
+          done <<'BLOBS'
+          dd9bc8473021662316a72fe024fea3a4b67806d5 crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages.rs
+          5fac4ea6b84fa880e7018e068bfbf56d76617240 crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages/selected_read_preparation.rs
+          BLOBS
+          source_index="$RUNNER_TEMP/selected-read-source.index"
+          GIT_INDEX_FILE="$source_index" git read-tree HEAD
+          GIT_INDEX_FILE="$source_index" git update-index --cacheinfo 100644,93797e9a3192852d2bf28644163b0f52901f8981,.github/workflows/ci-rust.yaml
+          test "$(GIT_INDEX_FILE="$source_index" git write-tree)" = "$EXPECTED_PROOF_TREE"
+          printf 'parent=%s proof_tree=%s\n' "$EXPECTED_PARENT" "$EXPECTED_PROOF_TREE"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-selected-read-native
+          use-sccache: "true"
+
+      - &system_deps
+        uses: ./.github/actions/install-system-deps
+
+      - &ort
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          verify-linux-archive: "true"
+          dest-dir: ort-libs
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - uses: ./.github/actions/setup-paddle-ocr-models
+        env:
+          HF_HUB_OFFLINE: "0"
+        with:
+          models: det,cls,rec,doc-ori
+
+      - name: Verify the native models
+        env:
+          HF_HUB_OFFLINE: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$ORT_DYLIB_PATH"
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          revision=bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8
+          while read -r digest artifact; do
+            path=$(hf download xberg-io/paddleocr-onnx-models "$artifact" \
+              --revision "$revision" --cache-dir "$HF_HUB_CACHE" --quiet)
+            printf '%s  %s\n' "$digest" "$path" | sha256sum --check --status
+          done <<'PINS'
+          b1a4f07289eda88d29239890b94ea2f9e29f5635a33ff6e165bb1b27dcea25fc  v6/det/small/model.onnx
+          0cc734c53747ea66968d286f6e6597fc1c91df121964ab4be5085c156fcac892  v6/rec/small/model.onnx
+          b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  v6/rec/small/dict.txt
+          PINS
+          tessdata="$RUNNER_TEMP/selected-read-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' "$ENGLISH_SHA256" "$tessdata/eng.traineddata" | sha256sum --check --status
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+          printf 'layout_models=2 mobile_artifacts=3 english=%s\n' "$ENGLISH_SHA256"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ env.CORPUS }}
+          path: test_documents
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the public guide manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          jq -e --arg sha "$GUIDE_SHA256" \
+            '.objects["pdf/sharable_web_guide.pdf"] == {"sha256": $sha, "size": 3990371}' \
+            test_documents/corpus.lock.json >/dev/null
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: test_documents
+          include: pdf/sharable_web_guide.pdf
+          cache: "false"
+
+      - name: Verify the public and in-tree fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$GUIDE_SHA256" test_documents/pdf/sharable_web_guide.pdf | sha256sum --check
+          sha256sum --check <<'PINS'
+          d480c5b265b1f153105997645c72db2b02c0d457357e226fcc601537d1041bd2  crates/xberg/tests/fixtures/pdf/separation-overprint-2817/folio-black.pdf
+          87651529df02ecd824431becbdb9837f3711c0191f267589ba9927d29781a91b  crates/xberg/tests/fixtures/pdf/separation-overprint-2817/sepop.ocr.txt
+          0007e630efa28f59639975016a8a2560729af47a696f137920557d8bed16344f  crates/xberg/tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf
+          ce985518670991fe66b42096cce756e7b7bd4372522039f3b03d78ae30039367  crates/xberg/tests/fixtures/ocr/detached_heading_frame_2497/cells.json
+          PINS
+
+      - &receipt_parser
+        name: Install scalar-only test receipt parser
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/selected-read-test-receipt.py" <<'PYCODE'
+          import collections
+          import re
+          import sys
+          from pathlib import Path
+
+          path, status, scope, *selectors = sys.argv[1:]
+          log = Path(path).read_text(errors="replace")
+          expected = collections.Counter(selectors)
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          results = re.findall(r"^test ([\w:]+) \.\.\. (ok|FAILED|ignored)$", log, re.M)
+          passed = collections.Counter(name for name, result in results if result == "ok" and name in expected)
+          summary = re.findall(r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored;", log, re.M)
+          codes = sorted(set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", log, re.M)))
+          print(f"scope={scope} exit={status} collected={','.join(collected) or 'none'} "
+                f"expected={len(selectors)} matching_passes={sum(passed.values())} "
+                f"compiler_codes={','.join(codes) or 'none'}")
+          for selector in selectors:
+              print(f"selector={selector} passed={passed[selector]}")
+          if not (status == "0" and selectors and len(expected) == len(selectors)
+                  and collected == [str(len(selectors))] and summary == collected
+                  and len(results) == len(selectors) and passed == expected and not codes):
+              raise SystemExit("Required exact selected-read tests did not all execute and pass")
+          PYCODE
+
+      - name: Qualify sparse admission and retained-raster guards in one test binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/selected-read-native.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          selectors=(
+            extractors::pdf::ocr::pipeline::sparse_glyph_read::implicit_pipeline_retries_missing_marked_words_at_normal_density
+            extractors::pdf::ocr::pipeline::sparse_glyph_read::implicit_pipeline_preserves_normal_render_on_rotated_or_failed_trials
+            extractors::pdf::ocr::document::tests::certified_scan_html_rows_require_each_admission_condition
+            extractors::pdf::ocr::tall_source::region_replay::tests::certified_raster_charges_only_the_raster_encoded_copy
+          )
+          status=0
+          cargo test --locked -p xberg --no-default-features --features "$NATIVE_FEATURES" --lib -- \
+            --exact --test-threads=1 "${selectors[@]}" > "$log" 2>&1 || status=$?
+          python3 "$RUNNER_TEMP/selected-read-test-receipt.py" "$log" "$status" native-unit "${selectors[@]}"
+
+      - name: Verify real cold, warm and uncached hOCR recovery on the pinned guide
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/selected-read-guide.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          selector=region_hocr_capture_is_identical_with_the_caches_cold_warm_and_off
+          status=0
+          cargo test --locked -p xberg --no-default-features --features "$NATIVE_FEATURES" \
+            --test pdf_tall_right_column_2426 -- --exact --test-threads=1 "$selector" > "$log" 2>&1 || status=$?
+          python3 "$RUNNER_TEMP/selected-read-test-receipt.py" "$log" "$status" retained-guide "$selector"
+
+      - name: Verify layout-backed structured OCR on the in-tree scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/selected-read-layout.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          selector=structured_ocr_read_with_layout_detection_keeps_heading_and_table
+          status=0
+          cargo test --locked -p xberg --no-default-features --features "$NATIVE_FEATURES" \
+            --test pdf_hidden_layer_structured_ocr_4812 -- --exact --test-threads=1 "$selector" > "$log" 2>&1 || status=$?
+          python3 "$RUNNER_TEMP/selected-read-test-receipt.py" "$log" "$status" layout "$selector"
+
+  reduced-selected-read:
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5790-selected-read-corrected' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - *verify_source
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-selected-read-reduced
+          use-sccache: "true"
+
+      - *system_deps
+      - *ort
+      - *receipt_parser
+
+      - name: Verify the detached no-layout pipeline without a native OCR backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/selected-read-detached.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          selector=upstream_review_detached_mixed_pipeline_preserves_pdf_frame
+          status=0
+          cargo test --locked -p xberg --no-default-features --features pdf,ocr-pipeline,tokio-runtime \
+            --test structured_ocr_handoff_test -- --exact --test-threads=1 "$selector" > "$log" 2>&1 || status=$?
+          python3 "$RUNNER_TEMP/selected-read-test-receipt.py" "$log" "$status" no-layout "$selector"
+
+      - name: Compile the OCR-WASM feature profile on Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/selected-read-ocr-wasm.XXXXXX")"
+          diagnostics="$(mktemp "$RUNNER_TEMP/selected-read-ocr-wasm-stderr.XXXXXX")"
+          trap 'rm -f -- "$log" "$diagnostics"' EXIT
+          status=0
+          cargo rustc --locked -p xberg --no-default-features \
+            --features pdf,ocr-wasm,layout-detection,ort-dynamic --lib --message-format json -- \
+            -D warnings -A dead-code > "$log" 2> "$diagnostics" || status=$?
+          python3 - "$log" "$diagnostics" "$status" <<'PYCODE'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          path, diagnostics, status = sys.argv[1:]
+          manifest = (Path.cwd() / "crates/xberg/Cargo.toml").resolve()
+          requested = {"pdf", "ocr-wasm", "layout-detection", "ort-dynamic"}
+          excluded = {"ocr", "paddle-ocr-ort", "paddle-ocr-tract"}
+          artifacts = []
+          finished = []
+          codes = set(re.findall(r"^error\[([A-Z][0-9]{4})\]:", Path(diagnostics).read_text(errors="replace"), re.M))
+          for line in Path(path).read_text(errors="replace").splitlines():
+              if not line.startswith("{"):
+                  continue
+              row = json.loads(line)
+              if row.get("reason") == "compiler-artifact" and row.get("target", {}).get("name") == "xberg":
+                  if Path(row.get("manifest_path", "")).resolve() == manifest:
+                      artifacts.append(set(row.get("features", [])))
+              if row.get("reason") == "build-finished":
+                  finished.append(row.get("success"))
+              if row.get("reason") == "compiler-message":
+                  message = row.get("message", {})
+                  code = (message.get("code") or {}).get("code", "")
+                  if message.get("level") == "error" and re.fullmatch(r"[A-Z][0-9]{4}", code):
+                      codes.add(code)
+          valid = len(artifacts) == 1 and requested <= artifacts[0] and not (excluded & artifacts[0])
+          print(f"scope=ocr-wasm-linux exit={status} crate_artifacts={len(artifacts)} "
+                f"feature_match={int(valid)} build_finished={int(finished == [True])} "
+                f"compiler_codes={','.join(sorted(codes)) or 'none'}")
+          if not (status == "0" and valid and finished == [True] and not codes):
+              raise SystemExit("Exact OCR-WASM feature build receipt was missing")
+          PYCODE
