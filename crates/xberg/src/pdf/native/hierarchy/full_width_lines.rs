@@ -23,6 +23,8 @@ const COLUMN_EDGE_TOLERANCE_PTS: f32 = 0.5;
 const CELL_START_TOLERANCE_PTS: f32 = 1.0;
 /// Space between two cells, in the print size. A justified heading can hold word spaces as wide as a narrow gutter.
 const MIN_CELL_GAP_EM: f32 = 1.5;
+/// How far the second line of a cell stands below its first line, in the print size.
+const MAX_CELL_LINE_STEP_EM: f32 = 2.0;
 /// Names of variables and functions in formulas are mostly shorter than this.
 const MIN_WORD_LETTERS: usize = 4;
 
@@ -193,7 +195,15 @@ pub(super) fn keep_wrapped_cells_whole(spans: &mut Vec<TextSpan>) {
                 return None;
             }
             let beside = rows[0].iter().filter(|piece| piece.bbox.x >= right);
-            let next = rows[1].iter().filter_map(|piece| place(piece)).collect();
+            let mut next = Vec::new();
+            for index in rows[1].iter().filter_map(|piece| place(piece)) {
+                next.push(index);
+                // The marks of a piece stand right behind it, off the baseline of the row. ~keep
+                let marks = (index + 1..spans.len()).take_while(|&mark| is_mark_of(&spans[mark], &spans[index]));
+                next.extend(marks);
+            }
+            next.sort_unstable();
+            next.dedup();
             Some((next, beside.filter_map(|piece| place(piece)).min()?))
         })
         .collect();
@@ -218,16 +228,34 @@ pub(super) fn keep_wrapped_cells_whole(spans: &mut Vec<TextSpan>) {
     }
 }
 
+/// Whether `mark` is set smaller than `letter`, off its baseline and near its end.
+fn is_mark_of(mark: &TextSpan, letter: &TextSpan) -> bool {
+    let shift = mark.reading_order_y() - letter.reading_order_y();
+    let size = letter.font_size;
+    mark.font_size < size * MAX_MARK_SIZE_RATIO
+        && shift.abs() <= size * MAX_MARK_SHIFT_EM
+        && (letter.bbox.x..=letter.bbox.right() + size * MAX_LINE_PIECE_GAP_EM).contains(&mark.bbox.x)
+}
+
 /// Whether `next` carries on a labeled cell of `row` that ends before `right`, where the next cell of `row` starts.
+///
+/// The label, such as `Example:`, ends with a colon and stands before the cell. A heading of two lines has the same
+/// shape but only a number there. ~keep
 fn wraps_beside(row: &[&TextSpan], next: &[&TextSpan], right: f32) -> bool {
     let Some(first) = next.first() else {
         return false;
     };
-    let under_cell = row
-        .iter()
-        .skip(1)
-        .any(|span| span.bbox.x < right && (span.bbox.x - first.bbox.x).abs() <= CELL_START_TOLERANCE_PTS);
-    under_cell && has_word(next) && next.iter().all(|span| span.bbox.right() < right)
+    let cell = row.iter().position(|span| {
+        span.bbox.x < right
+            && (span.bbox.x - first.bbox.x).abs() <= CELL_START_TOLERANCE_PTS
+            && !span.text.trim().is_empty()
+    });
+    let label = cell.and_then(|cell| row[..cell].iter().rev().find(|span| !span.text.trim().is_empty()));
+    let step = (row[0].reading_order_y() - first.reading_order_y()).abs();
+    label.is_some_and(|label| label.text.trim_end().ends_with(':'))
+        && step <= first.font_size * MAX_CELL_LINE_STEP_EM
+        && has_word(next)
+        && next.iter().all(|span| span.bbox.right() < right)
 }
 
 /// The widest gap in `row` that has words on both sides, if it is as wide as a column gutter.
@@ -690,15 +718,60 @@ mod tests {
     /// A numbered heading of two justified lines, as in the algebra book on page 1113.
     #[test]
     fn a_wrapped_heading_with_wide_word_spaces_keeps_its_order() {
+        for last_words in [370.0, 400.0] {
+            let mut spans = vec![
+                span("33.1", 72.0, 500.0, 30.0, 17.0),
+                span("Linear Algebra Preliminaries:", 120.0, 500.0, 240.0, 17.0),
+                span("Dual Spaces and", last_words, 500.0, 130.0, 17.0),
+                span("Pairings", 120.0, 480.0, 70.0, 17.0),
+            ];
+            let before = spans.clone();
+            keep_wrapped_cells_whole(&mut spans);
+            assert_eq!(texts(&spans), texts(&before));
+        }
+    }
+
+    /// A paragraph below a figure starts at the same place as the cell above it.
+    #[test]
+    fn text_far_below_a_labeled_cell_is_not_its_second_line() {
         let mut spans = vec![
-            span("33.1", 72.0, 500.0, 30.0, 17.0),
-            span("Linear Algebra Preliminaries:", 120.0, 500.0, 240.0, 17.0),
-            span("Dual Spaces and", 370.0, 500.0, 130.0, 17.0),
-            span("Pairings", 120.0, 480.0, 70.0, 17.0),
+            span("Example:", 72.0, 500.0, 40.0, SIZE),
+            span("pressure is force", 126.0, 500.0, 90.0, SIZE),
+            span("but not:", 288.0, 500.0, 34.0, SIZE),
+            span("pressure per unit", 334.0, 500.0, 90.0, SIZE),
+            span("The figure shows", 126.0, 100.0, 90.0, SIZE),
         ];
         let before = spans.clone();
         keep_wrapped_cells_whole(&mut spans);
         assert_eq!(texts(&spans), texts(&before));
+    }
+
+    #[test]
+    fn the_second_line_of_a_cell_moves_with_its_lowered_marks() {
+        let mut spans = vec![
+            span("Example:", 72.0, 500.0, 40.0, SIZE),
+            span("pressure is force", 126.0, 500.0, 90.0, SIZE),
+            span("but not:", 288.0, 500.0, 34.0, SIZE),
+            span("pressure per unit", 334.0, 500.0, 90.0, SIZE),
+            span("variable", 126.0, 488.0, 40.0, SIZE),
+            span("2", 166.0, 483.0, 5.0, 8.0),
+            span("k", 171.0, 483.0, 5.0, 8.0),
+            span("Another paragraph", 72.0, 460.0, 90.0, SIZE),
+        ];
+        keep_wrapped_cells_whole(&mut spans);
+        assert_eq!(
+            texts(&spans),
+            [
+                "Example:",
+                "pressure is force",
+                "variable",
+                "2",
+                "k",
+                "but not:",
+                "pressure per unit",
+                "Another paragraph",
+            ]
+        );
     }
 
     /// The second row holds two cells of its own before the cell beside the first row.
