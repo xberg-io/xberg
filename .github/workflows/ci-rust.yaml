@@ -1,59 +1,124 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed verification tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  extract:
+    name: Tree-sitter 2.4 public cache receipts
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/tslp-2-4-public-cache' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact candidate and registry checksums
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = f7459df0d29e3f5b2e7e09508162917cd6417e2e
+          git show HEAD^:.github/workflows/ci-rust.yaml > .github/workflows/ci-rust.yaml
+          test "$(git add .github/workflows/ci-rust.yaml && git write-tree)" = 7c8c1aff97f5f77c032c721e2f40a226b36598b7
+          git restore --source=HEAD --staged --worktree .github/workflows/ci-rust.yaml
+          test -z "$(git status --porcelain)"
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          locks = ["Cargo.lock", "e2e/rust/Cargo.lock",
+                   "packages/elixir/native/xberg_nif/Cargo.lock",
+                   "packages/ruby/ext/xberg_rb/native/Cargo.lock"]
+          for lock in locks:
+              packages = tomllib.loads(Path(lock).read_text())["package"]
+              pin = [(p["version"], p["checksum"]) for p in packages if p["name"] == "tree-sitter-language-pack"]
+              assert pin == [("2.4.0", "04fdd9c78c0307d9994d6f800a72a827184904d9607edf0e514c3127d1ec687e")], lock
+          print(f"proof-tslp version=2.4.0 locks={len(locks)}")
+          PY
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-tslp-2-4-native
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Exercise cold refusal, live grammar delivery and offline cached extraction
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/tslp24-cache.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          export TREE_SITTER_LANGUAGE_PACK_CACHE_DIR="$dir/grammars"
+          export XDG_CACHE_HOME="$dir/xdg"
+          export XBERG_CACHE_DIR="$dir/xberg"
+          unset TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL HF_HUB_OFFLINE HUGGINGFACE_HUB_OFFLINE
+          mkdir -p "$TREE_SITTER_LANGUAGE_PACK_CACHE_DIR" "$XDG_CACHE_HOME" "$XBERG_CACHE_DIR"
+          printf '%s\n' 'def proof_cache_greet():' '    return 17' > "$dir/proof.py"
+          root="$TREE_SITTER_LANGUAGE_PACK_CACHE_DIR/tree-sitter-language-pack/v2.4.0"
+          bundle_sha=ecf47588da3cf647698205219310ef1a05f900590dcc238e3fa826a899ed5b05
+          bundle="$root/bundles/linux-x86_64-$bundle_sha.tar.zst"
+          library="$root/libs/libtree_sitter_python.so"
+          cargo build --locked -p xberg-cli --no-default-features --features tree-sitter --bin xberg
+          args=(extract "$dir/proof.py" --no-config-discovery --no-cache --format json)
+          test ! -e "$root"
+          cold=0
+          XBERG_OFFLINE=1 target/debug/xberg "${args[@]}" > "$dir/cold.json" 2> "$dir/cold.err" || cold=$?
+          if [[ "$cold" != 4 ]] || ! grep -Fq "the tree-sitter grammar 'python' is not cached" "$dir/cold.err" "$dir/cold.json"; then
+            printf 'cold_offline_exit=%s expected_missing_dependency=0\n' "$cold"
+            exit 1
+          fi
+          test ! -e "$library"
+          test ! -e "$bundle"
+          printf 'cold_offline_exit=%s expected_missing_dependency=1\n' "$cold"
+
+          online=0
+          env -u XBERG_OFFLINE target/debug/xberg "${args[@]}" > "$dir/live.json" 2> "$dir/live.err" || online=$?
+          printf 'cold_online_exit=%s\n' "$online"
+          test "$online" = 0
+          test -s "$library"
+          test "$(wc -c < "$bundle" | tr -d '[:space:]')" = 37890427
+          printf '%s  %s\n' "$bundle_sha" "$bundle" | sha256sum --status --check
+          printf '%s  %s\n' 6aa3503157793d12b8d5d89c7ee006fa79a703927f3ff6a14d31c39b6e3acdb2 "$root/manifest.json" \
+            | sha256sum --status --check
+          before="$(sha256sum "$library")"
+
+          warm=0
+          XBERG_OFFLINE=1 target/debug/xberg "${args[@]}" > "$dir/warm.json" 2> "$dir/warm.err" || warm=$?
+          printf 'warm_offline_exit=%s\n' "$warm"
+          test "$warm" = 0
+          test "$(sha256sum "$library")" = "$before"
+          for case in live warm; do
+            jq -e '
+              .result.code_intelligence
+              | .language == "python" and .metrics.error_count == 0
+                and ([.structure[] | select(.kind == "Function" and .name == "proof_cache_greet")] | length == 1)
+            ' "$dir/$case.json" >/dev/null
+            printf 'case=%s language=python parse_errors=0 matching_functions=1\n' "$case"
+          done
+          jq -cS '.result.code_intelligence' "$dir/live.json" > "$dir/live-analysis.json"
+          jq -cS '.result.code_intelligence' "$dir/warm.json" > "$dir/warm-analysis.json"
+          cmp --silent "$dir/live-analysis.json" "$dir/warm-analysis.json"
+          echo 'bundle_2_4_verified=1 installed_library=1 analysis_parity=1'
