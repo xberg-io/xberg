@@ -278,29 +278,77 @@ fn production_audit_fires_when_guard_is_removed_or_moved() {
     assert!(decoder_audit_violations("extraction/image_decode.rs", guarded).is_empty());
 }
 
+const AVC_AUDIT_DECODER: &str = "let _ = AvcDecoder::new(work, storage, units, rbsp);";
+const AVC_AUDIT_GUARD: &str = "DecodeBudget::from_security_limits(limits).validate(width, height, encoded_bytes)?;";
+
+fn avc_audit(body: &str) -> Vec<String> {
+    let source = format!(
+        r#"
+            use rust_h264::decoder::ProgressiveIdrDecoder as AvcDecoder;
+            use crate::extraction::image_decode::ImageDecodeBudget as DecodeBudget;
+            fn decode_picture() {{ {body} }}
+        "#
+    );
+    decoder_audit_violations("extraction/heif/avc.rs", &source)
+}
+
 #[test]
 fn avc_audit_requires_the_decode_budget_before_progressive_decoder_construction() {
-    let source = |body: &str| {
-        format!(
-            r#"
-                use rust_h264::decoder::ProgressiveIdrDecoder as AvcDecoder;
-                use crate::extraction::image_decode::ImageDecodeBudget as DecodeBudget;
-                fn decode_picture() {{ {body} }}
-            "#
-        )
-    };
-    let decoder = "let _ = AvcDecoder::new(work, storage, units, rbsp);";
-    let guard = "DecodeBudget::from_security_limits(limits).validate(width, height, encoded_bytes)?;";
-    let audit = |body: &str| decoder_audit_violations("extraction/heif/avc.rs", &source(body));
-    assert!(audit(&format!("{guard} {decoder}")).is_empty());
-    assert_eq!(audit(decoder).len(), 1);
-    assert_eq!(audit(&format!("{decoder} {guard}")).len(), 1);
+    let decoder = AVC_AUDIT_DECODER;
+    let guard = AVC_AUDIT_GUARD;
+    assert!(avc_audit(&format!("{guard} {decoder}")).is_empty());
+    assert_eq!(avc_audit(decoder).len(), 1);
+    assert_eq!(avc_audit(&format!("{decoder} {guard}")).len(), 1);
     assert_eq!(
-        audit(&format!("other.validate(width, height, encoded_bytes)?; {decoder}")).len(),
+        avc_audit(&format!("other.validate(width, height, encoded_bytes)?; {decoder}")).len(),
         1
     );
     let ignored = guard.replace(")?;", ");");
-    assert_eq!(audit(&format!("{ignored} {decoder}")).len(), 1);
+    assert_eq!(avc_audit(&format!("{ignored} {decoder}")).len(), 1);
+}
+
+#[test]
+fn avc_audit_requires_validation_on_the_path_that_constructs_the_decoder() {
+    let guard = AVC_AUDIT_GUARD;
+    let decoder = AVC_AUDIT_DECODER;
+    for (name, body) in [
+        ("guard in earlier branch", format!("if enabled {{ {guard} }} {decoder}")),
+        (
+            "guard in sibling branch",
+            format!("if enabled {{ {guard} }} else {{ {decoder} }}"),
+        ),
+        (
+            "guard in match arm",
+            format!("match enabled {{ true => {{ {guard} }}, false => {{ {decoder} }} }}"),
+        ),
+        (
+            "guard on short-circuit RHS",
+            format!("let _ = enabled && {{ {guard} true }}; {decoder}"),
+        ),
+        (
+            "guard in optional loop",
+            format!("while enabled {{ {guard} break; }} {decoder}"),
+        ),
+        (
+            "guard in deferred closure",
+            format!("let _check = || {{ {guard} Ok(()) }}; {decoder}"),
+        ),
+        (
+            "guard in let-else exit",
+            format!("let Some(_) = value else {{ {guard} return Ok(()); }}; {decoder}"),
+        ),
+    ] {
+        assert_eq!(avc_audit(&body).len(), 1, "{name}");
+    }
+    for body in [
+        format!("if enabled {{ {guard} {decoder} }} else {{ {guard} {decoder} }}"),
+        format!("match enabled {{ true => {{ {guard} {decoder} }}, false => {{ {guard} {decoder} }} }}"),
+        format!("{guard} if enabled {{ {decoder} }} else {{ {decoder} }}"),
+        format!("let _ = enabled || {{ {guard} {decoder} true }};"),
+        format!("{{ {guard} }} {decoder}"),
+    ] {
+        assert!(avc_audit(&body).is_empty());
+    }
 }
 
 fn rust_sources(root: &Path, files: &mut Vec<std::path::PathBuf>) {
@@ -438,7 +486,54 @@ struct DecoderCallVisitor<'a> {
     decoder_handles: std::collections::BTreeSet<String>,
 }
 
+impl DecoderCallVisitor<'_> {
+    /// Check calls within one path without giving its guards to sibling paths or later statements.
+    fn with_local_guards(&mut self, visit: impl FnOnce(&mut Self)) {
+        let inherited = self.current_guards.clone();
+        visit(self);
+        self.current_guards = inherited;
+    }
+}
+
 impl<'ast> syn::visit::Visit<'ast> for DecoderCallVisitor<'_> {
+    fn visit_expr(&mut self, expression: &'ast syn::Expr) {
+        match expression {
+            syn::Expr::If(condition) => {
+                self.visit_expr(&condition.cond);
+                self.with_local_guards(|visitor| visitor.visit_block(&condition.then_branch));
+                if let Some((_, otherwise)) = &condition.else_branch {
+                    self.with_local_guards(|visitor| visitor.visit_expr(otherwise));
+                }
+            }
+            syn::Expr::Match(selection) => {
+                self.visit_expr(&selection.expr);
+                for arm in &selection.arms {
+                    self.with_local_guards(|visitor| visitor.visit_arm(arm));
+                }
+            }
+            syn::Expr::Binary(binary) if matches!(binary.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) => {
+                self.visit_expr(&binary.left);
+                self.with_local_guards(|visitor| visitor.visit_expr(&binary.right));
+            }
+            syn::Expr::While(_)
+            | syn::Expr::ForLoop(_)
+            | syn::Expr::Loop(_)
+            | syn::Expr::Closure(_)
+            | syn::Expr::Async(_)
+            | syn::Expr::TryBlock(_) => {
+                self.with_local_guards(|visitor| syn::visit::visit_expr(visitor, expression));
+            }
+            _ => syn::visit::visit_expr(self, expression),
+        }
+    }
+
+    fn visit_local_init(&mut self, init: &'ast syn::LocalInit) {
+        self.visit_expr(&init.expr);
+        if let Some((_, diverge)) = &init.diverge {
+            self.with_local_guards(|visitor| visitor.visit_expr(diverge));
+        }
+    }
+
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         if !is_test_only_module(item) {
             syn::visit::visit_item_mod(self, item);
