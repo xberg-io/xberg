@@ -410,6 +410,13 @@ impl ImageBudget {
         matches!(self.failure, Some(Failure::Exceeded { .. }))
     }
 
+    pub(super) fn shortfall(&self) -> Option<(u64, usize)> {
+        match self.failure.as_ref()? {
+            Failure::Exceeded { required, limit } => Some((*required, *limit)),
+            Failure::Unqualified(_) => None,
+        }
+    }
+
     pub(super) fn error(&self) -> Option<Error> {
         self.failure.as_ref().map(Failure::error)
     }
@@ -868,5 +875,21 @@ pub(super) fn widen_to_rgba(raster: &mut [u8], channels: usize) {
             [raster[source], raster[source + 1], raster[source + 2], u8::MAX]
         };
         raster[index * 4..index * 4 + 4].copy_from_slice(&pixel);
+    }
+}
+
+#[cfg(test)]
+mod source_budget_tests {
+    use super::ImageBudget;
+
+    #[test]
+    fn retry_receipt_is_available_only_for_a_measured_exceeded_budget() {
+        let mut budget = ImageBudget::new(1024);
+        assert!(budget.admit_required(Ok(2048)).is_err());
+        assert_eq!(budget.shortfall(), Some((2048, 1024)));
+
+        let mut unqualified = ImageBudget::new(1024);
+        assert!(unqualified.admit_required(Err("unsupported source".into())).is_err());
+        assert_eq!(unqualified.shortfall(), None);
     }
 }
