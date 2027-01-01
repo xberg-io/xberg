@@ -9,26 +9,24 @@ permissions:
 
 jobs:
   tatr-word-reference:
-    name: Compare historical public TATR token counts
+    name: Compare exact historical and recent TATR pages
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5956-tatr-historical-reference' &&
+          github.ref == 'refs/heads/proof/5956-tatr-page-counts' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      PROOF_PARENT: 1612764ac501ac2bf1848c3976610392b210141a
-      PROOF_PARENT_TREE: d3db200c2617d64da035e16f25ca60c6295fd7d2
+      PROOF_PARENT: 51b24684a993f1674eff27a16a645b8d41885dfe
+      PROOF_PARENT_TREE: 61fc953e2e51758189220d11a5991e50fb9ab635
       REPORTED: e74c7b1e3592f34dbfd4c9cbe25a60abc9a9fd70
-      REPORTED_TREE: 384ebac54412296dd6bfbe9d0a1c6475f26490ad
-      FOLLOWUP: 90e4edf47913924a0a3417c0cb73d78cdfc5d23f
-      FOLLOWUP_TREE: b6015f34adcae3a5b35803ac4ce9ebc6a68af641
       HISTORICAL_CORPUS: 44dc82d9f7596d83f134a92646ff4ac06007cc6d
       REFERENCE_CORPUS: e0c684de8beb8817b16d1ba451d56bdc38b7df72
       PRODUCT: a610872fd75d4d2200be11acb1543d7697dad5be
       PRODUCT_TREE: a3c2be72063934624147f800e2b469cc51601022
       CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
       REFERENCE: 1c0f457ec35307984aee079fe07e6aa892f68e1f
+      REFERENCE_TREE: 20de4144cc1505a5afce653f4a6eaa57f1120002
       FIXTURE: pdf/tatr.pdf
       FIXTURE_SHA256: 9ed56fdf6cdac02a1b559b59e787b18eb26bf67fbcc216f7d4ba33e72a83d593
       XBERG_TESSDATA_SYSTEM_PATHS: "0"
@@ -46,15 +44,15 @@ jobs:
           set -euo pipefail
           test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $PROOF_PARENT"
           test "$(git rev-parse "$PROOF_PARENT^{tree}")" = "$PROOF_PARENT_TREE"
-          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/probe-5956-tatr-historical-counts.py) \
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/probe-5956-tatr-page-counts.py) \
             <(git diff --name-only "$PROOF_PARENT" HEAD)
-          for rev in "$REPORTED" "$FOLLOWUP" "$PRODUCT" "$REFERENCE"; do
+          for rev in "$REPORTED" "$PRODUCT" "$REFERENCE"; do
             git fetch --no-tags --depth=1 origin "$rev"
           done
-          test "$(git rev-parse "$REPORTED^{tree}")" = "$REPORTED_TREE"
-          test "$(git rev-parse "$FOLLOWUP^{tree}")" = "$FOLLOWUP_TREE"
+          test "$(git rev-parse "$REFERENCE^{tree}")" = "$REFERENCE_TREE"
+          test "$(git rev-parse HEAD:scripts/ci/probe-5956-tatr-page-counts.py)" = d54fb858faec434321a010553bdb613b44ac9631
           test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
-          for rev in "$REPORTED" "$FOLLOWUP" "$PRODUCT" "$REFERENCE"; do
+          for rev in "$REPORTED" "$PRODUCT" "$REFERENCE"; do
             case "$rev" in
               "$PRODUCT") corpus="$CORPUS" ;;
               "$REFERENCE") corpus="$REFERENCE_CORPUS" ;;
@@ -64,7 +62,7 @@ jobs:
           done
           git show "$REPORTED:scripts/ci/corpus-baseline.py" > "$RUNNER_TEMP/5956-tokenizer.py"
           git show "$REPORTED:crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv" > "$RUNNER_TEMP/5956-ledger.tsv"
-          printf 'reported=%s followup=%s current=%s reference=%s\n' "$REPORTED" "$FOLLOWUP" "$PRODUCT" "$REFERENCE"
+          printf 'reference=%s recent=%s\n' "$REFERENCE" "$PRODUCT"
 
       - uses: actions/checkout@v7
         with:
@@ -143,54 +141,67 @@ jobs:
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5956-tessdata")"
           printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
 
-      - name: Build and read the authorized fixture on each exact product
+      - name: Build exact binaries and compare the normal read to a page-enabled read
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/5956-pages.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
           export LD_LIBRARY_PATH="$PWD/ort-libs:${LD_LIBRARY_PATH:-}"
           export CARGO_TARGET_DIR="$RUNNER_TEMP/5956-cargo"
-          export XBERG_CACHE_DIR="$RUNNER_TEMP/5956-cache"
           fixture="$PWD/approved-corpus/$FIXTURE"
-          for lane in reported followup current; do
+          for lane in recorder current; do
             case "$lane" in
-              reported) rev="$REPORTED" ;;
-              followup) rev="$FOLLOWUP" ;;
-              current) rev="$PRODUCT" ;;
+              recorder)
+                rev="$REFERENCE"
+                config_sha=3ab8a2cde24b2331464d71628ff27740a987c1bcd85610ff3726c5af20e8899c
+                opts=(--no-cache true --ocr-no-cache true)
+                ;;
+              current)
+                rev="$PRODUCT"
+                config_sha=5067713e6e463d4d2717dc0fffc858f8d32965ff646cd3522a70efca884a4d45
+                opts=(--no-cache --ocr-no-cache)
+                ;;
             esac
             checkout="$RUNNER_TEMP/5956-source-$lane"
             git worktree add --quiet --detach "$checkout" "$rev"
             test "$(git -C "$checkout" rev-parse HEAD)" = "$rev"
             config="$checkout/scripts/ci/corpus-baseline/config.json"
-            printf '%s  %s\n' 5067713e6e463d4d2717dc0fffc858f8d32965ff646cd3522a70efca884a4d45 \
-              "$config" | sha256sum --status --check
-            if (cd "$checkout" && cargo build --locked --release -p xberg-cli) \
-              > "$RUNNER_TEMP/5956-build.log" 2>&1; then
+            printf '%s  %s\n' "$config_sha" "$config" | sha256sum --status --check
+            if (cd "$checkout" && cargo build --locked --release -p xberg-cli) > "$work/build.log" 2>&1; then
               printf '%s build_exit=0\n' "$lane"
             else
               status=$?
               printf '%s build_exit=%d\n' "$lane" "$status"
+              grep -Eo '^error\[E[0-9]{4}\]' "$work/build.log" | sort -u || true
               exit "$status"
             fi
-            if (
-              ulimit -f 16384
-              timeout 600 "$CARGO_TARGET_DIR/release/xberg" extract "$fixture" \
-                --config "$config" --format json --no-cache --ocr-no-cache
-            ) > "$RUNNER_TEMP/5956-$lane.json" 2> "$RUNNER_TEMP/5956-extract.log"; then
-              printf '%s extraction_exit=0\n' "$lane"
-            else
-              status=$?
-              printf '%s extraction_exit=%d\n' "$lane" "$status"
-              exit "$status"
-            fi
+            jq -e 'has("pages") | not' "$config" >/dev/null
+            jq '.pages = {"extract_pages": true}' "$config" > "$work/$lane.pages.json"
+            diff -q <(jq -S . "$config") <(jq -S 'del(.pages)' "$work/$lane.pages.json") >/dev/null
+            for reading in default pages; do
+              input_config="$config"
+              if [[ "$reading" == pages ]]; then
+                input_config="$work/$lane.pages.json"
+              fi
+              export XBERG_CACHE_DIR="$work/cache-$lane-$reading"
+              mkdir "$XBERG_CACHE_DIR"
+              if (
+                ulimit -f 16384
+                timeout 600 "$CARGO_TARGET_DIR/release/xberg" extract "$fixture" \
+                  --config "$input_config" --format json "${opts[@]}"
+              ) > "$work/$lane-$reading.json" 2> "$work/extract.log"; then
+                printf '%s %s extraction_exit=0\n' "$lane" "$reading"
+              else
+                status=$?
+                printf '%s %s extraction_exit=%d\n' "$lane" "$reading" "$status"
+                exit "$status"
+              fi
+            done
           done
-
-      - name: Verify the historical X and P receipt without exporting extracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/ci/probe-5956-tatr-historical-counts.py \
-            --fixture "$PWD/approved-corpus/$FIXTURE" --reference "$RUNNER_TEMP/reference" \
+          python3 scripts/ci/probe-5956-tatr-page-counts.py \
+            --fixture "$fixture" --reference "$RUNNER_TEMP/reference" \
             --tokenizer "$RUNNER_TEMP/5956-tokenizer.py" --ledger "$RUNNER_TEMP/5956-ledger.tsv" \
-            --reported "$RUNNER_TEMP/5956-reported.json" --followup "$RUNNER_TEMP/5956-followup.json" \
-            --current "$RUNNER_TEMP/5956-current.json"
+            --recorder "$work/recorder-default.json" --recorder-pages "$work/recorder-pages.json" \
+            --current "$work/current-default.json" --current-pages "$work/current-pages.json"
