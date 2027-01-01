@@ -1,59 +1,115 @@
-name: CI Rust
-
+name: Verify the selected embedded recovery phase
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Signed workflow overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  verify:
+    name: Selected embedded recovery (${{ matrix.profile }})
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5790-selected-embedded-recovery'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [native, layout, wasm]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Require exact staged source and its signed base
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          product=$(git rev-parse HEAD^)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$product" = 8c57f1371dfe192752301bf545584eb9693ee40b
+          test "$(git rev-parse "$product^")" = ee4d7bb8934ae5c43518783803cd887924645d71
+          test "$(git rev-parse "$product^{tree}")" = e27fd65053c308f88b978e02faa25f81654fa99e
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          git switch --detach "$product"
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5790-selected-embedded-recovery-${{ matrix.profile }}
+          target: ${{ matrix.profile == 'wasm' && 'wasm32-unknown-unknown' || '' }}
+          use-sccache: "true"
+          install-llvm-cov: "false"
+      - uses: ./.github/actions/install-system-deps
+      - uses: ./.github/actions/setup-onnx-runtime
+        if: matrix.profile == 'layout'
+        with:
+          dest-dir: ort-libs
+      - name: Verify selected recovery, page accounting and the real progressive scan
+        if: matrix.profile != 'wasm'
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          features=pdf,ocr,tokio-runtime,bundle-tessdata-eng
+          if [[ "$PROFILE" == layout ]]; then
+            features+=,layout-detection,ort-dynamic
+          fi
+          run_one() {
+            local selector=$1
+            shift
+            local log="$RUNNER_TEMP/5790-$selector.log"
+            cargo test --locked -p xberg --no-default-features --features "$features" "$@" "$selector" -- --test-threads=1 --color never | tee "$log"
+            grep -Fx 'running 1 test' "$log"
+            test "$(grep -Ec "^test ([a-z0-9_]+::)*${selector} \.\.\. ok$" "$log")" = 1
+            grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          }
+          for selector in unread_fallback_keeps_the_existing_page_slots replacement_swaps_page_structure_and_drops_primary_read_evidence noisy_or_empty_retries_keep_primary_text_and_can_keep_tables; do
+            run_one "$selector" --lib
+          done
+          run_one mixed_pipeline_retry_records_segmentation_mode_for_the_recovered_page --test pdf_direct_rgb_budget_recovery
+          run_one explicit_pipeline_keeps_the_retry_read_and_warns_too --test pdf_label_scan_over_image_budget
+          run_suite() {
+            local target=$1 expected=$2 log
+            log="$RUNNER_TEMP/5790-$target.log"
+            cargo test --locked -p xberg --no-default-features --features "$features" --test "$target" \
+              -- --test-threads=1 --color never | tee "$log"
+            grep -Fx "running $expected tests" "$log"
+            test "$(grep -Ec '^test [a-z0-9_:]+ \.\.\. ok$' "$log")" = "$expected"
+            grep -E "^test result: ok\. $expected passed; 0 failed; 0 ignored;" "$log"
+          }
+          run_suite pdf_empty_background_retry 18
+          run_suite ocr_page_failures 30
+          echo "profile=$PROFILE recovery_and_accounting_checks=passed"
+
+      - uses: xberg-io/actions/install-wasi-sdk@v1
+        if: matrix.profile == 'wasm'
+
+      - name: Check the real OCR-WASM target
+        if: matrix.profile == 'wasm'
+        run: |
+          set -euo pipefail
+          test -d "$WASI_SYSROOT"
+          rustup target list --installed | grep -Fx wasm32-unknown-unknown
+          result="$RUNNER_TEMP/5790-selected-embedded-recovery-wasm.jsonl"
+          errors="$RUNNER_TEMP/5790-selected-embedded-recovery-wasm.stderr"
+          rc=0
+          cargo check --locked -p xberg --no-default-features --features pdf,ocr-wasm --lib --target wasm32-unknown-unknown --message-format=json >"$result" 2>"$errors" || rc=$?
+          if [[ "$rc" != 0 ]]; then
+            jq -r 'select(.reason=="compiler-message" and .message.level=="error") | [.message.code.code,.message.message] | @tsv' "$result" | head -15
+            tail -30 "$errors"
+            exit "$rc"
+          fi
+          jq -se '[.[]|select(.reason=="compiler-artifact" and .target.name=="xberg" and (.target.src_path|endswith("/crates/xberg/src/lib.rs")) and any(.filenames[]; contains("/wasm32-unknown-unknown/")))]|length==1' "$result"
+          echo 'target=wasm32-unknown-unknown exact_xberg_artifact=1'
