@@ -77,7 +77,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
           submodules: false
 
       - name: Verify the exact proof parent and tree
@@ -85,17 +85,34 @@ jobs:
         env:
           EXPECTED_PARENT: d906d9de6f5bd932e64aae9f1b090403028edad6
           EXPECTED_PARENT_TREE: 90de2260607de680f842dd167578e388ef69e739
-          EXPECTED_PREVIOUS_PROOF: 13bb78bdd9506faaa7be177cdbb9b89afac3806c
+          EXPECTED_PREVIOUS_PROOF: c9c63cba4be2c0353a619e08f6e695914b09fe57
           EXPECTED_PROOF_TREE: ${{ inputs.proof_tree }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD^)" = "$EXPECTED_PREVIOUS_PROOF"
-          test "$(git rev-parse HEAD^^)" = "$EXPECTED_PARENT"
-          test "$(git rev-parse 'HEAD~2^{tree}')" = "$EXPECTED_PARENT_TREE"
+          test "$(git rev-parse HEAD~3)" = "$EXPECTED_PARENT"
+          test "$(git rev-parse 'HEAD~3^{tree}')" = "$EXPECTED_PARENT_TREE"
           [[ "$EXPECTED_PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_PROOF_TREE"
           test "$(git diff --name-only "$EXPECTED_PARENT" HEAD)" = ".github/workflows/ci-rust.yaml"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          path: test_documents
+          sparse-checkout: email/mailgun_pdf_attachment.eml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the shared email control fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD~3:test_documents)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git hash-object test_documents/email/mailgun_pdf_attachment.eml)" = 0a3df8b0d957c9db31265c73bc870c57cfca59a5
 
       - uses: xberg-io/actions/setup-rust@v1
         with:
