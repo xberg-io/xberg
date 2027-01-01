@@ -293,6 +293,7 @@ mod tests {
             let verdicts = [OcrPageNoiseVerdict {
                 page_index: 0,
                 discarded: false,
+                blank_second_read: false,
                 low_confidence: true,
                 fragmented_noise: false,
                 dictionary_noise: false,

@@ -1304,6 +1304,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **ocr:** a build without PaddleOCR repairs misread and missing words of a PDF page from the page's text layer when Tesseract reads pages one by one, as a build with PaddleOCR already did: identifiers such as `B0X92Q` keep their spelling and the page number prints (#5145).
 - **ocr:** with `source_region_recovery`, Markdown, HTML, Djot and DocTags output also takes the recovered words of a line, not only those of a heading (#5107).
 - **candle-ocr:** PaddleOCR-VL allows up to 4096 answer tokens whatever the size of the page's prompt, and the GLM-OCR default answer limit is 4096 tokens instead of 2048, so long pages are cut off less often (#5072).
+- **ocr:** a noisy scanned PDF page on which Tesseract's automatic second read finds no line of text is now also read by PaddleOCR, where it is available, under the default OCR config, and the read with the higher quality score is printed. Such a page takes longer. Before, the noise of the first read was returned (#6149).
 
 #### Document formats
 

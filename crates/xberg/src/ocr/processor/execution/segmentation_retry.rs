@@ -82,6 +82,15 @@ enum MergePolicy {
     AttachMarkers,
 }
 
+/// What the second read of a page gave.
+enum SecondRead {
+    /// The page was not read again, or no place of the second read was better.
+    Unused,
+    /// The first read is poor, and the second read found no line of text.
+    Blank,
+    Merged(Box<(Merged, MergeInputs)>),
+}
+
 /// Merges the second read into `output` when the first read is poor and the second read gives a
 /// better reading of at least one place. Any failure keeps the first read whole.
 pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i32) {
@@ -102,8 +111,9 @@ pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i3
         MergePolicy::AttachMarkers
     };
     match read_and_merge(source, &output.raw_content, markdown, first_filtered, policy) {
-        Ok(Some(_)) if !poor && has_primary_table(source, output) => {}
-        Ok(Some((merged, inputs))) => {
+        Ok(SecondRead::Merged(_)) if !poor && has_primary_table(source, output) => {}
+        Ok(SecondRead::Merged(read)) => {
+            let (merged, inputs) = *read;
             tracing::debug!(accepted = true, "finished segmentation retry");
             output.raw_content = merged.text;
             output.merged_tsv = Some(merged.tsv);
@@ -122,7 +132,11 @@ pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i3
             #[cfg(feature = "pdf")]
             let _ = output.dehyphenation_words.take();
         }
-        Ok(None) => tracing::debug!(accepted = false, "finished segmentation retry"),
+        Ok(SecondRead::Blank) => {
+            tracing::debug!(accepted = false, blank = true, "finished segmentation retry");
+            output.blank_second_read = true;
+        }
+        Ok(SecondRead::Unused) => tracing::debug!(accepted = false, "finished segmentation retry"),
         Err(error) => tracing::debug!(accepted = false, failed = true, %error, "finished segmentation retry"),
     }
 }
@@ -174,15 +188,25 @@ fn engine_error(step: &str, error: impl std::fmt::Display) -> OcrError {
     OcrError::ProcessingFailed(format!("segmentation retry: {step}: {error}"))
 }
 
+/// The second read to merge, or what the page gave without a merge. A stopped read has no hOCR
+/// and is not blank.
+fn lines_to_merge(second_hocr: Option<String>, poor: bool) -> Result<String, SecondRead> {
+    let second_hocr = second_hocr.ok_or(SecondRead::Unused)?;
+    if poor && hocr_line_summaries(&second_hocr, None, None).is_empty() {
+        return Err(SecondRead::Blank);
+    }
+    Ok(second_hocr)
+}
+
 fn read_and_merge(
     source: &Source<'_>,
     first_text: &str,
     markdown: bool,
     first_filtered: bool,
     policy: MergePolicy,
-) -> Result<Option<(Merged, MergeInputs)>, OcrError> {
+) -> Result<SecondRead, OcrError> {
     if crate::core::extractor::cacheability::ocr_stop_requested() {
-        return Ok(None);
+        return Ok(SecondRead::Unused);
     }
     let first_hocr = source
         .api
@@ -199,7 +223,7 @@ fn read_and_merge(
         "evaluated segmentation retry gate"
     );
     if !retry {
-        return Ok(None);
+        return Ok(SecondRead::Unused);
     }
     let image = source
         .api
@@ -242,8 +266,9 @@ fn read_and_merge(
                 .map_err(|error| engine_error("second hOCR", error))
         },
     )?;
-    let Some(second_hocr) = second_hocr else {
-        return Ok(None);
+    let second_hocr = match lines_to_merge(second_hocr, poor) {
+        Ok(second_hocr) => second_hocr,
+        Err(without_merge) => return Ok(without_merge),
     };
     let filter = markdown.then_some(source.dictionary_filter);
     let merged = merge_reads_with_policy(
@@ -254,7 +279,7 @@ fn read_and_merge(
         first_text,
         policy,
     );
-    Ok(merged.map(|merged| {
+    Ok(merged.map_or(SecondRead::Unused, |merged| {
         let inputs = MergeInputs {
             first_hocr,
             second_hocr,
@@ -264,7 +289,7 @@ fn read_and_merge(
             policy,
             first_filtered,
         };
-        (merged, inputs)
+        SecondRead::Merged(Box::new((merged, inputs)))
     }))
 }
 
@@ -2586,6 +2611,164 @@ mod tests {
             ImageOcrPolicy::Default,
         )
         .unwrap()
+    }
+
+    /// The top of the invoice fixture at half size, with `permille` of the pixels set to black and as
+    /// many set to white. At 70, sparse mode reads words on it and automatic mode finds no line.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    fn speckled_invoice_top(permille: u64) -> image::GrayImage {
+        let page = image::load_from_memory(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/ocr/lone_quantity_invoice.png"
+        )))
+        .unwrap();
+        let top = page.crop_imm(0, 0, page.width(), page.height() * 35 / 100);
+        let mut gray = top
+            .resize_exact(top.width() / 2, top.height() / 2, image::imageops::FilterType::Triangle)
+            .to_luma8();
+        let mut state = 6149_u64;
+        for pixel in gray.pixels_mut() {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let draw = (state >> 33) % 1000;
+            if draw < permille {
+                pixel.0 = [0];
+            } else if draw < 2 * permille {
+                pixel.0 = [255];
+            }
+        }
+        gray
+    }
+
+    #[cfg(feature = "bundle-tessdata-eng")]
+    fn english_directory() -> tempfile::TempDir {
+        let directory = tempfile::tempdir().unwrap();
+        let eng = xberg_tesseract::bundled_eng_traineddata().expect("the test bundles English tessdata");
+        std::fs::write(directory.path().join("eng.traineddata"), eng).unwrap();
+        directory
+    }
+
+    /// The receipt is read twice: from the engine, then from the result cache.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn the_receipt_of_a_noisy_page_says_that_the_second_read_was_blank() {
+        use super::super::{ImageOcrPolicy, process_image_with_cache_and_policy};
+
+        let directory = english_directory();
+        let cache = crate::ocr::cache::OcrCache::new(Some(directory.path().join("cache"))).unwrap();
+        let pool = crate::ocr::processor::api_pool::TesseractApiPool::new();
+        let read = |permille: u64| {
+            let mut png = std::io::Cursor::new(Vec::new());
+            speckled_invoice_top(permille)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            let config = TesseractConfig {
+                psm: SPARSE_SEGMENTATION_PSM,
+                automatic_segmentation_retry: true,
+                output_format: "text".to_owned(),
+                tessdata_path: Some(directory.path().into()),
+                ..Default::default()
+            };
+            let result = process_image_with_cache_and_policy(
+                png.get_ref(),
+                &config,
+                &cache,
+                &pool,
+                Some(crate::core::config::OutputFormat::Plain),
+                ImageOcrPolicy::Default,
+            )
+            .unwrap();
+            let blank = result.read_receipt.expect("the read has a receipt").blank_second_read;
+            (blank, result.content)
+        };
+
+        let (blank, content) = read(70);
+        assert!(!content.trim().is_empty(), "the first read stays");
+        assert!(blank);
+        assert_eq!(read(70), (true, content), "the cached result keeps the fact");
+        assert!(!read(0).0, "the control: a clean page");
+    }
+
+    /// `apply` on the noisy page, with the second read's models taken from `models`.
+    #[cfg(feature = "bundle-tessdata-eng")]
+    fn second_read_of_noisy_page(directory: &str, models: &str) -> bool {
+        let page = speckled_invoice_top(70);
+        let (width, height) = (page.width() as i32, page.height() as i32);
+        let api = TesseractAPI::new().unwrap();
+        api.init(directory, "eng").unwrap();
+        api.set_page_seg_mode(TessPageSegMode::from_int(i32::from(SPARSE_SEGMENTATION_PSM)))
+            .unwrap();
+        api.set_image(page.as_raw(), width, height, 1, width).unwrap();
+        api.set_source_resolution(150).unwrap();
+        api.recognize().unwrap();
+        let config = TesseractConfig {
+            psm: SPARSE_SEGMENTATION_PSM,
+            automatic_segmentation_retry: true,
+            output_format: "text".to_owned(),
+            ..Default::default()
+        };
+        let models = ModelContext::for_path(models.to_owned(), AUTOMATIC_SEGMENTATION_PSM).unwrap();
+        let pool = crate::ocr::processor::api_pool::TesseractApiPool::new();
+        let security_limits = crate::security::SecurityLimits::default();
+        let every_word_is_valid = |_: &str| Some(true);
+        let source = Source {
+            api: &api,
+            config: &config,
+            models: &models,
+            pool: pool.retry(),
+            source_dpi: 150,
+            table_tsv: None,
+            security_limits: &security_limits,
+            dictionary_filter: &DictionaryLineFilter {
+                is_valid_word: &every_word_is_valid,
+                max_invalid_ratio: 1.0,
+            },
+        };
+        let mut output = Output {
+            raw_content: api.get_utf8_text().unwrap(),
+            mime_type: "text/plain".to_owned(),
+            hocr_document: None,
+            hocr_for_tables: None,
+            dictionary_filtered_line_count: 0,
+            dictionary_kept_numeral_line_count: 0,
+            retained_hocr_confidence_stats: None,
+            retained_hocr_read: None,
+            merged_tsv: None,
+            blank_second_read: false,
+            dehyphenation_words: None,
+            merge_inputs: None,
+        };
+        apply(&source, &mut output, api.mean_text_conf().unwrap());
+        output.blank_second_read
+    }
+
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn a_second_read_that_fails_is_not_blank() {
+        let directory = english_directory();
+        let empty = tempfile::tempdir().unwrap();
+        let path = directory.path().to_str().unwrap();
+
+        assert!(second_read_of_noisy_page(path, path), "the control");
+        assert!(!second_read_of_noisy_page(path, empty.path().to_str().unwrap()));
+    }
+
+    #[test]
+    fn only_a_finished_second_read_of_a_poor_page_without_a_line_is_blank() {
+        let without_line = || Some(hocr(&[]));
+        let with_line = || Some(hocr(&[([10, 10, 200, 40], 90, "total due")]));
+
+        assert!(matches!(lines_to_merge(without_line(), true), Err(SecondRead::Blank)));
+        assert!(
+            matches!(lines_to_merge(None, true), Err(SecondRead::Unused)),
+            "a stopped read"
+        );
+        assert!(
+            lines_to_merge(without_line(), false).is_ok(),
+            "the first read is not poor"
+        );
+        assert!(lines_to_merge(with_line(), true).is_ok());
     }
 
     /// A page that is read once always has its lines, so an empty list also shows that the page was read twice.

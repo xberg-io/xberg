@@ -219,6 +219,7 @@ fn should_put_the_layer_first_on_the_noise_page_of_a_whole_document_run_only() {
         mean_confidence: Some(0.2),
         dict_invalid_word_ratio: None,
         discarded,
+        blank_second_read: false,
     };
     let mut page_texts = vec![
         "page one text".to_string(),
@@ -667,6 +668,7 @@ fn should_put_the_layer_on_the_later_of_two_identical_ocr_pages() {
         mean_confidence: Some(0.2),
         dict_invalid_word_ratio: None,
         discarded: false,
+        blank_second_read: false,
     };
     let mut page_texts = vec!["xq zv wj".to_string(), "xq zv wj".to_string()];
     let mut text = page_texts.join("\n\n");

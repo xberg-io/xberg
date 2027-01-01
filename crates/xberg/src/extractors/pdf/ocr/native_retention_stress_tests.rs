@@ -2049,6 +2049,7 @@ fn a_whole_document_run_drops_the_misread_row_on_a_plain_page_only() {
         mean_confidence: Some(0.2),
         dict_invalid_word_ratio: None,
         discarded: false,
+        blank_second_read: false,
     };
     let layers = ahash::AHashMap::from([(1, "total 12 cm3 of water".to_string())]);
     for rich in [false, true] {

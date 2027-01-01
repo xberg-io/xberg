@@ -1038,6 +1038,7 @@ pub(super) fn perform_ocr_source(
         retained_hocr_confidence_stats,
         retained_hocr_read,
         merged_tsv,
+        blank_second_read,
         #[cfg(feature = "pdf")]
         dehyphenation_words,
         #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
@@ -1096,6 +1097,7 @@ pub(super) fn perform_ocr_source(
         mut receipt,
         mut word_count,
     } = read_metadata;
+    receipt.blank_second_read = blank_second_read;
     let mut page = PageAssembly {
         content,
         mime_type,

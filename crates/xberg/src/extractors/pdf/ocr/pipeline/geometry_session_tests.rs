@@ -200,6 +200,7 @@ fn should_not_open_geometry_for_noise_only_pages() {
             mean_confidence: Some(10.),
             dict_invalid_word_ratio: None,
             discarded: false,
+            blank_second_read: false,
         })
         .collect();
     assert_eq!(run_merge(&ExtractionConfig::default(), &verdicts, false), 0);

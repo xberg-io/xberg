@@ -6900,27 +6900,34 @@ pub(crate) async fn accepted_single_page_first_pass(
     if !render_budget_bounds_first_page(&document, config) {
         return None;
     }
-    let (output, discarded_visible_native_page, unpruned_text) = Box::pin(extract_with_ocr_with_unpruned_text(
-        Some(content),
-        None,
-        #[cfg(feature = "layout-detection")]
-        None,
-        config,
-        path,
-        page_ocr_hints,
-    ))
-    .await
-    .ok()?;
+    let (output, discarded_visible_native_page, unpruned_text, blank_second_read) =
+        Box::pin(extract_with_ocr_with_unpruned_text(
+            Some(content),
+            None,
+            #[cfg(feature = "layout-detection")]
+            None,
+            config,
+            path,
+            page_ocr_hints,
+        ))
+        .await
+        .ok()?;
     let output = (output, discarded_visible_native_page);
     let budget_bounded = output
         .0
         .9
         .values()
         .any(|metadata| metadata.final_dpi < metadata.target_dpi);
-    if !budget_bounded {
+    if !budget_bounded || blank_second_read {
         return None;
     }
     first_pass_clears_quality_gate(&output.0.0, unpruned_text.as_deref(), output.0.1, thresholds).then_some(output)
+}
+
+/// Whether a page of the run is noisy and its automatic second segmentation found no line of text.
+#[cfg(feature = "ocr-pipeline")]
+fn any_blank_second_read(verdicts: &[OcrPageNoiseVerdict]) -> bool {
+    verdicts.iter().any(|verdict| verdict.blank_second_read)
 }
 
 /// Whether a first read clears the pipeline quality gate. The read is scored before symbol-noise
@@ -7241,7 +7248,7 @@ pub(crate) async fn extract_with_ocr_with_page_hints_and_evidence(
         page_ocr_hints,
     )
     .await
-    .map(|(output, discarded_visible_native_page, _)| (output, discarded_visible_native_page))
+    .map(|(output, discarded_visible_native_page, ..)| (output, discarded_visible_native_page))
 }
 
 /// One read of a raster the caller rendered, through the page route with `config`: the page text
@@ -7281,7 +7288,7 @@ async fn extract_with_ocr_with_unpruned_text(
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
-) -> OcrRunResult<(WholeDirectOcrOutput, bool, Option<String>)> {
+) -> OcrRunResult<(WholeDirectOcrOutput, bool, Option<String>, bool)> {
     let run_layers = page_ocr_hints
         .as_ref()
         .and_then(|hints| hints.native_page_layers.clone());
@@ -7309,7 +7316,7 @@ async fn extract_with_ocr_with_unpruned_text(
         && let Err(failed) = &run
         && let Some(output) = try_gray_jpeg_render_recovery(content, config, failed).await?
     {
-        return Ok((output, false, None));
+        return Ok((output, false, None, false));
     }
     #[cfg(all(
         feature = "ocr",
@@ -7321,7 +7328,7 @@ async fn extract_with_ocr_with_unpruned_text(
         && let Err(failed) = &run
         && let Some(output) = direct_rgb_budget_recovery::try_recovery(content, config, path, failed).await?
     {
-        return Ok((output, false, None));
+        return Ok((output, false, None, false));
     }
     let (
         text,
@@ -7373,6 +7380,7 @@ async fn extract_with_ocr_with_unpruned_text(
         ),
         read_evidence.discarded_visible_native_page,
         read_evidence.unpruned_text,
+        any_blank_second_read(&recognition_noise_verdicts),
     ))
 }
 
@@ -10072,13 +10080,6 @@ async fn finish_pipeline_stages(
             )?;
             super::super::ensure_pdf_not_cancelled(config)?;
             let threshold = pipeline.quality_thresholds.pipeline_min_quality;
-            tracing::warn!(
-                score,
-                threshold,
-                selection = ?selection,
-                "All OCR pipeline backends produced suboptimal quality, using best-effort result \
-                 selected per the pipeline's selection policy"
-            );
             let mut doc = doc.unwrap_or_else(|| {
                 let mut d = crate::types::internal::InternalDocument::new("pdf");
                 // Backend text verbatim (see `flat_ocr_page_document`). This best-effort arm
@@ -10096,16 +10097,26 @@ async fn finish_pipeline_stages(
                 }
                 d
             });
-            doc.processing_warnings.push(crate::types::ProcessingWarning {
-                source: std::borrow::Cow::Borrowed("ocr_pipeline"),
-                message: std::borrow::Cow::Owned(format!(
-                    "All OCR pipeline backends scored below the configured quality threshold \
-                     (best score {score:.3} < {threshold:.3}); returning the best-effort result \
-                     chosen by the pipeline's {:?} selection policy, which may be inaccurate or \
-                     incomplete.",
-                    selection
-                )),
-            });
+            // A read deferred for a later stage can score at or over the threshold. ~keep
+            if score < threshold {
+                tracing::warn!(
+                    score,
+                    threshold,
+                    selection = ?selection,
+                    "All OCR pipeline backends produced suboptimal quality, using best-effort result \
+                     selected per the pipeline's selection policy"
+                );
+                doc.processing_warnings.push(crate::types::ProcessingWarning {
+                    source: std::borrow::Cow::Borrowed("ocr_pipeline"),
+                    message: std::borrow::Cow::Owned(format!(
+                        "All OCR pipeline backends scored below the configured quality threshold \
+                         (best score {score:.3} < {threshold:.3}); returning the best-effort result \
+                         chosen by the pipeline's {:?} selection policy, which may be inaccurate or \
+                         incomplete.",
+                        selection
+                    )),
+                });
+            }
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(token) = stop_token
                 && !stages_lost_to_limit.is_empty()
@@ -11072,6 +11083,16 @@ mod xobject_budget_parity_tests;
 #[cfg(all(test, feature = "tokio-runtime", feature = "ocr"))]
 #[path = "english_recovery_tests.rs"]
 mod english_recovery_tests;
+
+#[cfg(all(
+    test,
+    paddle_ocr,
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+#[path = "blank_second_read_tests.rs"]
+mod blank_second_read_tests;
 
 #[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/retained_raster_budget_tests.rs"]
