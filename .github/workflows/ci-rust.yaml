@@ -1,59 +1,205 @@
-name: CI Rust
+name: Proof 6282 native regression page inventory
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed workflow overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  native-pages:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6282-native-regression-page-inventory'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PROOF_TREE: ${{ inputs.proof_tree }}
+      BASE: 3790e1d2b8d8ebd312cb9b1f3d7f54dc43202402
+      PRODUCT_TREE: 233ef8f8d90c975b8cb6697c0f6e0f710a2cf64a
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_BACKTRACE: short
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      HF_HUB_OFFLINE: "1"
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          submodules: true
+
+      - name: Verify signed ancestry, scope and corpus gitlink
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          product="$(git rev-parse HEAD^)"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA $product"
+          test "$(git rev-list --parents -n1 "$product")" = "$product $BASE"
+          test "$(git rev-parse "$product^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git diff --name-only "$BASE" "$product")" = $'scripts/ci/rust/run-focused-pr-tests.sh\nscripts/ci/rust/test-regression-page-inventory.sh'
+          test "$(git rev-parse HEAD:scripts/ci/rust/run-focused-pr-tests.sh)" = d6df06c6b2c6f85af9ce8e45bd1d5e62b6167f58
+          test "$(git rev-parse HEAD:scripts/ci/rust/test-regression-page-inventory.sh)" = 56fed9b8e7ac0e5f8b8c60a8b18ac02d11f4cc1a
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          printf 'proof6282 source=%s tree=%s corpus=%s\n' "$product" "$PRODUCT_TREE" "$CORPUS"
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/regression_pages/**
+          cache: "false"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+          cache: "false"
+
+      - uses: xberg-io/actions/check-toolchain@v1
+
+      - name: Require all seven actual stub scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci/rust/test-regression-page-inventory.sh > "$RUNNER_TEMP/6282-controls.log" 2>&1
+          test "$(grep -Fxc 'Regression page inventory controls passed (7 scenarios)' "$RUNNER_TEMP/6282-controls.log")" = 1
+          printf 'proof6282 shell_controls=7\n'
+
+      - name: Validate fixture bytes and run the actual focused task
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset XBERG_REGRESSION_PAGES_SKIP XBERG_PDF_PAGES_GOLDEN_WRITE
+          manifest=crates/xberg/tests/fixtures/pdf/regression_pages.sha256
+          printf '%s  %s\n' fc74c7061513060a4c7abeea3e8bbf71854b89619b5b31a5602a3df2715cfeac "$manifest" |
+            sha256sum --check --status
+          test "$(wc -l < "$manifest" | tr -d '[:space:]')" = 342
+          (
+            cd test_documents/pdf/regression_pages
+            sha256sum --check --strict --status "$GITHUB_WORKSPACE/$manifest"
+          )
+          printf 'proof6282 fixture_hashes_verified=342\n'
+          status=0
+          mise run rust:test:focused-pr pdf-regression-pages > "$RUNNER_TEMP/6282-native.log" 2>&1 || status=$?
+          printf 'proof6282 focused_exit=%d\n' "$status"
+          printf 'FOCUSED_EXIT=%d\n' "$status" >> "$GITHUB_ENV"
+
+      - name: Require distinct collected and executed names and a real golden comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/6282-expected-names.txt" <<'NAMES'
+          helpers::tests::test_get_test_documents_dir
+          helpers::tests::test_test_documents_available
+          input_checks::a_changed_page_fails_and_is_named
+          input_checks::a_complete_set_passes_in_list_order
+          input_checks::a_differing_output_fails_with_its_first_differing_line
+          input_checks::a_duplicate_name_in_the_list_fails
+          input_checks::a_missing_directory_fails
+          input_checks::a_missing_or_extra_snapshot_fails_and_is_named
+          input_checks::an_empty_list_fails
+          input_checks::an_invalid_utf8_snapshot_reports_the_actual_output_digest
+          input_checks::an_unlisted_page_fails_and_is_named
+          input_checks::one_missing_page_fails_and_is_named
+          input_checks::results_missing_a_listed_page_fail_and_name_it
+          input_checks::write_mode_refuses_a_missing_page_before_writing
+          native_chart_legend_keeps_the_raised_marker_with_its_label
+          regression_page_decodes_symbol_bracket_pieces_in_plain_output
+          regression_page_keeps_actuarial_rates_with_service_and_year
+          regression_page_keeps_both_letters_of_every_fi_ligature_word
+          regression_page_keeps_detection_metrics_in_separate_cells
+          regression_page_keeps_negative_exponent_with_its_prose_base
+          regression_page_keeps_opening_paragraph_in_sentence_order_around_displayed_equation
+          regression_page_keeps_raised_footnote_number_separate_from_cms_definition
+          regression_page_keeps_raised_footnote_number_separate_from_ers_definition
+          regression_page_keeps_squared_suffix_with_its_row_label
+          regression_page_preserves_multiplication_dots_in_formulas
+          regression_page_reads_word_symbol_font_math
+          regression_pages_keep_sentences_whole_beside_sheared_text
+          regression_pages_match_their_markdown_snapshots
+          tax_band_values_appear_only_in_the_table_on_the_six_irs_pages
+          the_bracket_check_rejects_a_closer_of_another_kind_and_an_unclosed_opener
+          NAMES
+          python3 - "$RUNNER_TEMP" "$FOCUSED_EXIT" <<'PY'
+          from collections import Counter
+          import hashlib
+          from pathlib import Path
+          import re
+          import sys
+
+          temp = Path(sys.argv[1])
+          code = int(sys.argv[2])
+          raw = (temp / "6282-native.log").read_text(errors="replace")
+          expected = (temp / "6282-expected-names.txt").read_text().splitlines()
+          native = "regression_pages_match_their_markdown_snapshots"
+
+          def require(condition, stage):
+              if not condition:
+                  raise SystemExit(f"proof6282 qualified=0 stage={stage}")
+
+          require(len(set(expected)) == len(expected) == 30, "expected_inventory")
+          collected = re.findall(r"^([a-z0-9_:]+): test$", raw, re.M)
+          executed = re.findall(r"^test ([a-z0-9_:]+)( - should panic)? \.\.\. (ok|FAILED)$", raw, re.M)
+          require(Counter(collected) == Counter(expected), "collected_inventory")
+          require(Counter(name for name, _, _ in executed) == Counter(expected), "executed_inventory")
+          require({name for name, panic, _ in executed if panic} == {
+              "input_checks::a_duplicate_name_in_the_list_fails",
+              "input_checks::write_mode_refuses_a_missing_page_before_writing",
+          }, "expected_panic_inventory")
+          failed = [name for name, _, result in executed if result == "FAILED"]
+          receipt = f"Regression page inventory: 30 collected, {30-len(failed)} passed, {len(failed)} failed"
+          require(raw.splitlines().count(receipt) == 1, "runner_inventory_receipt")
+          for name, _, result in sorted(executed):
+              print(f"proof6282 case={name} result={result}")
+          if not failed:
+              require(code == 0, "green_exit")
+              require(raw.count("Focused pdf-regression-pages suite passed 30 exact tests") == 1, "green_runner")
+              print("proof6282 qualified=1 golden_status=passed compared_pages=342")
+              raise SystemExit(0)
+
+          require(code == 101 and failed == [native], "unexpected_case_failure")
+          golden_sections = re.findall(
+              r"^([1-9][0-9]*) of 342 regression pages failed:\n"
+              r"Snapshot failure inventory:\n(.*?)^Snapshot failure details:$",
+              raw, re.M | re.S,
+          )
+          require(len(golden_sections) == 1, "golden_output_comparison")
+          count, records = golden_sections[0]
+          fixture_root = Path("crates/xberg/tests/fixtures/pdf")
+          pages = dict(
+              (name, sha) for sha, name
+              in (row.split("  ", 1) for row in (fixture_root / "regression_pages.sha256").read_text().splitlines())
+          )
+          verified = set()
+          for line in records.splitlines():
+              row = re.fullmatch(
+                  r"  ([A-Za-z0-9_.-]+[.]pdf): snapshot mismatch; "
+                  r"expected_sha256=([0-9a-f]{64}); actual_sha256=([0-9a-f]{64}); pdf_sha256=([0-9a-f]{64})",
+                  line,
+              )
+              require(row is not None, "non_golden_failure")
+              name, expected_sha, actual_sha, pdf_sha = row.groups()
+              require(name not in verified and pages.get(name) == pdf_sha, "golden_fixture_identity")
+              golden = fixture_root / "regression_pages" / f"{Path(name).stem}.md"
+              require(golden.is_file(), "golden_missing")
+              require(hashlib.sha256(golden.read_bytes()).hexdigest() == expected_sha != actual_sha, "golden_digest")
+              verified.add(name)
+          require(len(verified) == int(count) and 1 <= len(verified) <= 342, "golden_failure_count")
+          print(f"proof6282 qualified=1 golden_status=mismatch compared_pages=342 mismatches={count} focused_exit=101")
+          PY
