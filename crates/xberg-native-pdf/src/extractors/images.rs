@@ -581,7 +581,7 @@ impl PdfImage {
         // ramp encodes *larger* than its uncompressed samples. Purely a
         // container-size choice; PNG is lossless, so the decoded pixels are
         // byte-identical either way. ~keep
-        let encoder = PngEncoder::new_with_quality(&mut buffer, CompressionType::Default, FilterType::Adaptive);
+        let encoder = PngEncoder::new_with_quality(&mut buffer, CompressionType::Fast, FilterType::Adaptive);
 
         let (pixels, color_type) = match &self.data {
             ImageData::Raw { pixels, format } => {
