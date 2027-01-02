@@ -5,14 +5,14 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 source scripts/ci/rust/verify-layout-models.sh
 suite="${1:?expected pdf-ocr, pdf-sparse-paddle, office-pages, api-jobs, pdf-table-paint, pdf-direct-rgb-budget, pdf-regression-pages or pdf-regression-pages-ocr}"
 case "$suite" in
-pdf-ocr) features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types" ;;
-pdf-sparse-paddle) features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract" ;;
+pdf-ocr) features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-types" ;;
+pdf-sparse-paddle) features="pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng,layout-types,paddle-ocr-tract" ;;
 office-pages) features="office,excel,tokio-runtime" ;;
 api-jobs) features="api,tokio-runtime" ;;
 pdf-table-paint) features="pdf,layout-detection" ;;
 pdf-direct-rgb-budget) features="pdf,ocr,tokio-runtime,layout-detection" ;;
 pdf-regression-pages) features="pdf" ;;
-pdf-regression-pages-ocr) features="pdf,ocr,layout-detection,bundle-tessdata-eng" ;;
+pdf-regression-pages-ocr) features="pdf,ocr,layout-detection,ocr-tesseract-bundled-eng" ;;
 *)
   printf 'Unknown focused test suite: %s\n' "$suite" >&2
   exit 2

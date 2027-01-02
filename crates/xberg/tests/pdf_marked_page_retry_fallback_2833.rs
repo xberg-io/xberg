@@ -1,4 +1,4 @@
-#![cfg(all(feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+#![cfg(all(feature = "pdf", feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
 
 //! The fallback conditions of the per-page retry that keeps a marked page's native text beside a
 //! scan (the `RunFallback` arm of the OCR gate, #2812's follow-up #2833). The registered backend
@@ -15,7 +15,7 @@
 //! extracted pure function.
 //!
 //! CI collects these tests on the unit-test legs (`mise run rust:test:ci`, which runs
-//! `scripts/ci/rust/run-unit-tests.sh`; its `xberg_test_features` include `bundle-tessdata-eng`
+//! `scripts/ci/rust/run-unit-tests.sh`; its `xberg_test_features` include `ocr-tesseract-bundled-eng`
 //! on every platform, with the `full-no-candle` substitution on Linux aarch64).
 
 mod helpers;

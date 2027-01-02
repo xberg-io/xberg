@@ -145,10 +145,10 @@ fn first_page_budget_probe_accounts_for_configured_preprocessing_density() {
     );
 }
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 use crate::ocr_pixel_phase_fixture as fixture;
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 async fn read_source_dimensions(config: &ExtractionConfig, bytes: &[u8]) -> (usize, usize) {
     let result = extract_with_ocr_for_page(
         Some(&bytes::Bytes::copy_from_slice(bytes)),
@@ -170,7 +170,7 @@ async fn read_source_dimensions(config: &ExtractionConfig, bytes: &[u8]) -> (usi
     (metadata.original_dimensions.width, metadata.original_dimensions.height)
 }
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 async fn read_public_dimensions(config: &ExtractionConfig, bytes: &[u8]) -> (usize, usize) {
     let mut config = config.clone();
     config.use_cache = false;
@@ -190,7 +190,7 @@ async fn read_public_dimensions(config: &ExtractionConfig, bytes: &[u8]) -> (usi
     (metadata.original_dimensions.width, metadata.original_dimensions.height)
 }
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 fn isolated_identity_child() -> bool {
     const CHILD: &str = "XBERG_DENSITY_IDENTITY_CHILD";
     if std::env::var_os(CHILD).is_some() {
@@ -216,7 +216,7 @@ fn isolated_identity_child() -> bool {
     true
 }
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 #[tokio::test]
 async fn replacement_tesseract_keeps_actual_source_render_at_150() {
     if isolated_identity_child() {
@@ -269,7 +269,7 @@ async fn replacement_tesseract_keeps_actual_source_render_at_150() {
 // reaches.
 
 #[cfg(all(
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     feature = "tokio-runtime",
     feature = "layout-detection"
 ))]
@@ -297,7 +297,7 @@ fn prepared_layout_inputs(pdf: &[u8]) -> PreparedLayoutInputs {
     )
 }
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&PreparedLayoutInputs>) -> MixedOcrRun {
     let mut config = configuration();
     config.runtime.max_threads = Some(2);
@@ -348,19 +348,19 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
     .unwrap()
 }
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 use std::sync::Arc;
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 use tracing_subscriber::layer::SubscriberExt as _;
 
 /// Pins the free-memory figure the mixed route sizes its batch from, and restores the real
 /// reading on drop, so the batch-width pins below assert the behaviour under test rather than
 /// whatever the machine running them happens to have free. Process-wide, hence `#[serial]`.
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 struct PinnedAvailableMemory(());
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 impl PinnedAvailableMemory {
     /// 512 MiB above `usable`: the route reserves 512 MiB plus the document before dividing.
     fn usable(usable_bytes: usize, document_bytes: usize) -> Self {
@@ -373,7 +373,7 @@ impl PinnedAvailableMemory {
     }
 }
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 impl Drop for PinnedAvailableMemory {
     fn drop(&mut self) {
         TEST_AVAILABLE_MEMORY.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -382,21 +382,21 @@ impl Drop for PinnedAvailableMemory {
 
 /// Captures the mixed route's "Reduced the per-page OCR batch" events: the one observable the
 /// promotion's render reservation has on a run, and so the one that pins the call sites.
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 #[derive(Clone, Default)]
 struct BatchReductions(Arc<std::sync::Mutex<Vec<(usize, usize)>>>);
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 struct ReductionFields(std::collections::BTreeMap<String, String>);
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 impl tracing::field::Visit for ReductionFields {
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
         self.0.insert(field.name().to_owned(), format!("{value:?}"));
     }
 }
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 impl<S> tracing_subscriber::Layer<S> for BatchReductions
 where
     S: tracing::Subscriber,
@@ -415,7 +415,7 @@ where
 
 /// Drives the real mixed route under a pinned free-memory reading and the batch capture, and
 /// returns the run so a test can assert the batch width and the render it produced together.
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 fn under_batch_capture(
     capture: &BatchReductions,
     usable_bytes: usize,
@@ -435,7 +435,7 @@ fn under_batch_capture(
 /// The batch pin works on the promoted route: the reservation is what pushes a 150 DPI page's
 /// working set over the pinned headroom. This proves the capture sees a real reduction, and
 /// that removing the `mixed_route_batch_working_set(...)` argument at the call site breaks it.
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 #[test]
 #[serial_test::serial]
 fn promoted_mixed_route_sizes_the_batch_from_the_preprocessing_reservation() {
@@ -457,7 +457,7 @@ fn promoted_mixed_route_sizes_the_batch_from_the_preprocessing_reservation() {
     );
 }
 
-#[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", feature = "tokio-runtime"))]
 #[tokio::test]
 #[serial_test::serial]
 async fn plain_mixed_route_promotes_through_the_real_call() {
@@ -483,7 +483,7 @@ async fn plain_mixed_route_promotes_through_the_real_call() {
 /// the batch width is the one place the excluded promotion still reaches. Asserts no reduction
 /// event fired: restoring the promotion at the call site shrinks the batch and fires one.
 #[cfg(all(
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     feature = "tokio-runtime",
     feature = "layout-detection"
 ))]

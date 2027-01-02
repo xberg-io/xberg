@@ -184,7 +184,7 @@ pub(super) use crate::core::extractor::cacheability::request_model_digest as has
 pub(super) use model_files::RetryModelFiles;
 // The tests that observe shared model directories only build with the bundled English models,
 // so the re-export is gated on the same feature; otherwise `ocr` alone sees it as unused. ~keep
-#[cfg(all(test, feature = "bundle-tessdata-eng"))]
+#[cfg(all(test, feature = "ocr-tesseract-bundled-eng"))]
 pub(super) use model_files::{live_directory, remove_shared_model_directories};
 
 #[derive(Clone, Debug)]

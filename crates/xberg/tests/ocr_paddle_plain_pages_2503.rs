@@ -118,7 +118,7 @@ fn assert_paddle_grid(scan: &str, actual: &[Vec<String>], expected: &str) {
     }
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test]
 async fn tesseract_plain_table_keeps_automatic_and_explicit_segmentation() {
     let models = tempfile::tempdir().unwrap();

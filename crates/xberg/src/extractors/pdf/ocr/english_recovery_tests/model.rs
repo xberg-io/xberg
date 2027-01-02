@@ -44,7 +44,7 @@ pub(crate) fn verified_model_directory() -> ModelDirectory {
     } else {
         ModelDirectory {
             path: std::env::var_os("TESSDATA_PREFIX")
-                .expect("provide verified local English or bundle-tessdata-eng")
+                .expect("provide verified local English or ocr-tesseract-bundled-eng")
                 .into(),
             _storage: None,
         }

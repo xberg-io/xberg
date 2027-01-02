@@ -4,7 +4,7 @@
     feature = "ocr",
     feature = "pdf",
     feature = "quality",
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     not(target_arch = "wasm32")
 ))]
 

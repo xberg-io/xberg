@@ -10,6 +10,7 @@ you use.
 ## Contents
 
 - [Changes that raise no error](#changes-that-raise-no-error)
+- [Cargo feature names](#cargo-feature-names)
 - Defaults: [output format](#output-format), [caching](#caching-is-off-by-default),
   [pages](#pages-are-returned-only-on-request)
 - Configuration: [overrides](#configuration-overrides-merge), [config files](#config-files-and-discovery),
@@ -176,6 +177,17 @@ let images = ImageExtractionConfig { target_dpi: 600, ..Default::default() };
 // After
 let images = ImageExtractionConfig { target_dpi: Some(600), ..Default::default() };
 ```
+
+## Cargo feature names
+
+Update Cargo manifests and build commands that select these features on the `xberg` crate.
+
+| 1.x feature           | 2.0 feature                |
+| --------------------- | -------------------------- |
+| `tesseract-dynamic`   | `ocr-tesseract-dynamic`    |
+| `bundle-tessdata-eng` | `ocr-tesseract-bundled-eng` |
+
+These features select system Tesseract linking and bundled English training data, respectively.
 
 ## Output format
 

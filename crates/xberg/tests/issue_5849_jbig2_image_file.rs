@@ -16,7 +16,7 @@ fn assert_jbig2_metadata(document: &ExtractedDocument) {
     assert_eq!((image.width, image.height, image.format.as_str()), (900, 300, "JBIG2"));
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[test]
 fn a_jbig2_file_is_read_by_ocr() {
     let directory = tempfile::tempdir().expect("temporary directory");

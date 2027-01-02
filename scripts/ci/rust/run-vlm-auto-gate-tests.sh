@@ -7,7 +7,7 @@ trap 'rm -rf "$log_dir"' EXIT
 export XBERG_CACHE_DIR="$log_dir/cache"
 mkdir -p "$XBERG_CACHE_DIR"
 
-features="tokio-runtime,pdf,ocr,tesseract-dynamic,layout-detection,liter-llm"
+features="tokio-runtime,pdf,ocr,ocr-tesseract-dynamic,layout-detection,liter-llm"
 test_name="layout::engine::auto_gate_vlm_region_tests::"
 test_name+="auto_gated_native_pdf_keeps_detections_for_vlm_regions"
 cargo_args=(--locked -p xberg --no-default-features --features "$features" --color never)
@@ -24,7 +24,7 @@ case ",$actual_features," in
   exit 1
   ;;
 esac
-for required in tokio-runtime pdf ocr tesseract-dynamic layout-detection liter-llm; do
+for required in tokio-runtime pdf ocr ocr-tesseract-dynamic layout-detection liter-llm; do
   case ",$actual_features," in
   *,"$required",*) ;;
   *)

@@ -6,7 +6,7 @@
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 use sha2::{Digest, Sha256};
 use xberg::{ExtractInput, ExtractionConfig, OcrConfig};

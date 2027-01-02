@@ -12,7 +12,7 @@
 //! A second test reads the same pages with OCR (Tesseract, English) and table layout on and
 //! compares each with `tests/fixtures/pdf/regression_pages_ocr/<stem>.md`. It exists because the
 //! first test runs with OCR and layout off, so a regression on the OCR or table route cannot
-//! change its output. It builds only with `ocr`, `layout-detection` and `bundle-tessdata-eng`; a
+//! change its output. It builds only with `ocr`, `layout-detection` and `ocr-tesseract-bundled-eng`; a
 //! build without them does not compile it, so it never passes falsely. Two route witnesses read
 //! one known scan and one known table page and check which engine produced the result: the OCR
 //! backend of each OCR element, and the tables that only the layout model finds.
@@ -21,7 +21,7 @@
 //! golden or one variant, and a failing page prints its whole output.
 //! Regenerate the snapshots only for an intentional change, then review the diff:
 //! `XBERG_PDF_PAGES_GOLDEN_WRITE=1 cargo test -p xberg --features pdf --test pdf_regression_pages`.
-//! The OCR snapshots are regenerated the same way with `--features pdf,ocr,layout-detection,bundle-tessdata-eng`
+//! The OCR snapshots are regenerated the same way with `--features pdf,ocr,layout-detection,ocr-tesseract-bundled-eng`
 //! and `-- ocr_layout`; that write touches only `regression_pages_ocr/`.
 //! A page whose OCR read is a known open defect is listed in `OCR_KNOWN_DEFECTS` with its issue. The OCR
 //! route neither compares nor records it, so no snapshot pins the defect. A guard test for each entry
@@ -45,7 +45,7 @@
 // The snapshots are written under `pdf` with the default features on, the set the focused
 // `pdf-regression-pages` suite builds (scripts/ci/rust/run-focused-pr-tests.sh). CI Rust's x86_64
 // Linux and macOS legs run them under `full` with `formula-recognition`, `classification-onnx` and
-// `bundle-tessdata-eng` (scripts/ci/rust/run-unit-tests.sh), so a feature that changes native
+// `ocr-tesseract-bundled-eng` (scripts/ci/rust/run-unit-tests.sh), so a feature that changes native
 // Markdown output fails there.
 #![cfg(feature = "pdf")]
 
@@ -61,20 +61,20 @@ use xberg::{ExtractionConfig, OutputFormat};
 const WRITE_VAR: &str = "XBERG_PDF_PAGES_GOLDEN_WRITE";
 const SKIP_VAR: &str = "XBERG_REGRESSION_PAGES_SKIP";
 const TEST_COMMAND: &str = "cargo test -p xberg --features pdf --test pdf_regression_pages";
-#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
-const OCR_TEST_COMMAND: &str = "cargo test -p xberg --features pdf,ocr,layout-detection,bundle-tessdata-eng \
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
+const OCR_TEST_COMMAND: &str = "cargo test -p xberg --features pdf,ocr,layout-detection,ocr-tesseract-bundled-eng \
 --test pdf_regression_pages -- ocr_layout";
 /// Pages whose OCR route output is a known open defect, each with its issue. The OCR route skips
 /// them: a snapshot of the defective output would pin the defect, and a missing snapshot would fail
 /// the run. `known_defect_ocr_pages_still_read_empty` goes red when an entry no longer applies. ~keep
-#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
 const OCR_KNOWN_DEFECTS: &[(&str, &str)] = &[];
 /// Pages whose OCR route is judged by a targeted caller-threshold test instead of a content
 /// snapshot, each with the issue it guards. The route's default thresholds read
 /// `synthetic-xobject-noise-thresholds-3691.pdf` as recognition noise, so a snapshot would only
 /// pin garbage; `ocr_threshold_pages` reads it under an image-budget refusal and asserts the
 /// caller's `discard_suspected_ocr_noise` policy on the embedded-image retry. ~keep
-#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
 const OCR_TARGETED_PAGES: &[(&str, &str)] = &[(
     "synthetic-xobject-noise-thresholds-3691.pdf",
     "xberg-io/xberg#3691: embedded-image retry follows the caller's noise thresholds",
@@ -228,7 +228,7 @@ fn check_snapshots(dir: &Path, expected: &PageList) -> Vec<String> {
 #[derive(Clone, Copy)]
 enum Route {
     Native,
-    #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+    #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
     OcrLayout,
 }
 
@@ -236,7 +236,7 @@ impl Route {
     fn snapshots(self) -> PathBuf {
         let folder = match self {
             Route::Native => "regression_pages",
-            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
             Route::OcrLayout => "regression_pages_ocr",
         };
         fixtures_dir().join(folder)
@@ -249,7 +249,7 @@ impl Route {
                 let _ = name;
                 None
             }
-            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
             Route::OcrLayout => OCR_KNOWN_DEFECTS
                 .iter()
                 .find_map(|&(page, issue)| (page == name).then_some(issue)),
@@ -263,7 +263,7 @@ impl Route {
                 let _ = name;
                 false
             }
-            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
             Route::OcrLayout => OCR_TARGETED_PAGES.iter().any(|&(page, _)| page == name),
         }
     }
@@ -286,7 +286,7 @@ impl Route {
     fn test_command(self) -> &'static str {
         match self {
             Route::Native => TEST_COMMAND,
-            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
             Route::OcrLayout => OCR_TEST_COMMAND,
         }
     }
@@ -295,7 +295,7 @@ impl Route {
     fn environment_note(self) -> &'static str {
         match self {
             Route::Native => "",
-            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
             Route::OcrLayout => {
                 "\nA page whose tables changed can also mean the table layout model did not load: \
 it is read from the cache. Locally, check network access and that HF_HUB_OFFLINE is not 1 when the \
@@ -317,7 +317,7 @@ models, and XBERG_STAGED_LAYOUT_DIR names the staged copy."
                 ocr_mode: xberg::OcrMode::Disabled,
                 ..base
             },
-            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
             Route::OcrLayout => ExtractionConfig {
                 ocr: Some(xberg::OcrConfig {
                     backend: "tesseract".to_string(),
@@ -547,7 +547,7 @@ fn regression_pages_match_their_markdown_snapshots() {
     check_route(Route::Native);
 }
 
-#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
 #[test]
 fn ocr_route_note_names_the_ci_layout_model_staging() {
     let note = Route::OcrLayout.environment_note();
@@ -559,7 +559,7 @@ fn ocr_route_note_names_the_ci_layout_model_staging() {
 
 /// The same pages with OCR and table layout on. A regression on the OCR route, the OCR retry or
 /// the table layout changes a page here and nowhere in the native test.
-#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
 #[test]
 fn regression_pages_match_their_ocr_layout_snapshots() {
     check_route(Route::OcrLayout);
@@ -567,7 +567,7 @@ fn regression_pages_match_their_ocr_layout_snapshots() {
 
 /// Each page of `OCR_KNOWN_DEFECTS` still reads empty on the OCR route. When a page reads again, the
 /// defect is fixed: remove the entry and record the snapshot with the OCR write command.
-#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
 #[test]
 fn known_defect_ocr_pages_still_read_empty() {
     if switch(SKIP_VAR) {
@@ -1048,7 +1048,7 @@ mod input_checks {
 
     /// The OCR write leaves the list alone. A same-name page with other bytes must stop it before
     /// any golden is written, or the golden would keep the old hash.
-    #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+    #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
     #[test]
     fn ocr_write_mode_refuses_a_same_name_page_with_different_bytes() {
         let dir = corpus(&[("a.pdf", "a"), ("b.pdf", "changed")]);
@@ -1193,7 +1193,7 @@ mod input_checks {
 
     /// The recorded variants of a page. Only the OCR route records any, so these tests build with its
     /// features and run in its focused suite.
-    #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+    #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
     mod variants {
         use super::*;
 
@@ -1338,7 +1338,7 @@ mod input_checks {
 /// page. Each witness reads one page and checks the public result fields that name the engine: the
 /// OCR backend of every OCR element for a known scan, and the tables that only the layout model
 /// produces for a known table page. Each has a control that must fail on a read without the engine.
-#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
 mod route_witnesses {
     use super::*;
     use xberg::ExtractedDocument;
@@ -1539,7 +1539,7 @@ mod route_witnesses {
 /// Caller-threshold assertions for pages whose OCR route is not snapshotted. The page stays
 /// listed and hashed as an input; only the default-route content snapshot is replaced by a test
 /// that forces the embedded-image retry and checks the caller's noise policy.
-#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "ocr-tesseract-bundled-eng"))]
 mod ocr_threshold_pages {
     use super::*;
     use crate::helpers::extract_uri_document_with_options_blocking;

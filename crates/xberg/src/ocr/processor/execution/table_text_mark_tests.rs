@@ -1,11 +1,11 @@
 //! The engine marks a read whose table cells can hold a text that is not a word of their region.
 
 use super::*;
-#[cfg(any(feature = "pdf", feature = "bundle-tessdata-eng"))]
+#[cfg(any(feature = "pdf", feature = "ocr-tesseract-bundled-eng"))]
 use crate::core::config::OutputFormat;
 use crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY;
 
-#[cfg(any(feature = "pdf", feature = "bundle-tessdata-eng"))]
+#[cfg(any(feature = "pdf", feature = "ocr-tesseract-bundled-eng"))]
 fn marked(result: &OcrExtractionResult) -> bool {
     result.metadata.contains_key(OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY)
 }
@@ -143,7 +143,7 @@ fn a_grid_of_the_whole_scan_marks_the_read() {
 
 /// A quantity that the first read misses comes from a second read of its cell. The read is marked,
 /// because the lines of the first read do not hold that word.
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[test]
 fn a_quantity_of_a_second_read_marks_the_read() {
     let directory = tempfile::tempdir().unwrap();
@@ -176,7 +176,7 @@ fn a_quantity_of_a_second_read_marks_the_read() {
 
 /// The table of a turned read is built in the frame of the turn and marks the read. The page is a
 /// public table fixture, turned by a quarter in the test.
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[test]
 #[ignore = "requires XBERG_OSD_TEST_MODEL pointing to the pinned tessdata_fast OSD model"]
 fn a_table_of_a_turned_read_marks_the_read() {

@@ -663,7 +663,7 @@ where
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     not(target_arch = "wasm32")
 ))]
 mod time_limit_tests;

@@ -2,7 +2,7 @@
 //! background must not fall back to the first read, which holds next to none of them (#5204).
 #![cfg(all(
     feature = "ocr",
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]

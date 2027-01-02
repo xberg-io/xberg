@@ -1,4 +1,4 @@
-#![cfg(all(feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+#![cfg(all(feature = "pdf", feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
 
 //! The OCR gate's script rule end to end, with a registered backend standing in for Tesseract so a
 //! `khm` first stage can be made to return English. The backend replaces the built-in `tesseract`

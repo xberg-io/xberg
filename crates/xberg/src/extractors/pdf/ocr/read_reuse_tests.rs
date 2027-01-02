@@ -567,7 +567,7 @@ fn model_identity_tracks_override_traineddata_and_osd() {
     assert_ne!(identity().unwrap(), changed, "adding osd changes the identity");
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 struct StockFixture {
     _models: tempfile::TempDir,
     backend: Arc<dyn OcrBackend>,
@@ -575,7 +575,7 @@ struct StockFixture {
     pixels: Arc<Vec<u8>>,
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn stock_fixture() -> StockFixture {
     crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     let registry = crate::plugins::registry::get_ocr_backend_registry();
@@ -604,7 +604,7 @@ fn stock_fixture() -> StockFixture {
     }
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 async fn stock_read(
     fixture: &StockFixture,
     reuse: &Arc<ProbeReads>,
@@ -632,7 +632,7 @@ async fn stock_read(
     .await
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test]
 #[serial_test::serial]
 async fn stock_builtin_reuses_its_own_raw_read_once() {
@@ -660,7 +660,7 @@ async fn stock_builtin_reuses_its_own_raw_read_once() {
     );
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test]
 #[serial_test::serial]
 async fn stock_builtin_does_not_reuse_a_different_decode_budget() {
@@ -790,7 +790,7 @@ async fn changed_policy_preserves_fresh_source_words_and_table_payload() {
     assert_eq!(reused.tables[0].cells, vec![vec!["Day"], vec!["Tuesday"]]);
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test]
 #[serial_test::serial]
 async fn stock_builtin_does_not_reuse_a_different_encoded_working_size() {

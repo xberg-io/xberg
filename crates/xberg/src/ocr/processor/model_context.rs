@@ -832,7 +832,7 @@ mod tests {
         .await;
     }
 
-    #[cfg(feature = "bundle-tessdata-eng")]
+    #[cfg(feature = "ocr-tesseract-bundled-eng")]
     #[test]
     fn marks_only_first_pass_selects_han_osd() {
         let api = xberg_tesseract::TesseractAPI::new().unwrap();

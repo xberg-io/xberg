@@ -3,7 +3,7 @@
 #![cfg(all(
     feature = "ocr",
     feature = "email",
-    feature = "bundle-tessdata-eng",
+    feature = "ocr-tesseract-bundled-eng",
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]

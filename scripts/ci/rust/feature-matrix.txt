@@ -35,4 +35,4 @@ ocr,auto-rotate-tract system-deps
 layout-tract
 # The opt-in features that `full` leaves out and that build on the Linux runner. Not here: `candle-accelerate`
 # and `sceptre-ocr-candle-metal` need macOS, `sceptre-ocr-candle-cuda` needs nvcc and `candle-mkl` needs MKL. ~keep
-full,plan-regions,url-ingestion-browser,ner-candle,sceptre-ocr-candle,cuda,tensorrt,tesseract-dynamic,profiling ort system-deps name=full-opt-in
+full,plan-regions,url-ingestion-browser,ner-candle,sceptre-ocr-candle,cuda,tensorrt,ocr-tesseract-dynamic,profiling ort system-deps name=full-opt-in

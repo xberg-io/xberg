@@ -1,4 +1,4 @@
-#![cfg(all(feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+#![cfg(all(feature = "pdf", feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]
 
 //! A page whose body is drawn as glyph outlines and whose only native text is a header line in its top
 //! margin goes to OCR, chosen by the automatic gate, and keeps that header line beside the OCR body on

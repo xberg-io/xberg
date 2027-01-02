@@ -15,7 +15,7 @@ names=(
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 for name in "${names[@]}"; do
-  cargo test --locked -p xberg --no-default-features --features pdf,ocr,bundle-tessdata-eng \
+  cargo test --locked -p xberg --no-default-features --features pdf,ocr,ocr-tesseract-bundled-eng \
     --lib -- --exact "$name" --ignored --color never 2>&1 | tee "$log"
   if ! grep -qF "test $name ... ok" "$log" ||
     ! grep -qF 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"; then

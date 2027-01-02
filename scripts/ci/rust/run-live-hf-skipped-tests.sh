@@ -21,7 +21,7 @@ required=(
 )
 
 cargo test --locked -p xberg --no-fail-fast \
-  --features pdf,ocr,layout-detection,liter-llm,tokio-runtime,bundle-tessdata-eng --lib -- \
+  --features pdf,ocr,layout-detection,liter-llm,tokio-runtime,ocr-tesseract-bundled-eng --lib -- \
   page_rasters_are_ only_the_markdown_pass_prunes mixed_pdf_table_model_warning:: 2>&1 | tee -a "$log"
 cargo test --locked -p xberg --no-fail-fast \
   --features chunking,sparse-embeddings,late-interaction,tokio-runtime \

@@ -2,7 +2,7 @@
     feature = "ocr",
     feature = "tokio-runtime",
     feature = "pdf",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 
 mod helpers;

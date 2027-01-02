@@ -29,7 +29,7 @@ impl PageOcrContext<'_> {
             test,
             paddle_ocr,
             feature = "ocr",
-            feature = "bundle-tessdata-eng",
+            feature = "ocr-tesseract-bundled-eng",
             not(target_arch = "wasm32")
         ))]
         let mut ocr_result = sparse_glyph_read::test_implicit_attempt(
@@ -45,7 +45,7 @@ impl PageOcrContext<'_> {
             test,
             paddle_ocr,
             feature = "ocr",
-            feature = "bundle-tessdata-eng",
+            feature = "ocr-tesseract-bundled-eng",
             not(target_arch = "wasm32")
         )))]
         let mut ocr_result = ocr_result;

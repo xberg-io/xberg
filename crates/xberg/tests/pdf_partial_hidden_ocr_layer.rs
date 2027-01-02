@@ -5,7 +5,7 @@ mod probe_capture;
 
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 use std::fmt::Write;
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 use xberg::cancellation::ExtractOptions;
 use xberg::core::config::{ExtractInput, ExtractionConfig, OcrConfig, OutputFormat};
 use xberg::types::{ExtractedDocument, ExtractionMethod};
@@ -1158,12 +1158,12 @@ async fn known_limit_a_bar_chart_in_another_rendering_is_read_as_letters() {
     );
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 const HELD_RENDER_LIMIT_SECS: u64 = 3;
 
 /// Runs `call` with a render that is held until the call has returned, and fails when the call waits for the
 /// render. Also tells whether the render began before the time limit.
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 async fn with_a_held_render<F>(
     call: impl FnOnce(ExtractInput, ExtractionConfig, ExtractOptions) -> F,
 ) -> (F::Output, bool)
@@ -1200,7 +1200,7 @@ where
 }
 
 /// The call ended without an error and kept the text layer, with a warning.
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn assert_the_layer_is_kept(mut result: xberg::ExtractionResult) {
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     assert_eq!(result.results.len(), 1);
@@ -1223,7 +1223,7 @@ fn assert_the_layer_is_kept(mut result: xberg::ExtractionResult) {
 
 /// A render that runs on past the time limit leaves the text layer. Only a limit that ends before any render has
 /// begun, on a slow host, is an error.
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_render_held_past_the_time_limit_returns_the_text_layer() {
     let (result, began_in_time) = with_a_held_render(|input, config, options| async move {
@@ -1240,7 +1240,7 @@ async fn a_render_held_past_the_time_limit_returns_the_text_layer() {
 }
 
 /// The batch entry point has its own timer around each input. It must give the same grace.
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_render_held_past_the_time_limit_returns_the_text_layer_from_a_batch() {
     let (batch, began_in_time) = with_a_held_render(|input, config, options| async move {
@@ -1256,7 +1256,7 @@ async fn a_render_held_past_the_time_limit_returns_the_text_layer_from_a_batch()
 }
 
 // ~keep Needs an unoptimized build: an optimized one reads the pages before the shortest limit.
-#[cfg(all(feature = "bundle-tessdata-eng", debug_assertions))]
+#[cfg(all(feature = "ocr-tesseract-bundled-eng", debug_assertions))]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error() {
     const SCANS: usize = 40;

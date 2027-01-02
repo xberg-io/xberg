@@ -124,6 +124,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the change to make for each of these.
 
+#### Cargo features
+
+- **ocr:** On the `xberg` crate, use `ocr-tesseract-dynamic` for system Tesseract linking and `ocr-tesseract-bundled-eng` to embed English training data. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#cargo-feature-names))
+
 #### Configuration
 
 - **ocr:** A Tesseract pipeline stage rejects a non-null `source_region_max_calls`. Set the document-wide limit in `ocr.backend_options`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#tesseract-region-replay-limit))

@@ -2213,7 +2213,7 @@ def test_rust_unit_shards_cover_every_phase_and_integration_slice_once_per_os() 
 def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
     root = WORKFLOW.parents[2]
     regression = (root / "crates/xberg/tests/tesseract_engine_mode.rs").read_text()
-    assert '#![cfg(all(feature = "ocr", feature = "bundle-tessdata-eng"))]' in regression
+    assert '#![cfg(all(feature = "ocr", feature = "ocr-tesseract-bundled-eng"))]' in regression
     assert len(re.findall(r"#\[tokio::test\]", regression)) == 4
     sources = (
         (RUST_UNIT_SCRIPT.read_text(), "xberg_test_features"),
@@ -2241,7 +2241,7 @@ def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
             assert result.returncode == 0, result.stderr
             features = set(result.stdout.splitlines()[-1].split(","))
             base = {"full-no-candle"} if (system, machine) == ("Linux", "aarch64") else {"full"}
-            required = {"api-compat", "formula-recognition", "classification-onnx", "bundle-tessdata-eng"}
+            required = {"api-compat", "formula-recognition", "classification-onnx", "ocr-tesseract-bundled-eng"}
             assert features == base | required, (
                 system,
                 machine,

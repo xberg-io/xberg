@@ -6,7 +6,7 @@
 //!
 //! Tessdata bytes can come from two sources, in priority order:
 //! 1. `OcrConfig::tessdata_bytes` — caller-supplied per-language map.
-//! 2. The `bundle-tessdata-eng` feature on `xberg-tesseract`, which embeds
+//! 2. The `ocr-tesseract-bundled-eng` feature on `xberg-tesseract`, which embeds
 //!    the English `eng.traineddata` (~4 MB, tessdata_fast) into the WASM
 //!    binary at compile time.
 //!
@@ -90,7 +90,7 @@ impl TesseractWasmBackend {
         Err(crate::XbergError::MissingDependency(format!(
             "Tesseract tessdata for language '{language}' not available on WASM. \
              Provide bytes via OcrConfig::tessdata_bytes, or build with the \
-             'bundle-tessdata-eng' feature for English."
+             'ocr-tesseract-bundled-eng' feature for English."
         )))
     }
 }

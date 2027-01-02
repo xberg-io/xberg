@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the tests that the broad test cells skip. They enable
-# `full,formula-recognition,classification-onnx,bundle-tessdata-eng`, so a test behind another feature,
+# `full,formula-recognition,classification-onnx,ocr-tesseract-bundled-eng`, so a test behind another feature,
 # or behind `not(feature = ...)`, never runs there; nor do `#[ignore]` tests or `xberg-cli`. Each leg names
 # tests that must report `ok`, so a renamed or re-gated test fails the leg instead of dropping out of it. ~keep
 set -euo pipefail
@@ -119,9 +119,9 @@ no-paddle-pdf)
     discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure
     a_same_colour_native_title_does_not_replace_discarded_ocr
   )
-  xberg_test --no-default-features --features pdf,ocr,bundle-tessdata-eng --test pdf_annotation_only_fallback \
+  xberg_test --no-default-features --features pdf,ocr,ocr-tesseract-bundled-eng --test pdf_annotation_only_fallback \
     should_replace_stale_native_pages_after_actual_document_ocr -- --exact
-  xberg_test --no-default-features --features pdf,ocr,bundle-tessdata-eng --test pdf_discarded_noise_2312
+  xberg_test --no-default-features --features pdf,ocr,ocr-tesseract-bundled-eng --test pdf_discarded_noise_2312
   ;;
 installed-tessdata)
   # The `#[ignore]` tests that need the Khmer and German models installed on the host. ~keep
@@ -133,7 +133,7 @@ installed-tessdata)
     a_tall_german_scan_recovers_every_source_word_from_its_strips
   )
   export XBERG_REQUIRE_TESSDATA=1
-  xberg_test --no-default-features --features pdf,ocr,tokio-runtime,bundle-tessdata-eng \
+  xberg_test --no-default-features --features pdf,ocr,tokio-runtime,ocr-tesseract-bundled-eng \
     --test pdf_script_language_route_2536 --test pdf_wrong_script_tounicode_2830 \
     --test pdf_tall_scan_language_2502 -- --ignored
   ;;

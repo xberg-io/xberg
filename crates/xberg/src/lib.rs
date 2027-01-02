@@ -984,7 +984,7 @@ pub use enrich::CaptioningEnrichmentConfig;
     feature = "pdf",
     feature = "ocr",
     feature = "tokio-runtime",
-    feature = "bundle-tessdata-eng"
+    feature = "ocr-tesseract-bundled-eng"
 ))]
 #[path = "../tests/embedded_psm6_2327/cache.rs"]
 mod embedded_psm6_cache_tests;

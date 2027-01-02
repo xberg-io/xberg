@@ -219,7 +219,7 @@ fn rtl_table_geometry_stays_ascending_until_final_presentation() {
     assert!(positions.windows(2).all(|pair| pair[0] > pair[1]));
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn recover_quantity_from_image(image: &image::RgbImage) -> Option<HocrWord> {
     let tessdata = tempfile::tempdir().expect("temporary tessdata directory must be created");
     std::fs::write(
@@ -263,7 +263,7 @@ fn recover_quantity_from_image(image: &image::RgbImage) -> Option<HocrWord> {
     recover_blank_quantity_word(&api, &config, Some(&region), image.width(), image.height())
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn isolated_quantity_image() -> image::RgbImage {
     image::load_from_memory(include_bytes!("../../../../test_data/ocr/isolated_quantity_cell.png"))
         .expect("embedded quantity PNG must load")
@@ -271,7 +271,7 @@ fn isolated_quantity_image() -> image::RgbImage {
 }
 
 #[test]
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn blank_quantity_retry_recognizes_single_and_multi_digit_cells() {
     let single_digit = isolated_quantity_image();
     let recovered = recover_quantity_from_image(&single_digit).expect("isolated quantity must be recovered");
@@ -336,7 +336,7 @@ async fn source_quantity_reader_setup_failure_disables_ocr_cache_publication() {
 }
 
 #[test]
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 fn source_quantity_retry_reads_native_pixels_and_rejects_blank_pixels() {
     let tessdata = tempfile::tempdir().expect("temporary tessdata directory");
     std::fs::write(
@@ -2845,7 +2845,7 @@ fn retry_tsv_failure_keeps_the_first_read_and_bypasses_cache() {
     assert!(models.if_current(|| ()).is_none());
 }
 
-#[cfg(feature = "bundle-tessdata-eng")]
+#[cfg(feature = "ocr-tesseract-bundled-eng")]
 #[test]
 #[serial]
 fn non_han_read_skips_osd_and_caches_with_unusable_retry_models() {
