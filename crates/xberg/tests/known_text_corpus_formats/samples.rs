@@ -227,7 +227,6 @@ async fn image_samples_keep_every_word() {
 }
 
 #[tokio::test]
-#[ignore = "#5851: AVC image sequences are not read yet"]
 async fn avc_sequence_sample_keeps_every_word() {
     assert_samples(&[("images_extra/sample_avcs.avcs", Lines)]).await;
 }
