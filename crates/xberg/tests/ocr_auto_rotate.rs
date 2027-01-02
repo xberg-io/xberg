@@ -44,7 +44,18 @@ async fn should_extract_with_auto_rotate_without_crashing() {
 mod helpers;
 
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+const HUB_FOLDER: &str = "hub";
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+const OCR_FOLDER: &str = "ocr-models";
+
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
 fn in_orientation_test_process(case: &str, warm: bool) -> bool {
+    in_process_with_model_in(case, warm.then_some(HUB_FOLDER))
+}
+
+/// Run `case` in a child process that finds the pinned model only in `model_folder`, or nowhere.
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+fn in_process_with_model_in(case: &str, model_folder: Option<&str>) -> bool {
     use std::{env, fs, process::Command};
 
     const MODEL: &str = concat!(
@@ -63,12 +74,12 @@ fn in_orientation_test_process(case: &str, warm: bool) -> bool {
     };
 
     let root = tempfile::tempdir().expect("isolated orientation test cache");
-    let hub = root.path().join("hub");
+    let hub = root.path().join(HUB_FOLDER);
     fs::create_dir(&hub).expect("empty Hugging Face Hub cache");
-    if warm {
+    if let Some(folder) = model_folder {
         use sha2::{Digest, Sha256};
 
-        let destination = hub.join(MODEL);
+        let destination = root.path().join(folder).join(MODEL);
         fs::create_dir_all(destination.parent().expect("model cache parent")).expect("model cache directories");
         let bytes = fs::read(model).expect("read the pinned orientation model");
         assert_eq!(
@@ -84,7 +95,8 @@ fn in_orientation_test_process(case: &str, warm: bool) -> bool {
     fs::write(tessdata.join("eng.traineddata"), english).expect("seed pinned English data");
 
     // A fresh process isolates both environment variables and the process-global detector. ~keep
-    let output = Command::new(env::current_exe().expect("test executable"))
+    let mut child = Command::new(env::current_exe().expect("test executable"));
+    child
         .args(["--exact", case, "--include-ignored", "--nocapture"])
         .env(CHILD_CASE, case)
         .env("HF_HOME", root.path())
@@ -92,8 +104,15 @@ fn in_orientation_test_process(case: &str, warm: bool) -> bool {
         .env("HF_HUB_OFFLINE", "1")
         .env("TESSDATA_PREFIX", tessdata)
         .env("XBERG_CACHE_DIR", root.path().join("xberg"))
-        .output()
-        .expect("run isolated orientation test");
+        .env_remove("XBERG_MODEL_PATH")
+        .env_remove("XBERG_OCR_MODEL_CACHE_DIR");
+    if model_folder == Some(OCR_FOLDER) {
+        child
+            .env("XBERG_OCR_MODEL_CACHE_DIR", root.path().join(OCR_FOLDER))
+            .env("XBERG_OFFLINE", "1")
+            .env_remove("HF_HUB_OFFLINE");
+    }
+    let output = child.output().expect("run isolated orientation test");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
@@ -421,29 +440,34 @@ fn implicit_pdf_ocr_keeps_the_270_degree_scan_whole_with_a_cached_model() {
     );
 }
 
-/// An upside-down letter-spaced scan: the orientation retry reads it turned, the read is re-read
-/// as one column like an upright one, and the paragraphs and Markdown structure are built where
-/// the text reads upright, so no row comes out right to left and no block bottom to top.
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
-#[test]
-#[ignore = "needs the orientation model"]
-fn implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order() {
-    const LEASE: &str = "pdf/evalmatch/scanned_lease_rotated_180.pdf";
-    const LEASE_LINES: [&str; 8] = [
-        "Landlord: Brazos Industrial Partners LP, Austin TX",
-        "Tenant: Lone Star Cold Chain Logistics LLC",
-        "Premises: Building C, Suite 400 (18,500 Rentable Sq Ft)",
-        "Lease Term: 60 Months commencing January 1, 2027",
-        "SECTION 3. BASE RENT SCHEDULE",
-        "Year 1 Monthly Base Rent: $14,250.00 due on the",
-        "Annual Escalation: 3.25 percent fixed on each anniversary.",
-        "Security Deposit Held: $28,500.00 (2 months base rent).",
-    ];
-    if helpers::skip_if_missing(LEASE)
-        || !in_orientation_test_process("implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order", true)
-    {
-        return;
-    }
+const LEASE: &str = "pdf/evalmatch/scanned_lease_rotated_180.pdf";
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+const LEASE_LINES: [&str; 8] = [
+    "Landlord: Brazos Industrial Partners LP, Austin TX",
+    "Tenant: Lone Star Cold Chain Logistics LLC",
+    "Premises: Building C, Suite 400 (18,500 Rentable Sq Ft)",
+    "Lease Term: 60 Months commencing January 1, 2027",
+    "SECTION 3. BASE RENT SCHEDULE",
+    "Year 1 Monthly Base Rent: $14,250.00 due on the",
+    "Annual Escalation: 3.25 percent fixed on each anniversary.",
+    "Security Deposit Held: $28,500.00 (2 months base rent).",
+];
+
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+fn extract_lease() -> xberg::ExtractedDocument {
+    let bytes = std::fs::read(helpers::get_test_file_path(LEASE)).expect("read the corpus scan");
+    let config = xberg::ExtractionConfig {
+        use_cache: false,
+        output_format: xberg::OutputFormat::Markdown,
+        ..Default::default()
+    };
+    helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).expect("PDF OCR succeeds")
+}
+
+/// Each line of the lease is whole on one line of the text, in the order of the upright page.
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+fn assert_lease_lines_in_order(document: &xberg::ExtractedDocument) {
     let normalize = |text: &str| {
         text.replace('\\', "")
             .replace('|', " ")
@@ -451,14 +475,32 @@ fn implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order() {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let bytes = std::fs::read(helpers::get_test_file_path(LEASE)).expect("read the corpus scan");
-    let config = xberg::ExtractionConfig {
-        use_cache: false,
-        output_format: xberg::OutputFormat::Markdown,
-        ..Default::default()
-    };
-    let document =
-        helpers::extract_bytes_document_blocking(&bytes, "application/pdf", &config).expect("PDF OCR succeeds");
+    let text = document.content.lines().map(normalize).collect::<Vec<_>>().join("\n");
+    let mut from = 0;
+    for line in LEASE_LINES.map(normalize) {
+        let at = text[from..].find(&line).unwrap_or_else(|| {
+            panic!(
+                "{line:?} is not whole on one line after byte {from}:\n{}",
+                document.content
+            )
+        });
+        from += at + line.len();
+    }
+}
+
+/// An upside-down letter-spaced scan: the orientation retry reads it turned, the read is re-read
+/// as one column like an upright one, and the paragraphs and Markdown structure are built where
+/// the text reads upright, so no row comes out right to left and no block bottom to top.
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+#[test]
+#[ignore = "needs the orientation model"]
+fn implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order() {
+    if helpers::skip_if_missing(LEASE)
+        || !in_orientation_test_process("implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order", true)
+    {
+        return;
+    }
+    let document = extract_lease();
     assert!(document.metadata.ocr_used);
     assert_eq!(
         document.metadata.additional["psm"], "4",
@@ -472,17 +514,39 @@ fn implicit_pdf_ocr_reads_the_upside_down_lease_whole_and_in_order() {
         "the section heading must survive the upright structure pass:\n{}",
         document.content
     );
-    let text = document.content.lines().map(normalize).collect::<Vec<_>>().join("\n");
-    let mut from = 0;
-    for line in LEASE_LINES.map(normalize) {
-        let at = text[from..].find(&line).unwrap_or_else(|| {
-            panic!(
-                "{line:?} is not whole on one line after byte {from}:\n{}",
-                document.content
-            )
-        });
-        from += at + line.len();
+    assert_lease_lines_in_order(&document);
+}
+
+/// The model is only in the folder that `XBERG_OCR_MODEL_CACHE_DIR` names and the Hugging Face cache is
+/// empty: the offline run still turns the page, and the doctor reports the model as present (#6254).
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+#[test]
+#[ignore = "needs the orientation model"]
+fn implicit_pdf_ocr_reads_the_upside_down_lease_offline_with_the_model_in_the_ocr_folder() {
+    if helpers::skip_if_missing(LEASE)
+        || !in_process_with_model_in(
+            "implicit_pdf_ocr_reads_the_upside_down_lease_offline_with_the_model_in_the_ocr_folder",
+            Some(OCR_FOLDER),
+        )
+    {
+        return;
     }
+    assert_lease_lines_in_order(&extract_lease());
+
+    let report = xberg::doctor(&xberg::ExtractionConfig {
+        ocr: Some(xberg::OcrConfig {
+            backend: "tesseract".to_string(),
+            auto_rotate: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let orientation = report
+        .checks
+        .iter()
+        .find(|check| check.name == "models.orientation")
+        .expect("the doctor checks the orientation model");
+    assert_eq!(orientation.status, xberg::ProbeStatus::Pass, "{}", orientation.message);
 }
 
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
