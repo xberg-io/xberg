@@ -4,8 +4,8 @@ use super::{numbers::keynote_storage_lines, read_varint};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::iwork::{
-    IwaExpansionBudget, IworkArchive, dedup_text, extract_metadata_from_zip, extract_text_from_proto, open_iwork_zip,
-    push_member_parse_warning, read_iwa_file, validate_iwork_zip,
+    IwaExpansionBudget, IworkArchive, dedup_text, embedded, extract_metadata_from_zip, extract_text_from_proto,
+    open_iwork_zip, push_member_parse_warning, read_iwa_file, validate_iwork_zip,
 };
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::security::{SecurityBudget, SecurityLimits};
@@ -90,7 +90,7 @@ fn enforce_slide_limit(slide_count: usize, max_pages: Option<usize>) -> Result<(
 
 /// Order two member paths so that digit runs compare as numbers (`Slide-2` before
 /// `Slide-10`). Paths that differ only in leading zeros fall back to byte order.
-fn natural_path_order(a: &str, b: &str) -> Ordering {
+pub(super) fn natural_path_order(a: &str, b: &str) -> Ordering {
     fn split_digits(s: &str) -> (&str, &str) {
         s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()))
     }
@@ -307,6 +307,7 @@ impl InternalDocumentExtractor for KeynoteExtractor {
         for warning in data.warnings {
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }
+        embedded::attach_children(&mut doc, content, embedded::IworkApp::Keynote, config).await?;
         Ok(doc)
     }
 

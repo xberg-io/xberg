@@ -60,20 +60,20 @@ GEM
       logger
       prism (>= 1.6.0)
       tsort
-    regexp_parser (2.14.0)
+    regexp_parser (2.14.2)
     rspec (3.13.2)
       rspec-core (~> 3.13.0)
       rspec-expectations (~> 3.13.0)
       rspec-mocks (~> 3.13.0)
-    rspec-core (3.13.7)
+    rspec-core (3.13.8)
       rspec-support (~> 3.13.0)
-    rspec-expectations (3.13.6)
+    rspec-expectations (3.13.7)
       diff-lcs (>= 1.2.0, < 2.0)
       rspec-support (~> 3.13.0)
-    rspec-mocks (3.13.9)
+    rspec-mocks (3.13.10)
       diff-lcs (>= 1.2.0, < 2.0)
       rspec-support (~> 3.13.0)
-    rspec-support (3.13.8)
+    rspec-support (3.13.9)
     rubocop (1.93.0)
       json (>= 2.3)
       language_server-protocol (~> 3.17.0.2)
@@ -94,7 +94,7 @@ GEM
       lint_roller (~> 1.1)
       rubocop (>= 1.89.0, < 2.0)
       rubocop-ast (>= 1.47.1, < 2.0)
-    rubocop-rspec (3.11.0)
+    rubocop-rspec (3.12.0)
       lint_roller (~> 1.1)
       rubocop (~> 1.92)
     ruby-progressbar (1.13.0)
@@ -139,18 +139,18 @@ PLATFORMS
   x86_64-linux-musl
 
 DEPENDENCIES
-  rake-compiler (~> 1.2)
+  rake-compiler (~> 1.3)
   rb_sys (>= 0.9.130, < 0.10)
-  rspec (~> 3.0)
+  rspec (~> 3.13)
   rubocop (~> 1.0)
   rubocop-performance (~> 1.0)
   rubocop-rspec (~> 3.0)
-  steep (~> 2.1)
+  steep (~> 2.2)
   xberg!
 
 CHECKSUMS
   ast (2.4.3) sha256=954615157c1d6a382bc27d690d973195e79db7f55e9765ac7c481c60bdb4d383
-  bundler (4.1.4) sha256=06422046a19bb67b046795d744a662f01d03a7c5e8ef44afbc3431f31c8dee2f
+  bundler (4.1.0) sha256=d7b7a797b988e544a0677a9c6ed78146f2f63d05ae1af8bc7d9426cf88b46377
   concurrent-ruby (1.3.8) sha256=b2f1be836e968ccc78ccfce277ea79c72a88633f22306782c16ff23fb415d1e1
   csv (3.4.0) sha256=b5f6653536dc787c8c8b9fe10ca6b8b9d2a8382ff93ee147662b3a085c7a21b2
   diff-lcs (1.6.2) sha256=9ae0d2cba7d4df3075fe8cd8602a8604993efc0dfa934cff568969efb1909962
@@ -191,16 +191,16 @@ CHECKSUMS
   rb-inotify (0.11.1) sha256=a0a700441239b0ff18eb65e3866236cd78613d6b9f78fea1f9ac47a85e47be6e
   rb_sys (0.9.130) sha256=7d486d99c1da02635515deaf9860fc5aea90bb4ab2589b2deec7fdc7d3548615
   rbs (4.4.1) sha256=8a2a1d5c601d2e20561d3a9925a9eb8cdca6480fde5b6ed022e4c325cf3c539a
-  regexp_parser (2.14.0) sha256=60e5a6d8b164c8d679f4526682ebcba51d6c8e2cd0f372d2999885d46704c476
+  regexp_parser (2.14.2) sha256=a4b88f2b4b13ecdda4d5a508abcb509cf7ae1bb0a9a09c38e6aef2bb160e140b
   rspec (3.13.2) sha256=206284a08ad798e61f86d7ca3e376718d52c0bc944626b2349266f239f820587
-  rspec-core (3.13.7) sha256=c64ff16d9788119805cbc6a3f4b6d87cc22417c2d25976a3330de136896b5469
-  rspec-expectations (3.13.6) sha256=bf538ca6d367ff5b0d85a87fdb5c0c6038f2cd1308a0eeba07476caa02d22f35
-  rspec-mocks (3.13.9) sha256=ea5c7ff3054a6098ca6039aacef80aec69d5a8a3ef80be8fc88337359b672a30
-  rspec-support (3.13.8) sha256=e4160030309b7e3e9d9863dfe720a35dfcc577162f5402cd68fc8c5258a0ffd6
+  rspec-core (3.13.8) sha256=668c4355ef6a5c85401f3225a5248b3eadc652453c783f3dbd0b0b265e5dd2de
+  rspec-expectations (3.13.7) sha256=5d27f8f77540204876255fa5d8079bd16107648424c07c1798663521e68570c8
+  rspec-mocks (3.13.10) sha256=796198507c4c6e466192ac2ec2820eb250ae8ab3064ba9ac4a25c8c86ef5c371
+  rspec-support (3.13.9) sha256=942b5319ecb5495e0d0e90a6a21f74907020d5d1641bc9a4a12d559a391e93e1
   rubocop (1.93.0) sha256=cb675628d17fe21dfab42f84848040ca2785c22ee4df41c888bfc404f3e74684
   rubocop-ast (1.54.0) sha256=11f7cadec54e593e905b1bb78f2b28bdd4b8e13b34cb82fe49c876e3dd5008c1
   rubocop-performance (1.27.0) sha256=eeeb1374d062a368ee1c787b70eb0b0cc4b184cb1f8565f424760946146d61ce
-  rubocop-rspec (3.11.0) sha256=3be37ecf0330634f4e53e0491ed71424daf004e33120bb6c7c5e17d67267c091
+  rubocop-rspec (3.12.0) sha256=9bf1287a3e731cb1d56737d1c85cc12684491a92d1893ab5ec493651d0d153ab
   ruby-progressbar (1.13.0) sha256=80fc9c47a9b640d6834e0dc7b3c94c9df37f08cb072b7761e4a71e22cff29b33
   securerandom (0.4.1) sha256=cc5193d414a4341b6e225f0cb4446aceca8e50d5e1888743fac16987638ea0b1
   sorbet-runtime (0.6.13820) sha256=baff6b72f12a6eb2b751c8dacc88b2d84ffad51d5eceaec0eb49b85409d0a4e5
@@ -214,4 +214,4 @@ CHECKSUMS
   xberg (2.0.0.pre.rc.1)
 
 BUNDLED WITH
-  4.1.4
+  4.1.0

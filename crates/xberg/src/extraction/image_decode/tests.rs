@@ -278,6 +278,79 @@ fn production_audit_fires_when_guard_is_removed_or_moved() {
     assert!(decoder_audit_violations("extraction/image_decode.rs", guarded).is_empty());
 }
 
+const AVC_AUDIT_DECODER: &str = "let _ = AvcDecoder::new(work, storage, units, rbsp);";
+const AVC_AUDIT_GUARD: &str = "DecodeBudget::from_security_limits(limits).validate(width, height, encoded_bytes)?;";
+
+fn avc_audit(body: &str) -> Vec<String> {
+    let source = format!(
+        r#"
+            use rust_h264::decoder::ProgressiveIdrDecoder as AvcDecoder;
+            use crate::extraction::image_decode::ImageDecodeBudget as DecodeBudget;
+            fn decode_picture() {{ {body} }}
+        "#
+    );
+    decoder_audit_violations("extraction/heif/avc.rs", &source)
+}
+
+#[test]
+fn avc_audit_requires_the_decode_budget_before_progressive_decoder_construction() {
+    let decoder = AVC_AUDIT_DECODER;
+    let guard = AVC_AUDIT_GUARD;
+    assert!(avc_audit(&format!("{guard} {decoder}")).is_empty());
+    assert_eq!(avc_audit(decoder).len(), 1);
+    assert_eq!(avc_audit(&format!("{decoder} {guard}")).len(), 1);
+    assert_eq!(
+        avc_audit(&format!("other.validate(width, height, encoded_bytes)?; {decoder}")).len(),
+        1
+    );
+    let ignored = guard.replace(")?;", ");");
+    assert_eq!(avc_audit(&format!("{ignored} {decoder}")).len(), 1);
+}
+
+#[test]
+fn avc_audit_requires_validation_on_the_path_that_constructs_the_decoder() {
+    let guard = AVC_AUDIT_GUARD;
+    let decoder = AVC_AUDIT_DECODER;
+    for (name, body) in [
+        ("guard in earlier branch", format!("if enabled {{ {guard} }} {decoder}")),
+        (
+            "guard in sibling branch",
+            format!("if enabled {{ {guard} }} else {{ {decoder} }}"),
+        ),
+        (
+            "guard in match arm",
+            format!("match enabled {{ true => {{ {guard} }}, false => {{ {decoder} }} }}"),
+        ),
+        (
+            "guard on short-circuit RHS",
+            format!("let _ = enabled && {{ {guard} true }}; {decoder}"),
+        ),
+        (
+            "guard in optional loop",
+            format!("while enabled {{ {guard} break; }} {decoder}"),
+        ),
+        (
+            "guard in deferred closure",
+            format!("let _check = || {{ {guard} Ok(()) }}; {decoder}"),
+        ),
+        (
+            "guard in let-else exit",
+            format!("let Some(_) = value else {{ {guard} return Ok(()); }}; {decoder}"),
+        ),
+    ] {
+        assert_eq!(avc_audit(&body).len(), 1, "{name}");
+    }
+    for body in [
+        format!("if enabled {{ {guard} {decoder} }} else {{ {guard} {decoder} }}"),
+        format!("match enabled {{ true => {{ {guard} {decoder} }}, false => {{ {guard} {decoder} }} }}"),
+        format!("{guard} if enabled {{ {decoder} }} else {{ {decoder} }}"),
+        format!("let _ = enabled || {{ {guard} {decoder} true }};"),
+        format!("{{ {guard} }} {decoder}"),
+    ] {
+        assert!(avc_audit(&body).is_empty());
+    }
+}
+
 fn rust_sources(root: &Path, files: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(root).expect("read source directory") {
         let path = entry.expect("read source entry").path();
@@ -358,6 +431,8 @@ fn is_direct_decoder_path(path: &str) -> bool {
             | "sceptre::Image::from_bytes"
             | "heifer::decode_rgba8"
             | "heifer::decode_srgb_rgba8"
+            | "rust_h264::decoder::Decoder::new"
+            | "rust_h264::decoder::ProgressiveIdrDecoder::new"
     ) || (path.starts_with("image::codecs::")
         && (path.ends_with("Decoder::new") || path.ends_with("Decoder::new_without_file_header")))
 }
@@ -411,7 +486,54 @@ struct DecoderCallVisitor<'a> {
     decoder_handles: std::collections::BTreeSet<String>,
 }
 
+impl DecoderCallVisitor<'_> {
+    /// Check calls within one path without giving its guards to sibling paths or later statements.
+    fn with_local_guards(&mut self, visit: impl FnOnce(&mut Self)) {
+        let inherited = self.current_guards.clone();
+        visit(self);
+        self.current_guards = inherited;
+    }
+}
+
 impl<'ast> syn::visit::Visit<'ast> for DecoderCallVisitor<'_> {
+    fn visit_expr(&mut self, expression: &'ast syn::Expr) {
+        match expression {
+            syn::Expr::If(condition) => {
+                self.visit_expr(&condition.cond);
+                self.with_local_guards(|visitor| visitor.visit_block(&condition.then_branch));
+                if let Some((_, otherwise)) = &condition.else_branch {
+                    self.with_local_guards(|visitor| visitor.visit_expr(otherwise));
+                }
+            }
+            syn::Expr::Match(selection) => {
+                self.visit_expr(&selection.expr);
+                for arm in &selection.arms {
+                    self.with_local_guards(|visitor| visitor.visit_arm(arm));
+                }
+            }
+            syn::Expr::Binary(binary) if matches!(binary.op, syn::BinOp::And(_) | syn::BinOp::Or(_)) => {
+                self.visit_expr(&binary.left);
+                self.with_local_guards(|visitor| visitor.visit_expr(&binary.right));
+            }
+            syn::Expr::While(_)
+            | syn::Expr::ForLoop(_)
+            | syn::Expr::Loop(_)
+            | syn::Expr::Closure(_)
+            | syn::Expr::Async(_)
+            | syn::Expr::TryBlock(_) => {
+                self.with_local_guards(|visitor| syn::visit::visit_expr(visitor, expression));
+            }
+            _ => syn::visit::visit_expr(self, expression),
+        }
+    }
+
+    fn visit_local_init(&mut self, init: &'ast syn::LocalInit) {
+        self.visit_expr(&init.expr);
+        if let Some((_, diverge)) = &init.diverge {
+            self.with_local_guards(|visitor| visitor.visit_expr(diverge));
+        }
+    }
+
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         if !is_test_only_module(item) {
             syn::visit::visit_item_mod(self, item);
@@ -434,6 +556,21 @@ impl<'ast> syn::visit::Visit<'ast> for DecoderCallVisitor<'_> {
             }
         }
         syn::visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_try(&mut self, expression: &'ast syn::ExprTry) {
+        syn::visit::visit_expr_try(self, expression);
+        if self.current_function.is_some()
+            && let syn::Expr::MethodCall(validation) = expression.expr.as_ref()
+            && validation.method == "validate"
+            && let syn::Expr::Call(budget) = validation.receiver.as_ref()
+            && let syn::Expr::Path(constructor) = budget.func.as_ref()
+            && resolved_paths(&constructor.path, self.aliases)
+                .iter()
+                .any(|path| path == "crate::extraction::image_decode::ImageDecodeBudget::from_security_limits")
+        {
+            self.current_guards.insert("ImageDecodeBudget::validate?".to_owned());
+        }
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
@@ -593,6 +730,7 @@ fn approved_decoder_guard(relative: &str, function: &str, path: &str) -> Option<
         | ("extraction/image_decode.rs", "decode_standard_rgb8", _)
         | ("extraction/image_decode.rs", "decode_standard_luma8_with_security_limits", _)
         | ("extraction/image_decode.rs", "decode_standard_rgb8_within_pixels", _) => Some("probe_standard_image"),
+        ("core/mime.rs", "bounded_netpbm_header", "image::codecs::pnm::PnmDecoder::new") => Some("header-only"),
         ("extraction/image_decode.rs", "standard_image_is_single_frame", _) => Some("header-only"),
         ("extractors/image_tiff_frames.rs", "frame_dimensions", _) => Some("header-only"),
         ("extraction/image.rs", "decode_jp2_to_rgb_with_security_limits", "hayro_jpeg2000::Image::new")
@@ -609,6 +747,9 @@ fn approved_decoder_guard(relative: &str, function: &str, path: &str) -> Option<
         | ("extraction/image.rs", "extract_image_metadata_for_processing", _) => Some("method::validate"),
         ("extraction/heif.rs", "decode_heic_to_png", "heifer::decode_srgb_rgba8") => {
             Some("validate_heif_decode_budget")
+        }
+        ("extraction/heif/avc.rs", "decode_picture", "rust_h264::decoder::ProgressiveIdrDecoder::new") => {
+            Some("ImageDecodeBudget::validate?")
         }
         ("core/image_encode.rs", "decode_heic", "heifer::decode_srgb_rgba8") => Some("validate_heic_decode_budget"),
         ("ocr/tesseract_wasm_backend.rs", "decode_wasm_ocr_image", "image::ImageReader::new") => {

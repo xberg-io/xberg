@@ -3,7 +3,7 @@
 
 mod helpers;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[cfg(any(feature = "hwpx", feature = "office"))]
 use std::io::{Cursor, Write};
@@ -20,8 +20,11 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00
 #[cfg(any(feature = "html", feature = "office", feature = "notebook"))]
 const PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
 
+type ObservedImageDimensions = Arc<Mutex<Vec<(u32, u32)>>>;
+
 struct FixedTextOcrBackend {
     name: &'static str,
+    observed_dimensions: Option<ObservedImageDimensions>,
 }
 
 #[async_trait]
@@ -34,7 +37,20 @@ impl OcrBackend for FixedTextOcrBackend {
         true
     }
 
-    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> xberg::Result<ExtractedDocument> {
+    async fn process_image(&self, image: &[u8], _: &OcrConfig) -> xberg::Result<ExtractedDocument> {
+        if let Some(observed) = &self.observed_dimensions {
+            let dimensions = image
+                .get(0..24)
+                .filter(|header| header.starts_with(b"\x89PNG\r\n\x1a\n"))
+                .map(|header| {
+                    (
+                        u32::from_be_bytes(header[16..20].try_into().unwrap()),
+                        u32::from_be_bytes(header[20..24].try_into().unwrap()),
+                    )
+                })
+                .unwrap_or_default();
+            observed.lock().unwrap().push(dimensions);
+        }
         let mut document = ExtractedDocument::default();
         document.content = OCR_TEXT.to_string();
         Ok(document)
@@ -68,7 +84,21 @@ impl Drop for BackendGuard {
 }
 
 fn register_backend(name: &'static str) -> BackendGuard {
-    register_ocr_backend(Arc::new(FixedTextOcrBackend { name })).expect("fixed OCR backend must register");
+    register_ocr_backend(Arc::new(FixedTextOcrBackend {
+        name,
+        observed_dimensions: None,
+    }))
+    .expect("fixed OCR backend must register");
+    BackendGuard(name)
+}
+
+#[cfg(all(feature = "archives", feature = "pdf", feature = "office"))]
+fn register_backend_with_dimensions(name: &'static str, observed_dimensions: ObservedImageDimensions) -> BackendGuard {
+    register_ocr_backend(Arc::new(FixedTextOcrBackend {
+        name,
+        observed_dimensions: Some(observed_dimensions),
+    }))
+    .expect("fixed OCR backend must register");
     BackendGuard(name)
 }
 
@@ -622,4 +652,285 @@ fn hwpx_with_extensionless_image_reference() -> Vec<u8> {
         archive.finish().unwrap();
     }
     bytes
+}
+
+#[cfg(all(feature = "archives", feature = "pdf", feature = "office"))]
+fn pdf_with_native_text_and_picture() -> Vec<u8> {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut document = Document::with_version("1.7");
+    let pages = document.new_object_id();
+    let font = document.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+    let image = document.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 220, "Height" => 160,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        },
+        vec![0; 220 * 160 * 3],
+    ));
+    let paint = b"BT /F1 12 Tf 20 250 Td (This document contains enough native text to establish a usable text layer.) Tj 0 -18 Td (The picture is a separate embedded object and not a scanned page.) Tj ET q 110 0 0 80 20 100 cm /Im0 Do Q";
+    let content = document.add_object(Stream::new(dictionary! {}, paint.to_vec()));
+    let page = document.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages,
+        "MediaBox" => vec![Object::Integer(0), Object::Integer(0), Object::Integer(400), Object::Integer(300)],
+        "Contents" => content, "Resources" => dictionary! { "Font" => dictionary! { "F1" => font }, "XObject" => dictionary! { "Im0" => image } },
+    });
+    document.objects.insert(
+        pages,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1 }),
+    );
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    document.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[cfg(all(feature = "archives", feature = "pdf", feature = "office"))]
+fn archive_with_members(members: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
+    for (name, body) in members {
+        archive
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(body).unwrap();
+    }
+    archive.finish().unwrap();
+    bytes
+}
+
+#[cfg(all(feature = "archives", feature = "pdf", feature = "office"))]
+#[tokio::test]
+async fn archive_member_image_ocr_follows_mime_rules_including_nested_archives() {
+    use std::collections::HashMap;
+    use xberg::core::config::ImageExtractionConfig;
+
+    const BACKEND: &str = "archive-member-image-ocr-fixed";
+    const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    let _guard = register_backend(BACKEND);
+    let pdf = pdf_with_native_text_and_picture();
+    let docx = docx_with_picture(Some("Native document text"));
+    let nested = archive_with_members(&[("inner.docx", &docx)]);
+    let archive = archive_with_members(&[("a.bin", &pdf), ("b.docx", &docx), ("nested.zip", &nested)]);
+
+    for (fallback, rules, expected) in [
+        (true, vec![], (true, true, true)),
+        (
+            true,
+            vec![("application/pdf", false), ("application/zip", false)],
+            (false, true, true),
+        ),
+        (
+            false,
+            vec![("application/docx", true), ("application/zip", true)],
+            (false, true, true),
+        ),
+        (false, vec![("application/zip", true)], (false, false, false)),
+        (
+            true,
+            vec![("application/pdf", true), (DOCX, false)],
+            (true, false, false),
+        ),
+    ] {
+        let config = ExtractionConfig {
+            images: Some(ImageExtractionConfig {
+                run_ocr_on_images: fallback,
+                archive_member_image_ocr: rules
+                    .into_iter()
+                    .map(|(mime, enabled)| (mime.to_string(), enabled))
+                    .collect::<HashMap<_, _>>(),
+                ..Default::default()
+            }),
+            ocr_near_empty_fallback: Some(false),
+            ocr_scanned_page_quality_gate: Some(false),
+            ..config(BACKEND, OutputFormat::Plain)
+        };
+        let result = extract_bytes_document(&archive, "application/zip", &config)
+            .await
+            .expect("extract archive");
+        let member = |name: &str| {
+            result
+                .children
+                .iter()
+                .find(|entry| entry.path == name)
+                .expect("member exists")
+        };
+        let inner = member("nested.zip")
+            .result
+            .children
+            .iter()
+            .find(|entry| entry.path == "inner.docx")
+            .expect("nested member exists");
+        let has_ocr = |content: &str| content.contains(OCR_TEXT);
+        assert_eq!(
+            (
+                has_ocr(&member("a.bin").result.content),
+                has_ocr(&member("b.docx").result.content),
+                has_ocr(&inner.result.content)
+            ),
+            expected,
+            "fallback={fallback}, config={:?}",
+            config.images.as_ref().unwrap().archive_member_image_ocr
+        );
+    }
+}
+
+#[cfg(all(feature = "archives", feature = "pdf", feature = "office"))]
+#[tokio::test]
+async fn archive_member_rule_can_disable_explicit_inline_pdf_ocr() {
+    use std::collections::HashMap;
+    use xberg::core::config::{ImageExtractionConfig, PdfConfig};
+
+    const BACKEND: &str = "archive-inline-pdf-image-ocr-fixed";
+    let _guard = register_backend(BACKEND);
+    let pdf = pdf_with_native_text_and_picture();
+    let archive = archive_with_members(&[("a.pdf", &pdf)]);
+
+    for enabled in [true, false] {
+        let config = ExtractionConfig {
+            ocr_embedded_images: Some(false),
+            pdf_options: Some(PdfConfig {
+                ocr_inline_images: true,
+                ..Default::default()
+            }),
+            images: Some(ImageExtractionConfig {
+                extract_images: true,
+                archive_member_image_ocr: HashMap::from([("application/pdf".to_string(), enabled)]),
+                ..Default::default()
+            }),
+            ocr_near_empty_fallback: Some(false),
+            ocr_scanned_page_quality_gate: Some(false),
+            ..config(BACKEND, OutputFormat::Plain)
+        };
+        let result = extract_bytes_document(&archive, "application/zip", &config)
+            .await
+            .expect("extract archive");
+        let [member] = result.children.as_slice() else {
+            panic!("expected a single PDF member");
+        };
+        assert!(
+            !member.result.images.is_empty(),
+            "expected the PDF picture to be extracted"
+        );
+        assert_eq!(
+            member.result.images.iter().any(|picture| {
+                picture
+                    .ocr_result
+                    .as_ref()
+                    .is_some_and(|ocr| ocr.content.contains(OCR_TEXT))
+            }),
+            enabled,
+        );
+    }
+}
+
+#[cfg(all(feature = "archives", feature = "pdf", feature = "office"))]
+#[tokio::test]
+async fn archive_member_inline_ocr_veto_preserves_native_pdf_text_and_image_extraction() {
+    use std::collections::HashMap;
+    use xberg::core::config::{ImageExtractionConfig, PdfConfig};
+
+    const BACKEND: &str = "archive-inline-pdf-geometry-fixed";
+    let observed_dimensions = Arc::new(Mutex::new(Vec::new()));
+    let _guard = register_backend_with_dimensions(BACKEND, observed_dimensions.clone());
+    let pdf = pdf_with_native_text_and_picture();
+    let archive = archive_with_members(&[("a.pdf", &pdf)]);
+    let mut native_read: Option<(String, Vec<_>)> = None;
+
+    for (member_rule, expected_reads) in [(None, 0), (Some(false), 0), (Some(true), 1)] {
+        observed_dimensions.lock().unwrap().clear();
+        let config = ExtractionConfig {
+            ocr_embedded_images: Some(false),
+            pdf_options: Some(PdfConfig {
+                ocr_inline_images: member_rule.is_some(),
+                ..Default::default()
+            }),
+            images: Some(ImageExtractionConfig {
+                extract_images: true,
+                archive_member_image_ocr: member_rule.map_or_else(HashMap::new, |enabled| {
+                    HashMap::from([("application/pdf".to_string(), enabled)])
+                }),
+                ..Default::default()
+            }),
+            ocr_near_empty_fallback: Some(false),
+            ocr_scanned_page_quality_gate: Some(false),
+            ..config(BACKEND, OutputFormat::Plain)
+        };
+        let result = extract_bytes_document(&archive, "application/zip", &config)
+            .await
+            .expect("extract archive");
+        let [member] = result.children.as_slice() else {
+            panic!("expected a single PDF member");
+        };
+        assert!(
+            member
+                .result
+                .content
+                .contains("This document contains enough native text"),
+            "native body text must remain available when inline OCR is vetoed"
+        );
+        assert!(
+            member
+                .result
+                .content
+                .contains("The picture is a separate embedded object"),
+            "native text after the picture must remain available when inline OCR is vetoed"
+        );
+        assert!(
+            !member.result.images.is_empty(),
+            "the public image extraction request remains active"
+        );
+        let reads = observed_dimensions.lock().unwrap();
+        assert_eq!(
+            reads.len(),
+            expected_reads,
+            "the PDF image OCR callback must follow the member rule"
+        );
+        for &(width, height) in reads.iter() {
+            assert!(width > 0 && height > 0, "OCR input must be a decoded image");
+            let aspect = f64::from(width) / f64::from(height);
+            assert!(
+                (1.35..1.40).contains(&aspect),
+                "only the 220x160 PDF picture may be read, got {width}x{height}"
+            );
+        }
+        drop(reads);
+        let content = &member.result.content;
+        let pictures: Vec<_> = member
+            .result
+            .images
+            .iter()
+            .map(|picture| (picture.data.clone(), picture.width, picture.height, picture.page_number))
+            .collect();
+        if let Some((expected_text, expected_pictures)) = &native_read {
+            assert_eq!(
+                &pictures, expected_pictures,
+                "member rule must preserve the extracted pictures"
+            );
+            if member_rule == Some(true) {
+                let native_body = content
+                    .strip_suffix(&format!("\n\n{OCR_TEXT}"))
+                    .expect("enabled inline OCR must append one separate block to the native body");
+                // Structured Plain output can join physical lines within a native paragraph.
+                assert!(
+                    native_body.split_whitespace().eq(expected_text.split_whitespace()),
+                    "the enabled read must retain every native token in order"
+                );
+            } else {
+                assert_eq!(content, expected_text, "the veto must preserve the exact native body");
+                assert_eq!(
+                    member.result.extraction_method,
+                    Some(xberg::types::ExtractionMethod::Native)
+                );
+            }
+        } else {
+            assert!(!content.contains(OCR_TEXT));
+            assert_eq!(
+                member.result.extraction_method,
+                Some(xberg::types::ExtractionMethod::Native)
+            );
+            native_read = Some((content.clone(), pictures));
+        }
+    }
 }

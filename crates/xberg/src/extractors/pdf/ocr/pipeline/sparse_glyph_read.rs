@@ -400,7 +400,20 @@ pub(super) fn accepted_pipeline_read(
     thresholds: &crate::core::config::OcrQualityThresholds,
     semantics: crate::plugins::ConfidenceSemantics,
 ) -> bool {
-    super::super::document::resolved_ocr_correction_degrees(&read.metadata).unwrap_or(0) == 0
+    use crate::ocr_receipt::OcrBackendRotation::{
+        Clockwise90, Clockwise270, HalfTurn, Undone, Unmapped, Unrecorded, Unturned,
+    };
+
+    // This trial certifies an unturned read of the original raster, even if a later phase could
+    // restore its geometry. Only old receipts use the public rotation keys. ~keep
+    let unturned = match read.ocr_read_receipt.map(|receipt| receipt.backend_rotation) {
+        Some(Unturned) => true,
+        Some(Clockwise90 | HalfTurn | Clockwise270 | Undone | Unmapped) => false,
+        Some(Unrecorded) | None => {
+            super::super::document::resolved_ocr_correction_degrees(&read.metadata).unwrap_or(0) == 0
+        }
+    };
+    unturned
         && read
             .metadata
             .image_preprocessing
@@ -610,6 +623,85 @@ mod tests {
 
     #[cfg(paddle_ocr)]
     #[test]
+    fn implicit_sparse_trial_uses_selected_rotation_over_legacy_metadata() {
+        use super::{READ_DPI, accepted_pipeline_read};
+        use crate::core::config::OcrQualityThresholds;
+        use crate::ocr_metadata_keys::{
+            OCR_AUTO_ROTATED_METADATA_KEY, OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY,
+            OCR_ORIENTATION_DEGREES_METADATA_KEY,
+        };
+        use crate::ocr_receipt::OcrBackendRotation::{
+            Clockwise90, Clockwise270, HalfTurn, Undone, Unmapped, Unrecorded, Unturned,
+        };
+        use crate::plugins::ConfidenceSemantics;
+        use crate::types::ImagePreprocessingMetadata;
+
+        let (words, mut read) = positioned_marked_word();
+        let size = (200, 200);
+        let thresholds = OcrQualityThresholds {
+            discard_suspected_ocr_noise: false,
+            ..Default::default()
+        };
+        let accepts = |read: &ExtractedDocument| {
+            accepted_pipeline_read(&words, read, size, &thresholds, ConfidenceSemantics::None)
+        };
+        read.content = "quiet".into();
+        set_processed_size(&mut read.metadata.additional, size.0, size.1);
+        read.metadata.image_preprocessing = Some(ImagePreprocessingMetadata {
+            original_dimensions: (200, 200).into(),
+            original_dpi: (120., 120.).into(),
+            target_dpi: READ_DPI,
+            scale_factor: 1.0,
+            auto_adjusted: false,
+            final_dpi: READ_DPI,
+            new_dimensions: None,
+            resample_method: "test".into(),
+            dimension_clamped: false,
+            calculated_dpi: None,
+            skipped_resize: true,
+            resize_error: None,
+        });
+        for (rotation, orientation, public_undone, expected) in [
+            (Some(Unturned), 90, false, true),
+            (Some(Clockwise90), 0, true, false),
+            (Some(HalfTurn), 0, false, false),
+            (Some(Clockwise270), 0, false, false),
+            (Some(Unmapped), 0, false, false),
+            (Some(Undone), 90, true, false),
+            (Some(Unrecorded), 90, false, false),
+            (Some(Unrecorded), 90, true, true),
+            (None, 90, false, false),
+            (None, 90, true, true),
+        ] {
+            read.ocr_read_receipt = rotation.map(|backend_rotation| OcrReadReceipt {
+                processed_size: Some(size),
+                backend_rotation,
+                ..Default::default()
+            });
+            let metadata = &mut read.metadata.additional;
+            metadata.insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+            metadata.insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), orientation.into());
+            metadata.insert(OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY.into(), public_undone.into());
+            assert!(words.accounted_for(&read));
+            assert_eq!(accepts(&read), expected, "{rotation:?} {orientation} {public_undone}");
+        }
+        read.ocr_read_receipt = Some(OcrReadReceipt {
+            processed_size: Some(size),
+            ..Default::default()
+        });
+        read.metadata.image_preprocessing.as_mut().unwrap().new_dimensions = Some((200, 200).into());
+        assert!(!accepts(&read), "a resized trial cannot claim the original raster");
+        let preprocessing = read.metadata.image_preprocessing.as_mut().unwrap();
+        preprocessing.new_dimensions = None;
+        preprocessing.original_dimensions = (199, 200).into();
+        assert!(!accepts(&read), "the input raster must be the trial raster");
+        read.metadata.image_preprocessing.as_mut().unwrap().original_dimensions = (200, 200).into();
+        read.ocr_read_receipt.as_mut().unwrap().processed_size = None;
+        assert!(!accepts(&read), "legacy metadata cannot replace a missing typed frame");
+    }
+
+    #[cfg(paddle_ocr)]
+    #[test]
     fn only_an_explicit_refusal_to_rotate_overrides_the_implicit_trial() {
         let config = crate::core::config::ExtractionConfig::default();
         let pipeline = crate::core::config::OcrConfig::default().effective_pipeline();
@@ -731,24 +823,14 @@ fn control_pipeline_attempt(
     if case != IMPLICIT_ROTATED_CASE {
         return;
     }
-    use crate::ocr_metadata_keys::{
-        OCR_AUTO_ROTATED_METADATA_KEY, OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY,
-    };
     let thresholds = config.effective_thresholds();
     let semantics = crate::plugins::ConfidenceSemantics::None;
     let accepted_before_rotation = accepted_pipeline_read(words, result, dimensions, &thresholds, semantics);
-    result
-        .metadata
-        .additional
-        .remove(OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY);
-    result
-        .metadata
-        .additional
-        .insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), serde_json::json!(true));
-    result
-        .metadata
-        .additional
-        .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), serde_json::json!(180));
+    let receipt = result
+        .ocr_read_receipt
+        .as_mut()
+        .expect("the built-in trial has a typed receipt");
+    receipt.backend_rotation = crate::ocr_receipt::OcrBackendRotation::HalfTurn;
     let accepted_after_rotation = accepted_pipeline_read(words, result, dimensions, &thresholds, semantics);
     *ROTATION_PROOF.lock().unwrap() = Some((
         accepted_before_rotation,

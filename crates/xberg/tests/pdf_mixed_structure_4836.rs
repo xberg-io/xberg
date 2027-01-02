@@ -1,4 +1,4 @@
-//! A page that OCR does not replace prints the same text whether or not OCR reads another page (#4836).
+//! Native page bodies are preserved when OCR reads other pages, and mixed output retains their page numbers.
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 
 use std::collections::HashSet;
@@ -105,26 +105,40 @@ fn holds_line(text: &str, wanted: &str) -> bool {
 
 #[tokio::test]
 async fn a_page_that_is_not_read_keeps_its_text_when_another_page_is_read() {
-    for (case, pdf, prints_numbers) in [
+    for (case, pdf, native_markdown_prints_numbers) in [
         ("under the share", UNDER, true),
         ("over the share", OVER, false),
         ("a typed table", TABLE, true),
     ] {
         for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
-            let plain = output_format == OutputFormat::Plain;
+            let unread_prints_numbers = output_format == OutputFormat::Plain || native_markdown_prints_numbers;
             let case = format!("{case}, {output_format:?}");
             let read = pages(pdf, output_format.clone(), true).await;
             let unread = pages(pdf, output_format, false).await;
+            assert_eq!((read.len(), unread.len()), (TYPED_PAGES + 1, TYPED_PAGES + 1), "{case}");
             assert!(
                 read[TYPED_PAGES].contains("pump house"),
                 "{case}: {}",
                 read[TYPED_PAGES]
             );
             assert!(!unread[TYPED_PAGES].contains("pump house"), "{case}");
-            assert_eq!(read[..TYPED_PAGES], unread[..TYPED_PAGES], "{case}");
-            for (index, text) in read[..TYPED_PAGES].iter().enumerate() {
+            if unread_prints_numbers {
+                assert_eq!(read[..TYPED_PAGES], unread[..TYPED_PAGES], "{case}");
+            }
+            for (index, (with_ocr, without_ocr)) in read[..TYPED_PAGES].iter().zip(&unread[..TYPED_PAGES]).enumerate() {
                 let number = (index + 1).to_string();
-                assert_eq!(holds_line(text, &number), plain || prints_numbers, "{case}: {text}");
+                if !unread_prints_numbers {
+                    assert!(
+                        !holds_line(without_ocr, &number),
+                        "{case}, page {number}: native-only footer"
+                    );
+                    assert_eq!(
+                        with_ocr.trim_end(),
+                        format!("{}\n\n{number}", without_ocr.trim_end()),
+                        "{case}, page {number}: only the final page number should differ"
+                    );
+                }
+                assert!(holds_line(with_ocr, &number), "{case}: {with_ocr}");
             }
         }
     }

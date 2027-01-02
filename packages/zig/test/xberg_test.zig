@@ -58,6 +58,23 @@ test "list_supported_formats returns a non-empty JSON array naming a known forma
     try testing.expect(parsed.value.array.items.len > 0);
 }
 
+test "archive member image OCR rules default empty and decode MIME entries" {
+    const omitted = try std.json.parseFromSlice(xberg.ImageExtractionConfig, testing.allocator, "{}", .{});
+    defer omitted.deinit();
+    try testing.expectEqual(@as(usize, 0), omitted.value.archive_member_image_ocr.map.count());
+
+    const populated = try std.json.parseFromSlice(
+        xberg.ImageExtractionConfig,
+        testing.allocator,
+        "{\"archive_member_image_ocr\":{\"application/pdf\":false,\"application/docx\":true}}",
+        .{},
+    );
+    defer populated.deinit();
+    const rules = &populated.value.archive_member_image_ocr.map;
+    try testing.expectEqual(@as(?bool, false), rules.get("application/pdf"));
+    try testing.expectEqual(@as(?bool, true), rules.get("application/docx"));
+}
+
 /// Assert a call failed, without pinning *which* error it produced.
 ///
 /// The specific variant is deliberately not asserted. `_error_with_message` in the generated
@@ -76,9 +93,9 @@ fn expectFailure(result: anytype) !void {
 
 test "extract fails on a malformed input document instead of returning empty content" {
     try expectFailure(xberg.extract("{ not valid json", "{}"));
-    }
+}
 
-    test "extract fails on a malformed config instead of returning empty content" {
-        const valid_input = "{\"kind\":\"bytes\",\"bytes\":[],\"mime_type\":\"text/plain\"}";
-        try expectFailure(xberg.extract(valid_input, "{ not valid json"));
-        }
+test "extract fails on a malformed config instead of returning empty content" {
+    const valid_input = "{\"kind\":\"bytes\",\"bytes\":[],\"mime_type\":\"text/plain\"}";
+    try expectFailure(xberg.extract(valid_input, "{ not valid json"));
+}

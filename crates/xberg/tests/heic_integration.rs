@@ -99,6 +99,20 @@ async fn extract_bytes_handles_a_grayscale_heif_sequence() {
     }
 }
 
+/// An AVC image sequence holds an `avc1` primary image, which heifer does not decode.
+#[tokio::test]
+async fn extract_bytes_handles_an_avc_image_sequence() {
+    let sequences: [&[u8]; 2] = [
+        include_bytes!("fixtures/heif_sequence/grayscale.avcs"),
+        include_bytes!("fixtures/heif_sequence/color.avcs"),
+    ];
+    for bytes in sequences {
+        let img = extract_image_metadata(bytes, "image/avcs").await;
+        assert_eq!((img.width, img.height), (900, 300));
+        assert_eq!(img.format, "HEIF");
+    }
+}
+
 #[test]
 fn heif_mime_types_and_extensions_are_registered() {
     let formats = list_supported_formats();

@@ -551,6 +551,17 @@ impl<'doc> TextExtractor<'doc> {
         // run's own writing axis (ISO 32000-1 §9.4.4). ~keep
         let cur_font_size = self.state_stack.current().font_size;
         let severe_overlap_pt = self.merging_config.severe_overlap_threshold_pt;
+        if let Some(mut buffer) = self.tj_span_buffer.take() {
+            let next = Matrix { a, b, c, d, e, f };
+            buffer.restore_taken_back_tracking();
+            if buffer.wmode == 0 && !buffer.is_empty() && self.runs_the_same_way(buffer.start_matrix, next) {
+                let (along, across, scale) = self.baseline_reach(buffer.start_matrix, next);
+                if across < 0.5 * cur_font_size * scale {
+                    buffer.take_back_unshown_tracking(along / scale);
+                }
+            }
+            self.tj_span_buffer = Some(buffer);
+        }
         let is_continuation = self.merging_config.merge_tm_tj_runs
             && match self.tj_span_buffer {
                 Some(ref mut buffer)
@@ -672,6 +683,7 @@ impl<'doc> TextExtractor<'doc> {
         // advance only) cases. ~keep
         let (current_at, already_emitted) = self.peek_current_actual_text();
         if let Some(actual_text) = current_at {
+            self.tracking_seam = None;
             let measure_replacement = !actual_text.trim().is_empty();
             if already_emitted {
                 // Subsequent show-text inside the same MC scope:
@@ -718,6 +730,18 @@ impl<'doc> TextExtractor<'doc> {
                 // Per PDF Spec ISO 32000-1:2008, Section 9.4.4 NOTE 6:
                 // "text strings are as long as possible" ~keep
 
+                // A raised or lowered string does not show where the run ends, so it does not confirm that the
+                // last `Tm` took back a spacing: the run ends with that spacing in place (#6194). ~keep
+                let rise = text_rise_em(self.state_stack.current());
+                if !text.is_empty()
+                    && self
+                        .tj_span_buffer
+                        .as_ref()
+                        .is_some_and(|run| run.taken_back_tracking.is_some() && run.text_rise != rise)
+                {
+                    self.flush_tj_span_buffer()?;
+                }
+
                 // Text drawn in another fill colour joins the buffer and starts a style run:
                 // the span stays whole, so reading styles changes no span. ~keep
                 // A show of no text colours no character, so it starts no run. ~keep
@@ -734,6 +758,23 @@ impl<'doc> TextExtractor<'doc> {
                         self.cached_current_font.clone(),
                         &self.font_provenance_cache,
                     ));
+                }
+                // An empty show draws nothing, so it neither continues a word nor shows where one ends. ~keep
+                if !text.is_empty()
+                    && self.tracking_seam.is_some()
+                    && let Some(mut buffer) = self.tj_span_buffer.take()
+                {
+                    if buffer.is_empty() && buffer.accumulated_width == 0.0 {
+                        // An empty show can have made the buffer before the text state changed. ~keep
+                        buffer = TjBuffer::new_with_provenance_cache(
+                            self.state_stack.current(),
+                            self.current_mcid,
+                            self.cached_current_font.clone(),
+                            &self.font_provenance_cache,
+                        );
+                        self.continue_tracking_seam(&mut buffer);
+                    }
+                    self.tj_span_buffer = Some(buffer);
                 }
 
                 self.append_and_advance(&text)?;
@@ -783,6 +824,10 @@ impl<'doc> TextExtractor<'doc> {
             }
         } else {
             self.show_tj_array_chars(&array, paint_restarts)?;
+        }
+        // The run before the array is no longer what the page drew last. ~keep
+        if array.iter().any(super::tj_arrays::is_shown_string) {
+            self.tracking_seam = None;
         }
         self.note_show_end(adaptive_spacing::tj_ends_with_glyph(&array));
 
@@ -912,7 +957,7 @@ impl<'doc> TextExtractor<'doc> {
                     // ~keep
                     let threshold = self.calculate_adaptive_tj_threshold();
                     let gap = Self::tj_offset_glyph_gap(array, index, *offset, pull);
-                    if gap < threshold && !self.is_monospace_letter_spacing(array, index, gap) {
+                    if gap < threshold && !self.is_monospace_letter_spacing(array, index, gap - pull.letters) {
                         self.push_tj_space_char(tx);
                     }
 

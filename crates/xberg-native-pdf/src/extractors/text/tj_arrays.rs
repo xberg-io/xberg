@@ -29,6 +29,11 @@ enum PrimaryGap {
     LeadsWord,
 }
 
+/// Whether an element of a `TJ` array is a string that draws something.
+pub(super) fn is_shown_string(element: &TextElement) -> bool {
+    matches!(element, TextElement::String(text) if !text.is_empty())
+}
+
 impl<'doc> TextExtractor<'doc> {
     /// Get the current artifact type from the marked content stack.
     pub(super) fn current_artifact_type(&self) -> Option<ArtifactType> {
@@ -220,6 +225,7 @@ impl<'doc> TextExtractor<'doc> {
         continues_pen: bool,
         negates_equals: bool,
     ) -> Result<bool> {
+        self.settle_taken_back_tracking_before(array);
         // A bare `Tj` immediately before this array leaves `self.tj_span_buffer` open: `Tj`
         // buffers into that field, while `TJ` runs through its own local buffer below and never
         // reads or clears it. Every other run-closing boundary -- Td, TD, T*, a non-continuing
@@ -251,6 +257,35 @@ impl<'doc> TextExtractor<'doc> {
                 Ok(false)
             }
         }
+    }
+
+    /// Settle a spacing that the last `Tm` took back at the first glyph of `array`, past the offsets before
+    /// it (#6194). An array with no glyph settles nothing. ~keep
+    fn settle_taken_back_tracking_before(&mut self, array: &[TextElement]) {
+        let Some(first) = array.iter().position(is_shown_string) else {
+            return;
+        };
+        let Some(mut run) = self.tj_span_buffer.take_if(|run| run.taken_back_tracking.is_some()) else {
+            return;
+        };
+        let lead: f32 = array[..first]
+            .iter()
+            .map(|element| match element {
+                TextElement::Offset(offset) => self.tj_offset_advance(*offset),
+                _ => 0.0,
+            })
+            .sum();
+        let mut pen = self.state_stack.current().text_matrix;
+        pen.e += lead * pen.a;
+        pen.f += lead * pen.b;
+        let (along, _, scale) = self.baseline_reach(run.start_matrix, pen);
+        // A raised or lowered string does not show where the run ends. ~keep
+        if run.text_rise == text_rise_em(self.state_stack.current()) {
+            run.settle_taken_back_tracking(along / scale);
+        } else {
+            run.restore_taken_back_tracking();
+        }
+        self.tj_span_buffer = Some(run);
     }
 
     fn prepare_tj_lead(&mut self, array: &[TextElement]) {
@@ -633,7 +668,8 @@ impl<'doc> TextExtractor<'doc> {
                     Some(lead_threshold) if idx == 0 => lead_threshold,
                     _ => self.calculate_adaptive_tj_threshold(),
                 };
-                gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap)
+                // The half-cell rule measures the whole gap after the glyph, letter spacing included. ~keep
+                gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap - pull.letters)
             }
         };
         if word_gap {
@@ -797,6 +833,35 @@ impl<'doc> TextExtractor<'doc> {
     pub(super) fn forget_drawn_end(&mut self) {
         self.positioned_pen = None;
         self.drawn_end = None;
+        self.tracking_seam = None;
+    }
+
+    /// Give a run that is about to start the character spacing of the run before it, when it continues the
+    /// word that run ends with: same font, text rise, baseline and direction, and a start within `TRACKING_SEAM_EM` of the end
+    /// of its last glyph. A two-letter show that opens the run can then tell a word gap inside it from
+    /// uniform letter spacing (#6194). A symbol font sets notation, not words: in `∆α = δ` one string holds
+    /// `α` and `δ`, and its spacing is the room for the `=` that the next string draws there. ~keep
+    pub(super) fn continue_tracking_seam(&mut self, buffer: &mut TjBuffer) {
+        let Some(seam) = self.tracking_seam.take() else {
+            return;
+        };
+        if buffer.wmode != 0
+            || buffer.font_name != seam.font_name
+            || buffer.text_rise != seam.text_rise
+            || self
+                .cached_current_font
+                .as_ref()
+                .is_some_and(|font| font.is_symbol_font())
+            || !self.runs_the_same_way(seam.start_matrix, buffer.start_matrix)
+        {
+            return;
+        }
+        let (along, across, scale) = self.baseline_reach(seam.start_matrix, buffer.start_matrix);
+        let reach = TRACKING_SEAM_EM * seam.em;
+        if (along - seam.ink_end * scale).abs() <= reach && across <= reach {
+            buffer.last_glyph_tracking = Some(GlyphTracking::untracked(seam.tracking_em));
+            self.trim_unshown_tracking(&seam, scale);
+        }
     }
 
     /// The set-back depth of the pen, when a positioning operator set it back into the run drawn last and
@@ -844,6 +909,24 @@ impl<'doc> TextExtractor<'doc> {
         }
     }
 
+    /// Take the spacing that the page does not show out of the span that the run of `seam` flushed to, so
+    /// that the span ends where the next run starts. `scale` is the user-space length of a text-space unit
+    /// of that run. ~keep
+    fn trim_unshown_tracking(&mut self, seam: &TrackingSeam, scale: f32) {
+        if seam.unshown == 0.0 || self.judges_placed_text() {
+            return;
+        }
+        let Some(span) = self.spans.last_mut().filter(|span| span.sequence == seam.sequence) else {
+            return;
+        };
+        let width = seam.unshown * scale;
+        super::placed_paint::trim_after_last_glyph(span, width, width, seam.letters);
+        // Recording the ink again drops the font of a digit that ends the span. ~keep
+        if let Some(font) = &self.cached_current_font {
+            span.set_terminal_digit_base_font(&font.base_font);
+        }
+    }
+
     /// How far the run drawn last reaches past `pen`, in text space along the baseline of `pen`, when `pen`
     /// is on the baseline of that run and more than a quarter em before its end. ~keep
     fn set_back_depth(&self, pen: Matrix) -> Option<f32> {
@@ -855,7 +938,7 @@ impl<'doc> TextExtractor<'doc> {
 
     /// The user-space distance from the origin of `from` to the origin of `to`, along and across the baseline
     /// of `from`, and the user-space length of one text-space unit of `from`. ~keep
-    fn baseline_reach(&self, from: Matrix, to: Matrix) -> (f32, f32, f32) {
+    pub(super) fn baseline_reach(&self, from: Matrix, to: Matrix) -> (f32, f32, f32) {
         let ctm = self.state_stack.current().ctm;
         let user = |m: &Matrix, x: f32| {
             let p = m.transform_point(x, 0.0);
@@ -867,6 +950,17 @@ impl<'doc> TextExtractor<'doc> {
         let scale = dx.hypot(dy);
         let (ex, ey) = (end.x - origin.x, end.y - origin.y);
         ((ex * dx + ey * dy) / scale, (ey * dx - ex * dy).abs() / scale, scale)
+    }
+
+    /// Whether horizontal text under `to` runs the way it runs under `from` on the page, to the tolerance
+    /// that snaps a run's angle. The scales may differ. Turned and reversed text runs another way. ~keep
+    pub(super) fn runs_the_same_way(&self, from: Matrix, to: Matrix) -> bool {
+        let ctm = self.state_stack.current().ctm;
+        let (from, to) = (from.multiply(&ctm), to.multiply(&ctm));
+        let along = from.a * to.a + from.b * to.b;
+        let across = from.a * to.b - from.b * to.a;
+        // A degenerate matrix gives 0 for both and runs no way. ~keep
+        along > 0.0 && across.atan2(along).abs().to_degrees() <= SNAP_RUN_ROTATION_TOL_DEG
     }
 
     /// The word boundaries the word-boundary detector finds in the characters of the current `TJ`. ~keep

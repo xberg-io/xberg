@@ -14,6 +14,7 @@
 //! 2. The decompressed payload is a sequence of protobuf `TSP.ArchiveInfo`-framed
 //!    messages from which text strings are extracted using raw wire parsing.
 
+mod embedded;
 pub mod keynote;
 pub mod numbers;
 pub mod pages;
@@ -23,6 +24,7 @@ use crate::error::XbergError;
 use crate::extraction::package::{Package, optional};
 use crate::security::{SecurityBudget, SecurityError, SecurityLimits, StringGrowthValidator, ZipBombValidator};
 use crate::text::utf8_validation;
+use std::borrow::Cow;
 use std::io::Cursor;
 
 /// Maximum size for an individual IWA file to guard against decompression bombs.
@@ -90,12 +92,15 @@ pub(crate) fn validate_iwork_zip(content: &[u8], limits: &SecurityLimits) -> Res
 }
 
 /// An open iWork package, shared by the reads of all its members.
-pub(crate) type IworkArchive<'a> = Package<Cursor<&'a [u8]>>;
+pub(crate) type IworkArchive<'a> = Package<Cursor<Cow<'a, [u8]>>>;
 
 /// Open the package once, after [`validate_iwork_zip`]; each open parses the whole central
 /// directory.
-pub(crate) fn open_iwork_zip<'a>(content: &'a [u8], limits: &SecurityLimits) -> Result<IworkArchive<'a>> {
-    let archive = zip::ZipArchive::new(Cursor::new(content))
+pub(crate) fn open_iwork_zip<'a>(
+    content: impl Into<Cow<'a, [u8]>>,
+    limits: &SecurityLimits,
+) -> Result<IworkArchive<'a>> {
+    let archive = zip::ZipArchive::new(Cursor::new(content.into()))
         .map_err(|e| XbergError::parsing(format!("Failed to open iWork ZIP: {e}")))?;
     Ok(Package::validated(archive, limits))
 }

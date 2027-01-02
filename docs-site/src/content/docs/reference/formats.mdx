@@ -61,6 +61,10 @@ HWP can return recognized compound-file `Package` streams from `BinData` as chil
 ODT and ODP extraction return referenced OLE objects as child documents when Xberg recognizes the embedded format.
 Archive depth, file count, and embedded size limits apply.
 
+Pages, Numbers, and Keynote extraction return files placed in the document, such as PDFs, audio, and video, as child documents.
+Files the document does not refer to are left out, as are pictures and files that belong to the theme.
+Audio and video need transcription to be configured. Set `max_archive_depth` to `0` to disable child extraction.
+
 XPS and OpenXPS extraction reads stored `Glyphs` Unicode text in package and XML order.
 Visual positioning, layout, fonts, glyph-index decoding, images, and vector rendering are
 outside this extraction path.
@@ -138,7 +142,7 @@ All image formats support OCR when configured with `ocr` parameter in `Extractio
 | JBIG2      | `.jbig2`, `.jb2`               | `image/x-jbig2`                                    | Native Rust (hayro-jbig2)    | Yes         | OCR: Pure Rust bi-level decoder, commonly found in scanned PDFs                                                             |
 | PNM Family | `.pnm`, `.pbm`, `.pgm`, `.ppm` | `image/x-portable-anymap`, and so on.              | Native Rust (image-rs)       | Yes         | NetPBM formats                                                                                                              |
 | HEIC / HEIF | `.heic`, `.heics`, `.heif`, `.heifs`, `.hif` | `image/heic`, `image/heic-sequence`, `image/heif`, `image/heif-sequence` | Native Rust (heifer) | Yes | Pixel decoding requires `heic`; EXIF metadata is pure Rust |
-| AVIF / AVCS | `.avif`, `.avcs`              | `image/avif`, `image/avcs`                         | Native Rust (heifer)         | Yes         | Available through the HEIC-family aggregate                                         |
+| AVIF / AVCS | `.avif`, `.avcs`              | `image/avif`, `image/avcs`                         | Native Rust (heifer; xberg-rust-h264 for AVC) | Yes | Available through the HEIC-family aggregate                                         |
 
 ### Audio and Video
 

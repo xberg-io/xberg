@@ -27,6 +27,8 @@ mod issue_1948_abutting_space_word_boundary;
 mod issue_4004_tc_word_gap;
 mod issue_5028_word_start_accent;
 mod issue_5410_wide_header_digits;
+mod issue_6194_two_letter_word_gap;
+mod issue_6197_tj_letter_spacing;
 mod kerned_pair_in_one_font;
 mod large_stream_prescan_text_loss;
 mod legacy_cjk_variable_width;

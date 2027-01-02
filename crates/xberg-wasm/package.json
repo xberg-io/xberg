@@ -36,7 +36,10 @@
   "type": "module",
   "files": [
     "pkg/web",
-    "README.md"
+    "README.md",
+    "ATTRIBUTIONS.md",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "main": "pkg/web/xberg_wasm.js",
   "module": "pkg/web/xberg_wasm.js",

@@ -3,7 +3,10 @@
 //! The sniffer (`is_heif_container`) is always compiled — it's a 12-byte magic
 //! check used by `extract_image_metadata` to dispatch. Actual pixel decoding
 //! (`decode_heic_to_png`) lives behind the `heic` Cargo feature and uses the pure-Rust `heifer`
-//! crate for HEIC, HEIF and AVIF.
+//! crate for HEIC, HEIF and AVIF. AVC-coded images (`.avcs`) go through the [`avc`] module.
+
+#[cfg(feature = "heic")]
+pub(crate) mod avc;
 
 #[cfg(feature = "heic")]
 use crate::error::{Result, XbergError};
@@ -29,8 +32,19 @@ pub(crate) fn heifer_options(limits: &SecurityLimits) -> heifer::Options {
 }
 
 /// The displayed size (after crop, rotation and mirror) of a HEIF file, from its headers.
-#[cfg(feature = "heic")]
+#[cfg(all(
+    feature = "heic",
+    any(test, feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
 pub(crate) fn heifer_image_size(bytes: &[u8]) -> Result<(u32, u32)> {
+    if let Some(picture) = avc::primary_picture(bytes)? {
+        return Ok(picture.displayed_size());
+    }
+    heifer_non_avc_size(bytes)
+}
+
+#[cfg(feature = "heic")]
+pub(crate) fn heifer_non_avc_size(bytes: &[u8]) -> Result<(u32, u32)> {
     let info = heifer::read_info(bytes)
         .map_err(|error| XbergError::parsing(format!("Failed to read HEIF container: {error}")))?;
     Ok((info.width, info.height))
@@ -84,6 +98,7 @@ pub(crate) fn is_heif_container(bytes: &[u8]) -> bool {
             | b"msf1"
             | b"avif"
             | b"avis"
+            | b"avci"
             | b"avcs"
     )
 }
@@ -102,17 +117,26 @@ pub(crate) fn decode_heic_to_png(bytes: &[u8], limits: &SecurityLimits) -> Resul
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 
     validate_heif_encoded_input_budget(bytes, limits)?;
-    let (width, height) = heifer_image_size(bytes)?;
+    let avc = avc::primary_picture(bytes)?;
+    let (width, height) = match &avc {
+        Some(picture) => picture.displayed_size(),
+        None => heifer_non_avc_size(bytes)?,
+    };
     validate_heif_decode_budget(width, height, bytes.len(), limits)?;
-    let decoded = heifer::decode_srgb_rgba8(bytes, &heifer_options(limits))
-        .map_err(|error| XbergError::parsing(format!("Failed to decode HEIF image: {error}")))?;
-    if (decoded.width, decoded.height) != (width, height) {
+    let (decoded_size, packed) = if let Some(picture) = avc {
+        let decoded = picture.decode_rgba8(limits)?;
+        (decoded.dimensions(), decoded.into_raw())
+    } else {
+        let decoded = heifer::decode_srgb_rgba8(bytes, &heifer_options(limits))
+            .map_err(|error| XbergError::parsing(format!("Failed to decode HEIF image: {error}")))?;
+        ((decoded.width, decoded.height), decoded.data)
+    };
+    if decoded_size != (width, height) {
         return Err(XbergError::parsing(format!(
             "HEIF decoded dimensions {}x{} do not match declared dimensions {width}x{height}",
-            decoded.width, decoded.height,
+            decoded_size.0, decoded_size.1,
         )));
     }
-    let packed = decoded.data;
 
     let mut png_bytes = Vec::new();
     let packed_bytes = packed.len();
@@ -139,7 +163,9 @@ mod tests {
             buf.extend_from_slice(&[0u8; 12]);
             buf
         };
-        for brand in [b"heic", b"heix", b"hevc", b"hevx", b"avif", b"avcs", b"mif1", b"avis"] {
+        for brand in [
+            b"heic", b"heix", b"hevc", b"hevx", b"avif", b"avci", b"avcs", b"mif1", b"avis",
+        ] {
             assert!(
                 is_heif_container(&make(brand)),
                 "brand {:?} should sniff as HEIF",

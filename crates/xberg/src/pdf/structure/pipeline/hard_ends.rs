@@ -309,6 +309,62 @@ fn is_bare_list(flat: &[Flat<'_>], offset: usize, lines: &[PdfLine]) -> bool {
         && (0..breaks).filter(|&at| held_next_word(flat, offset + at)).count() >= BARE_LIST_HELD_WORDS
 }
 
+/// A short unmarked block with one upright, descending column of rows.
+struct Panel<'a> {
+    rows: &'a [Flat<'a>],
+    left: f32,
+    right: f32,
+}
+
+fn compact_panel<'a>(paragraph: &PdfParagraph, rows: &'a [Flat<'a>]) -> Option<Panel<'a>> {
+    if !is_plain(paragraph) || rows.len() < BARE_LIST_LINES {
+        return None;
+    }
+    let first = rows.first()?.row?;
+    let mut above = f32::INFINITY;
+    let mut left = first.left;
+    let mut right = first.right;
+    for (flat, line) in rows.iter().zip(&paragraph.lines) {
+        let row = flat.row?;
+        let baseline = row.first.upright_baseline();
+        if !baseline.is_finite()
+            || baseline >= above
+            || !aligned(&first, &row)
+            || row.right <= row.left
+            || !is_bare_entry(flat, line)
+            || starts_with_closing_mark(line)
+            || ends_with_comma(line)
+            || ends_with_end_mark(line)
+        {
+            return None;
+        }
+        above = baseline;
+        left = left.min(row.left);
+        right = right.max(row.right);
+    }
+    Some(Panel { rows, left, right })
+}
+
+/// Adjacent paragraphs with matching rows on either side of a clear gap are independent panels.
+fn are_paired_panels(a: &Panel<'_>, b: &Panel<'_>) -> bool {
+    let (left, right) = if a.left <= b.left { (a, b) } else { (b, a) };
+    let gap = right.left - left.right;
+    if left.rows.len().abs_diff(right.rows.len()) > 1 {
+        return false;
+    }
+    left.rows.iter().zip(right.rows).all(|(left, right)| {
+        let (Some(left), Some(right)) = (left.row, right.row) else {
+            return false;
+        };
+        let size = left.size.max(right.size);
+        gap >= size * CELL_GAP_FONT_FACTOR
+            && (left.size - right.size).abs() <= SAME_SIZE_TOLERANCE_PT
+            && left.first.is_bold == right.first.is_bold
+            && left.first.is_italic == right.first.is_italic
+            && (left.first.upright_baseline() - right.first.upright_baseline()).abs() <= size * 0.5
+    })
+}
+
 /// The lines of a paragraph that end hard as entries of a list. `flat[offset]` is its first line.
 ///
 /// A list set alone has no wider line to show free room, so the half font size that `ends_hard` asks for
@@ -316,8 +372,8 @@ fn is_bare_list(flat: &[Flat<'_>], offset: usize, lines: &[PdfLine]) -> bool {
 /// word at all shows the lines were not filled. Each break follows an end mark, which can still be the stop
 /// of an abbreviation or a semicolon inside a sentence.
 /// Entries that end in commas or in no mark need the stricter test of `is_bare_list`.
-fn list_ends(flat: &[Flat<'_>], offset: usize, lines: &[PdfLine]) -> Vec<usize> {
-    if is_bare_list(flat, offset, lines) {
+fn list_ends(flat: &[Flat<'_>], offset: usize, lines: &[PdfLine], paired_panel: bool) -> Vec<usize> {
+    if !paired_panel && is_bare_list(flat, offset, lines) {
         return (0..lines.len() - 1).collect();
     }
     let mut ends = Vec::new();
@@ -357,6 +413,24 @@ pub(super) fn mark_hard_ends(paragraphs: &mut [PdfParagraph]) {
             Flat { row, side, plain }
         })
         .collect();
+    let mut panel_offset = 0;
+    let panels: Vec<_> = paragraphs
+        .iter()
+        .map(|paragraph| {
+            let start = panel_offset;
+            panel_offset += paragraph.lines.len();
+            compact_panel(paragraph, &flat[start..panel_offset])
+        })
+        .collect();
+    let mut paired = vec![false; panels.len()];
+    for (index, adjacent) in panels.windows(2).enumerate() {
+        if let [Some(a), Some(b)] = adjacent
+            && are_paired_panels(a, b)
+        {
+            paired[index..index + 2].fill(true);
+        }
+    }
+
     let mut marks: Vec<(usize, usize)> = Vec::new();
     let mut offset = 0;
     for (index, paragraph) in paragraphs.iter().enumerate() {
@@ -370,7 +444,7 @@ pub(super) fn mark_hard_ends(paragraphs: &mut [PdfParagraph]) {
                 }
             }
             marks.extend(
-                list_ends(&flat, offset, &paragraph.lines)
+                list_ends(&flat, offset, &paragraph.lines, paired[index])
                     .into_iter()
                     .map(|at| (index, at)),
             );

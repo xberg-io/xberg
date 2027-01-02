@@ -3563,6 +3563,7 @@ fn wants_dot_output(config: &ExtractionConfig) -> bool {
 
 fn inline_image_ocr_enabled(config: &ExtractionConfig) -> bool {
     !config.effective_disable_ocr()
+        && config.runtime.archive_member_image_ocr_override != Some(false)
         && config
             .pdf_options
             .as_ref()

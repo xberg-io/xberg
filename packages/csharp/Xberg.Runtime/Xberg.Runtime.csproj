@@ -35,6 +35,8 @@
 
   <ItemGroup>
     <None Include="../../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../../ATTRIBUTIONS.md" Pack="true" PackagePath="/" />
+    <None Include="../../../THIRD_PARTY_LICENSES.md" Pack="true" PackagePath="/" />
     <None Include="../README.md" Pack="true" PackagePath="/" />
     <None Include="../Xberg/runtimes/$(PublishedRID)/native/**" Pack="true" PackagePath="runtimes/$(PublishedRID)/native/" />
   </ItemGroup>

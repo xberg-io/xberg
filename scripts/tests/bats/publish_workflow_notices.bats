@@ -224,13 +224,13 @@ PYTHON
 	extract_run publish-node 'Stage platform packages and main package'
 	export GITHUB_WORKSPACE="$PWD"
 	mkdir -p node-artifacts artifact/npm/linux-x64-gnu
-	printf '{"name":"@xberg-io/notice-fixture","version":"1.4.0","files":["binding.node"]}\n' >artifact/npm/linux-x64-gnu/package.json
+	printf '{"name":"@xberg-io/xberg-linux-x64-gnu","version":"1.4.0","files":["binding.node"]}\n' >artifact/npm/linux-x64-gnu/package.json
 	printf native >artifact/npm/linux-x64-gnu/binding.node
 	tar -czf node-artifacts/platform.tar.gz -C artifact npm
 	printf '{"name":"main-fixture"}\n' >crates/xberg-node/package.json
 	run bash -e -o pipefail "$XBERG_WORK/step.sh"
 	xberg_assert_status 0
-	verify_archive crates/xberg-node/npm/xberg-io-notice-fixture-1.4.0.tgz package
+	verify_archive crates/xberg-node/npm/xberg-io-xberg-linux-x64-gnu-1.4.0.tgz package
 }
 
 @test "NAPI workflow should reject a zero-platform sweep" {

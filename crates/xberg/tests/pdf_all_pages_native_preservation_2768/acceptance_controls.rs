@@ -233,10 +233,8 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
     let models = tempfile::tempdir().unwrap();
     let config = super::plain_config(models.path());
     let native = read(&bytes, &native_config(&config)).await;
-    // The rebuild of a scan's text layer writes a space between its strings (#4803), and no decimal
-    // point is added where the layer draws none. One stray underscore-number token of the rebuilt
-    // scan layer is dropped (#5333). ~keep
-    assert_eq!(native.content.split_whitespace().count(), 1123);
+    // Slanted table reconstruction separates adjacent decimal cells in the hidden layer (#6123). ~keep
+    assert_eq!(native.content.split_whitespace().count(), 1209);
     assert!(native.content.contains("COMMI2\"rEE"));
     let forced = read(&bytes, &forced_config(&config)).await;
     assert!(forced.content.split_whitespace().count() > 2000);
@@ -257,6 +255,18 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
     let (printed, wanted) = (runs(&automatic.content), runs(&forced.content));
     let missing: Vec<_> = wanted.keys().filter(|run| !printed.contains_key(*run)).collect();
     assert!(missing.is_empty(), "{missing:?}");
+    // The standalone OCR value has a different context from the decimal in the hidden layer.
+    // Count the ordered whitespace tokens so splitting punctuation cannot satisfy this witness. ~keep
+    let ocr_value_row_count = |text: &str| {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(3)
+            .filter(|window| *window == ["5194", "84", "15.10"])
+            .count()
+    };
+    assert!(native.content.split_whitespace().any(|word| word == "3.84"));
+    assert_eq!(ocr_value_row_count(&forced.content), 1);
+    assert_eq!(ocr_value_row_count(&automatic.content), 1);
     let markdown = read(
         &bytes,
         &ExtractionConfig {
@@ -269,7 +279,7 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
     let layer = runs(&native.content);
     let foreign: Vec<_> = printed
         .keys()
-        .filter(|run| layer.contains_key(*run) && !read_runs.contains_key(*run))
+        .filter(|run| layer.contains_key(*run) && !wanted.contains_key(*run) && !read_runs.contains_key(*run))
         .collect();
     assert!(foreign.is_empty(), "{foreign:?}");
     let (printed, wanted) = (printed.values().sum::<usize>(), wanted.values().sum::<usize>());

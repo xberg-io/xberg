@@ -600,3 +600,8 @@ blake3 = "ae8eeab9d69861676fdf7658d92833d8a7f75f54351f0de20afb473a0ef56267"
 number = 138
 status = "accepted"
 blake3 = "fc212729ce58950dd33a904399070b15cec44646a7eaa2d49da0563bc898f2a4"
+
+[adrs."adrs/0139-decode-avc-coded-heif-images-with-the-pure-rust-rust-h264-crate.md"]
+number = 139
+status = "accepted"
+blake3 = "71c47fa196eed154cb5e759dfecf407092e13189939924c452feeeca3a0a7f87"
