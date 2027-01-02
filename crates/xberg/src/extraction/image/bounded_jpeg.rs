@@ -385,7 +385,14 @@ pub(crate) fn decode_sequential_luma_jpeg(
     // The IDCT proof also covers denominator 1. Its RGB conversion allowance is
     // conservative here because the strip planner retains the native L8 output.
     // zune-jpeg allocates the output raster once plus its bounded row buffers.
-    if reduced_peak(&frame, reduced_scale(&frame, 1), bytes.len() as u64)? > max_working_bytes as u64 {
+    let required = reduced_peak(&frame, reduced_scale(&frame, 1), bytes.len() as u64)?;
+    if std::env::var_os("XBERG_PROOF_6257_PRODUCT").is_some() {
+        eprintln!(
+            "proof6257-product phase=jpeg_decode_budget required={} available={} pass={}",
+            required, max_working_bytes, required <= max_working_bytes as u64,
+        );
+    }
+    if required > max_working_bytes as u64 {
         return None;
     }
     let pixels = usize::try_from(u64::from(frame.width) * u64::from(frame.height)).ok()?;

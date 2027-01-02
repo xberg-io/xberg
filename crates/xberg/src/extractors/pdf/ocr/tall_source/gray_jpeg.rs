@@ -40,11 +40,40 @@ pub(in crate::extractors::pdf::ocr) async fn try_replace_after_source_budget_ret
     (_, source, width, height): &super::super::rendering::EncodedPage,
 ) -> crate::Result<bool> {
     let raster = (*width, *height);
-    if !reduced_read_has_unturned_frame(original, raster) {
+    let proof = std::env::var_os("XBERG_PROOF_6257_PRODUCT").is_some();
+    let frame_ok = reduced_read_has_unturned_frame(original, raster);
+    if proof {
+        let receipt = original.ocr_read_receipt;
+        let (processed_width, processed_height) = receipt.and_then(|read| read.processed_size).unwrap_or_default();
+        let prep = original.metadata.image_preprocessing.as_ref();
+        eprintln!(
+            "proof6257-product phase=frame accepted={} raw={} receipt={} turned={} processed_width={} processed_height={} input_match={} preproc={} final_dpi={} psm={} selected_words={}",
+            frame_ok, original.raw_ocr_source_frame.is_some(), receipt.is_some(),
+            receipt.is_some_and(|read| read.backend_rotation != crate::ocr_receipt::OcrBackendRotation::Unturned),
+            processed_width, processed_height,
+            prep.is_some_and(|meta| (meta.original_dimensions.width, meta.original_dimensions.height) == (*width as usize, *height as usize)),
+            prep.is_some(), prep.map_or(0, |meta| meta.final_dpi), receipt.and_then(|read| read.psm).unwrap_or(-1),
+            crate::ocr_receipt::selected_word_count(original).map_or(-1, i64::from),
+        );
+    }
+    if !frame_ok {
         return Ok(false);
     }
     let thresholds = ocr.quality_thresholds.clone().unwrap_or_default();
-    let Some(quality) = weak_primary_quality(original, &thresholds) else {
+    let quality = weak_primary_quality(original, &thresholds);
+    if proof {
+        let available = original.ocr_read_receipt.and_then(|read| read.psm)
+            .and_then(|psm| RecognitionQuality::from_result_with_psm(original, Some(psm)));
+        eprintln!(
+            "proof6257-product phase=primary accepted={} complete={} words={} mean_x10={} low_words={} threshold_x10={}",
+            quality.is_some(), available.is_some(),
+            available.as_ref().map_or(0, |read| read.words),
+            available.as_ref().map_or(0, |read| (read.mean_confidence * 10.0).round() as u32),
+            available.as_ref().map_or(0, |read| read.low_confidence_words),
+            (thresholds.min_ocr_mean_confidence * 10.0).round() as u32,
+        );
+    }
+    let Some(quality) = quality else {
         return Ok(false);
     };
     let attempt = Attempt {
@@ -60,6 +89,15 @@ pub(in crate::extractors::pdf::ocr) async fn try_replace_after_source_budget_ret
     let Some((recovered, strips)) = recover(&attempt, backend, ocr, &mut None).await? else {
         return Ok(false);
     };
+    if proof {
+        eprintln!(
+            "proof6257-product phase=strip_result strips={} words={} psm={} rows_certified={} mean_x10={} low_words={} weakest_strip_x10={} dictionary_x1000={}",
+            strips, recovered.words, recovered.psm.unwrap_or(-1), recovered.complete_source_rows,
+            (recovered.confidence_sum * 10.0 / f64::from(recovered.words.max(1))).round() as u32,
+            recovered.low_confidence_words, (recovered.lowest_strip_confidence * 10.0).round() as u32,
+            (recovered.worst_dictionary_invalid * 1000.0).round() as u32,
+        );
+    }
     if !improves_reduced_read(&original.content, quality, &recovered, &thresholds) {
         return Ok(false);
     }
@@ -72,7 +110,11 @@ pub(in crate::extractors::pdf::ocr) async fn try_replace_after_source_budget_ret
             clear_tables_and_formulas: true,
         }),
     };
-    let Some((accepted, psm)) = candidate.certify_fresh_jpeg(&thresholds) else {
+    let certified = candidate.certify_fresh_jpeg(&thresholds);
+    if proof {
+        eprintln!("proof6257-product phase=final_certificate accepted={}", certified.is_some());
+    }
+    let Some((accepted, psm)) = certified else {
         return Ok(false);
     };
     accepted.apply(original, config);
@@ -103,10 +145,27 @@ fn improves_reduced_read(
     // Aggregate confidence cannot identify which occurrences were trustworthy
     // on a mixed read. Keep all of them unless every occurrence scored low.
     let mut source_words = recovered.text.split_whitespace();
-    primary_words
-        .filter(|word| !every_word_is_weak || word.chars().any(char::is_numeric))
-        .all(|word| source_words.by_ref().any(|source| source.eq_ignore_ascii_case(word)))
-        && should_replace_with_source_evidence(primary, quality, recovered, thresholds, true)
+    let mut protected_count = 0;
+    let mut matched_count = 0;
+    let same_psm = recovered.psm == Some(quality.psm);
+    let more_words = recovered.words > quality.words;
+    let higher_mean = recovered.confidence_sum > quality.mean_confidence * f64::from(recovered.words);
+    let low_ratio_ok = u64::from(recovered.low_confidence_words) * u64::from(quality.words)
+        <= u64::from(quality.low_confidence_words) * u64::from(recovered.words);
+    for word in primary_words.filter(|word| !every_word_is_weak || word.chars().any(char::is_numeric)) {
+        protected_count += 1;
+        if source_words.by_ref().any(|source| source.eq_ignore_ascii_case(word)) {
+            matched_count += 1;
+        }
+    }
+    let comparison = should_replace_with_source_evidence(primary, quality, recovered, thresholds, true);
+    if std::env::var_os("XBERG_PROOF_6257_PRODUCT").is_some() {
+        eprintln!(
+            "proof6257-product phase=comparison all_weak={} protected={} matched={} psm_match={} gain={} higher_mean={} low_ratio={} compare={}",
+            every_word_is_weak, protected_count, matched_count, same_psm, more_words, higher_mean, low_ratio_ok, comparison,
+        );
+    }
+    protected_count == matched_count && comparison
 }
 
 fn reduced_read_has_unturned_frame(original: &ExtractedDocument, (width, height): (u32, u32)) -> bool {

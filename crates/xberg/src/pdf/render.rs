@@ -844,6 +844,13 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
         retried_source_image_budget,
         ..dpi
     };
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    if std::env::var_os("XBERG_PROOF_6257_PRODUCT").is_some() {
+        eprintln!(
+            "proof6257-product phase=render page={} requested={} actual={} retry={} width={} height={}",
+            page_index + 1, dpi.requested, dpi.actual, dpi.retried_source_image_budget, raster.width, raster.height,
+        );
+    }
     Ok((raster, dpi))
 }
 

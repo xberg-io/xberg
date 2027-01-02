@@ -4502,6 +4502,16 @@ impl MixedOcrContext<'_> {
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let try_tall_source = tall_source_candidate && tall_source_unsupported.is_none();
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        if std::env::var_os("XBERG_PROOF_6257_PRODUCT").is_some() {
+            eprintln!(
+                "proof6257-product phase=mixed page={} strips={} correction={} read_ok={} receipt={} retry={} layout={}",
+                page_idx + 1, try_tall_source, correction_degrees, result.is_ok(),
+                self.raster_dpis.contains_key(&page_idx),
+                self.raster_dpis.get(&page_idx).is_some_and(|dpi| dpi.retried_source_image_budget),
+                self.mixed_route_layout_active,
+            );
+        }
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if try_tall_source
             && correction_degrees == 0
             && let Ok(extraction_result) = &mut result

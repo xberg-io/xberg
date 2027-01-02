@@ -651,6 +651,9 @@ async fn recover(
     config: &OcrConfig,
     source_refusal: &mut Option<Unrecovered>,
 ) -> crate::Result<Option<(TextAccumulator, usize)>> {
+    let proof = attempt.read_width.is_none()
+        && attempt.raster.is_some()
+        && std::env::var_os("XBERG_PROOF_6257_PRODUCT").is_some();
     let cancelled = || attempt.cancel.is_some_and(CancellationToken::is_cancelled);
     if cancelled() {
         return Err(crate::XbergError::Cancelled);
@@ -670,12 +673,19 @@ async fn recover(
         return Err(crate::XbergError::Cancelled);
     }
     let Some(StripPlan { source, rows, ink_rows }) = prepare(attempt, cancelled, source_refusal) else {
+        if proof {
+            eprintln!("proof6257-product phase=plan accepted=false cancelled={}", cancelled());
+        }
         return if cancelled() {
             Err(crate::XbergError::Cancelled)
         } else {
             Ok(None)
         };
     };
+    if proof {
+        eprintln!("proof6257-product phase=plan accepted=true strips={} ink_rows={} width={} height={}",
+            rows.len(), ink_rows.len(), source.width, source.height);
+    }
     let mut config =
         ocr_config_with_page_rotation_hint(attempt.plugins, config, 0, Some(source.dpi), true, false, false)
             .into_owned();
@@ -724,6 +734,9 @@ async fn recover(
             return Ok(None);
         };
         if !config.admit_optional_read() {
+            if proof {
+                eprintln!("proof6257-product phase=strip_blocked reason=call_allowance");
+            }
             return Ok(None);
         }
         let result = reader.read(png, &config).await;
@@ -735,11 +748,19 @@ async fn recover(
             Err(error @ crate::XbergError::Cancelled) => return Err(error),
             Err(error) => {
                 let _ = attempt.read_error.set(error);
+                if proof {
+                    eprintln!("proof6257-product phase=strip_blocked reason=backend_error");
+                }
                 return Ok(None);
             }
         };
         let certified =
             certified_strip_lines_in_frame(&result.document, result.processed_size, source.width, &rows, &ink_rows);
+        if proof {
+            let (width, height) = result.processed_size.unwrap_or_default();
+            eprintln!("proof6257-product phase=row_certificate pass={} width={} height={} expected_width={} expected_height={}",
+                certified, width, height, source.width, rows.end - rows.start);
+        }
         if source.dpi < MIN_STANDARD_SOURCE_DPI && !certified {
             if !std::mem::take(&mut may_reread) {
                 return Ok(None);
@@ -769,6 +790,9 @@ async fn recover(
             output.complete_source_rows &= certified;
         }
         if !output.add(result, reader.builtin_tesseract) {
+            if proof {
+                eprintln!("proof6257-product phase=strip_blocked reason=accumulator");
+            }
             return Ok(None);
         }
     }
@@ -837,6 +861,12 @@ fn prepare(
     cancelled: impl Fn() -> bool,
     source_refusal: &mut Option<Unrecovered>,
 ) -> Option<StripPlan> {
+    let proof = attempt.read_width.is_none()
+        && attempt.raster.is_some()
+        && std::env::var_os("XBERG_PROOF_6257_PRODUCT").is_some();
+    if proof {
+        eprintln!("proof6257-product phase=strip_limit maximum={}", attempt.max_strips);
+    }
     if attempt.max_strips < 2 {
         return None;
     }
@@ -850,16 +880,23 @@ fn prepare(
     } else {
         0
     };
-    let available = attempt
-        .byte_limit
-        .checked_sub(normal_bytes)?
-        .checked_sub(FIXED_WORK_BYTES)?;
+    let available = attempt.byte_limit.checked_sub(normal_bytes).and_then(|left| left.checked_sub(FIXED_WORK_BYTES));
+    if proof {
+        eprintln!("proof6257-product phase=bytes limit={} raster={} fixed={} available={}",
+            attempt.byte_limit, normal_bytes, FIXED_WORK_BYTES, available.unwrap_or(0));
+    }
+    let available = available?;
     let read = match (attempt.read_width, attempt.raster) {
         (Some(width), _) => SourceImageRead::Rendered(width),
         (None, Some(_)) => SourceImageRead::ReducedGrayJpeg,
         (None, None) => SourceImageRead::RefusedRender,
     };
-    let source = certify_source(attempt.document, attempt.page, read, available, source_refusal)?;
+    let source = certify_source(attempt.document, attempt.page, read, available, source_refusal);
+    if proof {
+        eprintln!("proof6257-product phase=source_certificate pass={} source_bytes={}",
+            source.is_some(), source.as_ref().map_or(0, |source| source.retained_bytes));
+    }
+    let source = source?;
     let max_tile_pixels = available.checked_sub(source.retained_bytes)? / TILE_BYTES_PER_PIXEL;
     let mut bands = source.blank_bands(&cancelled, if source.certify_rows { 1 } else { MIN_BLANK_ROWS })?;
     let ink_rows = if source.certify_rows
@@ -871,6 +908,10 @@ fn prepare(
     } else {
         Vec::new()
     };
+    if proof {
+        eprintln!("proof6257-product phase=blank_bands bands={} ink_rows={} tile_pixels={}",
+            bands.len(), ink_rows.len(), max_tile_pixels);
+    }
     if (attempt.read_width.is_none() || source.dpi < MIN_STANDARD_SOURCE_DPI) && ink_rows.is_empty() {
         return None;
     }

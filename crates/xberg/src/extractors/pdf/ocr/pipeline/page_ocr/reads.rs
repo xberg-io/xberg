@@ -786,6 +786,16 @@ impl PageOcrContext<'_> {
                 if let Some(proof) = ordered_proof {
                     self.tall_ordered_primary = Some(proof);
                 }
+                if std::env::var_os("XBERG_PROOF_6257_PRODUCT").is_some() {
+                    let ocr = config.ocr_for_page(base_ocr_config, self.page_index_offset + page_idx);
+                    let retry = self.raster_dpis.get(&page_idx).is_some_and(|dpi| dpi.retried_source_image_budget);
+                    eprintln!(
+                        "proof6257-product phase=direct page={} offset={} pages={} physical_pages={} strips={} correction={} read_ok={} borrowed={} detached={} retry={} policy={}",
+                        page_idx + 1, self.page_index_offset, self.total_pages, self.lazy_pdf_page_count,
+                        self.try_tall_source, correction_degrees, ocr_result.is_ok(), self.images.is_some(),
+                        self.detached_page.is_some(), retry, permits_automatic_jpeg_recovery(config, &ocr),
+                    );
+                }
                 if self.try_tall_source
                     && correction_degrees == 0
                     && let Ok(document) = &mut ocr_result
