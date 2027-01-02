@@ -231,9 +231,52 @@ impl PdfDocument {
         text.chars()
             .map(|c| {
                 let cp = c as u32;
-                // Arabic Presentation Forms-B (U+FE70-U+FEFF): contextual forms
-                // Each base letter has isolated/final/initial/medial forms ~keep
+                // Arabic Presentation Forms-A (U+FB50-U+FDFF) and Forms-B (U+FE70-U+FEFF):
+                // each base letter has isolated/final/initial/medial contextual forms ~keep
                 let base = match cp {
+                    // Forms-A: extended Arabic-script letters (Persian, Urdu, Pashto, etc.) ~keep
+                    0xFB50..=0xFB51 => 0x0671,
+                    0xFB52..=0xFB55 => 0x067B,
+                    0xFB56..=0xFB59 => 0x067E,
+                    0xFB5A..=0xFB5D => 0x0680,
+                    0xFB5E..=0xFB61 => 0x067A,
+                    0xFB62..=0xFB65 => 0x067F,
+                    0xFB66..=0xFB69 => 0x0679,
+                    0xFB6A..=0xFB6D => 0x06A4,
+                    0xFB6E..=0xFB71 => 0x06A6,
+                    0xFB72..=0xFB75 => 0x0684,
+                    0xFB76..=0xFB79 => 0x0683,
+                    0xFB7A..=0xFB7D => 0x0686,
+                    0xFB7E..=0xFB81 => 0x0687,
+                    0xFB82..=0xFB83 => 0x068D,
+                    0xFB84..=0xFB85 => 0x068C,
+                    0xFB86..=0xFB87 => 0x068E,
+                    0xFB88..=0xFB89 => 0x0688,
+                    0xFB8A..=0xFB8B => 0x0698,
+                    0xFB8C..=0xFB8D => 0x0691,
+                    0xFB8E..=0xFB91 => 0x06A9,
+                    0xFB92..=0xFB95 => 0x06AF,
+                    0xFB96..=0xFB99 => 0x06B3,
+                    0xFB9A..=0xFB9D => 0x06B1,
+                    0xFB9E..=0xFB9F => 0x06BA,
+                    0xFBA0..=0xFBA3 => 0x06BB,
+                    0xFBA4..=0xFBA5 => 0x06C0,
+                    0xFBA6..=0xFBA9 => 0x06C1,
+                    0xFBAA..=0xFBAD => 0x06BE,
+                    0xFBAE..=0xFBAF => 0x06D2,
+                    0xFBB0..=0xFBB1 => 0x06D3,
+                    0xFBD3..=0xFBD6 => 0x06AD,
+                    0xFBD7..=0xFBD8 => 0x06C7,
+                    0xFBD9..=0xFBDA => 0x06C6,
+                    0xFBDB..=0xFBDC => 0x06C8,
+                    0xFBDD => 0x0677,
+                    0xFBDE..=0xFBDF => 0x06CB,
+                    0xFBE0..=0xFBE1 => 0x06C5,
+                    0xFBE2..=0xFBE3 => 0x06C9,
+                    0xFBE4..=0xFBE7 => 0x06D0,
+                    0xFBE8..=0xFBE9 => 0x0649,
+                    0xFBFC..=0xFBFF => 0x06CC,
+                    // Forms-B: standard Arabic letters ~keep
                     0xFE80 => 0x0621,
                     0xFE81 | 0xFE82 => 0x0622,
                     0xFE83 | 0xFE84 => 0x0623,

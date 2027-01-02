@@ -809,3 +809,284 @@ mod integration_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod persian_pdf_extraction_tests {
+    use xberg_native_pdf::PdfDocument;
+
+    /// Build a minimal untagged one-page PDF with a TrueType font and `/ToUnicode` CMap.
+    fn build_untagged_persian_pdf(
+        tounicode_bfchars: &str,
+        widths: &str,
+        last_char: usize,
+        content_ops: &str,
+    ) -> Vec<u8> {
+        let tounicode = format!(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin begincmap\n\
+             1 begincodespacerange <00> <FF> endcodespacerange\n\
+             {} beginbfchar\n{}endbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end",
+            tounicode_bfchars.lines().filter(|l| !l.trim().is_empty()).count(),
+            tounicode_bfchars,
+        );
+
+        let content_bytes = content_ops.as_bytes();
+        let mut buf: Vec<u8> = Vec::new();
+        let mut off = vec![0usize; 7];
+        let obj = |buf: &mut Vec<u8>, off: &mut Vec<usize>, id: usize, body: &str| {
+            off[id] = buf.len();
+            buf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+        };
+        let stream = |buf: &mut Vec<u8>, off: &mut Vec<usize>, id: usize, dict: &str, data: &[u8]| {
+            off[id] = buf.len();
+            buf.extend_from_slice(format!("{id} 0 obj\n<< {dict} /Length {} >>\nstream\n", data.len()).as_bytes());
+            buf.extend_from_slice(data);
+            buf.extend_from_slice(b"\nendstream\nendobj\n");
+        };
+
+        buf.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
+        obj(&mut buf, &mut off, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+        obj(&mut buf, &mut off, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        obj(
+            &mut buf,
+            &mut off,
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
+             /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        );
+        stream(&mut buf, &mut off, 4, "", content_bytes);
+        obj(
+            &mut buf,
+            &mut off,
+            5,
+            &format!(
+                "<< /Type /Font /Subtype /TrueType /BaseFont /SyntheticPersian \
+                 /FirstChar 0 /LastChar {last_char} /Widths [{widths}] /ToUnicode 6 0 R >>"
+            ),
+        );
+        stream(&mut buf, &mut off, 6, "", tounicode.as_bytes());
+
+        let xref_off = buf.len();
+        buf.extend_from_slice(b"xref\n0 7\n0000000000 65535 f \n");
+        for &offset in &off[1..=6] {
+            buf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        buf.extend_from_slice(b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n");
+        buf.extend_from_slice(format!("{xref_off}\n%%EOF\n").as_bytes());
+        buf
+    }
+
+    #[test]
+    fn test_preshaped_persian_presentation_forms_a_and_zwnj_extracts_base_unicode() {
+        // Pre-shaped visual-order Persian words exercising all 6 core Persian Forms-A letters
+        // (پ U+FB58, چ U+FB7B, ژ U+FB8B, ک U+FB90, گ U+FB94, ی U+FBFD) mixed with Forms-B
+        // and intra-word ZWNJ (U+200C), placed left-to-right across the line:
+        //   x=60:  ﺏ(01) ﺎ(02) ﺘ(03) ﮐ(04)                                  -> "کتاب" (4th word logically)
+        //   x=140: ﻢ(05) ﻫ(06) ﺍ(07) ﻮ(08) ﺧ(09) ZWNJ(0A) ﯽ(0B) ﻣ(0C)       -> "می‌خواهم" (3rd word logically)
+        //   x=250: ﭻ(0D) ﮔ(0E)                                              -> "گچ" (2nd word logically)
+        //   x=310: ﺶ(0F) ﻫ(06) ﻭ(12) ﮋ(10) ﭘ(11)                            -> "پژوهش" (1st word logically)
+        // Expected logical extraction: "پژوهش گچ می‌خواهم کتاب"
+        let tounicode = "\
+<01> <FE8F>
+<02> <FE8E>
+<03> <FE98>
+<04> <FB90>
+<05> <FEE2>
+<06> <FEEB>
+<07> <FE8D>
+<08> <FEEE>
+<09> <FEA7>
+<0A> <200C>
+<0B> <FBFD>
+<0C> <FEE3>
+<0D> <FB7B>
+<0E> <FB94>
+<0F> <FEB6>
+<10> <FB8B>
+<11> <FB58>
+<12> <FEED>
+";
+        let mut widths = vec!["500"; 19];
+        widths[0x0A] = "0";
+        let widths = widths.join(" ");
+        let content_ops = "BT /F1 12 Tf\n\
+            60 700 Td <01020304> Tj\n\
+            80 0 Td <05060708090A0B0C> Tj\n\
+            110 0 Td <0D0E> Tj\n\
+            60 0 Td <0F06121011> Tj\nET";
+        let pdf_bytes = build_untagged_persian_pdf(tounicode, &widths, 18, content_ops);
+
+        let doc = PdfDocument::from_bytes(pdf_bytes).expect("parse synthetic Persian PDF");
+        let extracted = doc.extract_text(0).expect("extract Persian text");
+
+        let tokens: Vec<&str> = extracted.split_whitespace().collect();
+        assert_eq!(tokens, vec!["پژوهش", "گچ", "می\u{200C}خواهم", "کتاب"]);
+    }
+
+    #[test]
+    fn test_tagged_persian_pdf_strips_spurious_interior_space_and_normalizes_forms_a() {
+        // One-page tagged PDF (/MarkInfo /Marked true + /StructTreeRoot MCID 0) matching
+        // `rtl_struct_order.rs` Type1/WinAnsi printable-ASCII conventions:
+        // - `(A BCD)` encodes Persian "ک تاب" using extended Persian Keheh (ک U+06A9) with a
+        //   spurious interior space after dual-joining ک -> stripped to "کتاب".
+        // - `(EFGHICJE)` encodes Persian "می‌خواهم" with Forms-A Farsi Yeh (ﯽ U+FBFD) and ZWNJ
+        //   (U+200C) -> preserved & normalized to "می‌خواهم".
+        let tounicode_bfchars = "\
+<41> <06A9>
+<42> <062A>
+<43> <0627>
+<44> <0628>
+<45> <0645>
+<46> <FBFD>
+<47> <200C>
+<48> <062E>
+<49> <0648>
+<4A> <0647>
+<20> <0020>
+";
+        let tounicode = format!(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin begincmap\n\
+             1 begincodespacerange <00> <FF> endcodespacerange\n\
+             {} beginbfchar\n{}endbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end",
+            tounicode_bfchars.lines().filter(|l| !l.trim().is_empty()).count(),
+            tounicode_bfchars,
+        );
+        let content = "/P <</MCID 0>> BDC\n\
+            BT /F1 12 Tf\n\
+            100 700 Td (EFGHICJE) Tj\n\
+            140 0 Td (A BCD) Tj\n\
+            ET\nEMC\n";
+        let content_bytes = content.as_bytes();
+
+        let mut buf: Vec<u8> = Vec::new();
+        let mut off = vec![0usize; 9];
+        let obj = |buf: &mut Vec<u8>, off: &mut Vec<usize>, id: usize, body: &str| {
+            off[id] = buf.len();
+            buf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+        };
+        let stream = |buf: &mut Vec<u8>, off: &mut Vec<usize>, id: usize, dict: &str, data: &[u8]| {
+            off[id] = buf.len();
+            buf.extend_from_slice(format!("{id} 0 obj\n<< {dict} /Length {} >>\nstream\n", data.len()).as_bytes());
+            buf.extend_from_slice(data);
+            buf.extend_from_slice(b"\nendstream\nendobj\n");
+        };
+
+        buf.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
+        obj(
+            &mut buf,
+            &mut off,
+            1,
+            "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 7 0 R >>",
+        );
+        obj(&mut buf, &mut off, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        obj(
+            &mut buf,
+            &mut off,
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
+             /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R /StructParents 0 >>",
+        );
+        stream(&mut buf, &mut off, 4, "", content_bytes);
+        obj(
+            &mut buf,
+            &mut off,
+            5,
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+             /Encoding /WinAnsiEncoding /ToUnicode 6 0 R >>",
+        );
+        stream(&mut buf, &mut off, 6, "", tounicode.as_bytes());
+        obj(&mut buf, &mut off, 7, "<< /Type /StructTreeRoot /K [8 0 R] >>");
+        obj(
+            &mut buf,
+            &mut off,
+            8,
+            "<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K [0] >>",
+        );
+
+        let xref_off = buf.len();
+        buf.extend_from_slice(b"xref\n0 9\n0000000000 65535 f \n");
+        for &offset in &off[1..=8] {
+            buf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        buf.extend_from_slice(b"trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n");
+        buf.extend_from_slice(format!("{xref_off}\n%%EOF\n").as_bytes());
+
+        let doc = PdfDocument::from_bytes(buf).expect("parse tagged Persian PDF");
+        let extracted = doc.extract_text(0).expect("extract tagged Persian text");
+
+        assert!(
+            extracted.contains("کتاب"),
+            "spurious cursive-join space after Persian Keheh (ک) was not stripped: {extracted:?}"
+        );
+        assert!(
+            extracted.contains("می\u{200C}خواهم"),
+            "tagged Persian ZWNJ word not reconstructed: {extracted:?}"
+        );
+    }
+
+    #[test]
+    fn test_visual_order_tj_persian_letters_zwnj_and_digits_extracts_logical() {
+        // Untagged visual-order TJ-array Persian PDF using base Unicode codepoints:
+        // - Word 3 (leftmost, drawn first, logically third): Arabic-Indic & Persian years "١٤٠٣" and "۱۴۰۳"
+        // - Word 2 (middle, drawn second, logically second): "می‌خواهم" in visual order
+        //   م(01) ه(02) ا(03) و(04) خ(05) ZWNJ(06) ی(07) م(01)
+        // - Word 1 (rightmost, drawn third at highest x, logically first): "پژوهشی" in visual order
+        //   ی(07) ش(08) ه(02) و(04) ژ(09) پ(0A)
+        // Note: "پژوهشی" has only 3 main-block Arabic letters (و ه ش) plus 3 extended Persian
+        // letters (پ ژ ی); geometric visual-order detection requires >= 4 RTL letters.
+        let tounicode = "\
+<01> <0645>
+<02> <0647>
+<03> <0627>
+<04> <0648>
+<05> <062E>
+<06> <200C>
+<07> <06CC>
+<08> <0634>
+<09> <0698>
+<0A> <067E>
+<0B> <06F1>
+<0C> <06F4>
+<0D> <06F0>
+<0E> <06F3>
+<0F> <0661>
+<10> <0664>
+<11> <0660>
+<12> <0663>
+";
+        let mut widths = vec!["500"; 19];
+        widths[0x06] = "0";
+        let widths = widths.join(" ");
+        let content_ops = "BT /F1 12 Tf\n\
+            40 700 Td [<0B>0<0C>0<0D>0<0E>] TJ\n\
+            70 0 Td [<0F>0<10>0<11>0<12>] TJ\n\
+            70 0 Td [<01>0<02>0<03>0<04>0<05>0<06>0<07>0<01>] TJ\n\
+            110 0 Td [<07>0<08>0<02>0<04>0<09>0<0A>] TJ\nET";
+        let pdf_bytes = build_untagged_persian_pdf(tounicode, &widths, 18, content_ops);
+
+        let doc = PdfDocument::from_bytes(pdf_bytes).expect("parse Persian TJ PDF");
+        let extracted = doc.extract_text(0).expect("extract Persian TJ text");
+
+        assert!(
+            extracted.contains("پژوهشی"),
+            "expected logical 'پژوهشی' in {extracted:?}"
+        );
+        assert!(
+            extracted.contains("می\u{200C}خواهم"),
+            "expected intact ZWNJ 'می‌خواهم' in {extracted:?}"
+        );
+        assert!(
+            extracted.contains("۱۴۰۳"),
+            "expected forward Persian digits '۱۴۰۳' in {extracted:?}"
+        );
+        assert!(
+            extracted.contains("١٤٠٣"),
+            "expected forward Arabic-Indic digits '١٤٠٣' in {extracted:?}"
+        );
+        let p_first = extracted.find("پژوهشی").unwrap();
+        let p_second = extracted.find("می\u{200C}خواهم").unwrap();
+        assert!(
+            p_first < p_second,
+            "expected RTL word reading order ('پژوهشی' before 'می‌خواهم'), got {extracted:?}"
+        );
+    }
+}
