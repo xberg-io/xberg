@@ -233,8 +233,10 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
     let models = tempfile::tempdir().unwrap();
     let config = super::plain_config(models.path());
     let native = read(&bytes, &native_config(&config)).await;
-    // Slanted table reconstruction separates adjacent decimal cells in the hidden layer (#6123). ~keep
-    assert_eq!(native.content.split_whitespace().count(), 1209);
+    // The rebuild of a scan's text layer writes a space between its strings (#4803) and between table
+    // entries of neighbouring rows that cover each other (#6187), and no decimal point is added where
+    // the layer draws none. ~keep
+    assert_eq!(native.content.split_whitespace().count(), 1985);
     assert!(native.content.contains("COMMI2\"rEE"));
     let forced = read(&bytes, &forced_config(&config)).await;
     assert!(forced.content.split_whitespace().count() > 2000);

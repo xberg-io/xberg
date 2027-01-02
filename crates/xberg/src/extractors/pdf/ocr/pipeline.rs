@@ -5664,7 +5664,12 @@ impl MixedOcrContext<'_> {
                                         self.low_confidence_pages.contains(&page),
                                         self.dictionary_noise_pages.contains(&page),
                                         self.ocr_confidence_by_page.get(&page).and_then(|confidence| confidence.score),
-                                        native,
+                                        crate::pdf::native::text::scan_layer_text_with_joined_cells(
+                                            self.render_doc.as_ref(),
+                                            page as usize - 1,
+                                        )
+                                        .as_deref()
+                                        .unwrap_or(native),
                                         text,
                                     )
                             }))

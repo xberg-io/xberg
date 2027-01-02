@@ -500,7 +500,7 @@ fn segments_need_space_with(
     }
 
     let (prev_start, prev_end) = prev_seg.upright_advance_extent();
-    let (next_start, _) = next_seg.upright_advance_extent();
+    let (next_start, next_end) = next_seg.upright_advance_extent();
     let advance_gap = next_start - prev_end;
 
     // A fragment that jumps substantially backwards on the advance axis is a
@@ -523,6 +523,15 @@ fn segments_need_space_with(
         return true;
     }
 
+    if numbers_cover_each_other(
+        &prev_seg.text,
+        &next_seg.text,
+        -advance_gap,
+        (prev_end - prev_start).min(next_end - next_start),
+    ) {
+        return true;
+    }
+
     if numeric_ink_separates_runs(prev_seg, prev_word, next_seg, next_word, advance_gap) {
         return true;
     }
@@ -534,6 +543,23 @@ fn segments_need_space_with(
         SEGMENT_GAP_SPACE_RATIO
     };
     advance_gap > next_seg.font_size * gap_ratio
+}
+
+/// Whether two runs are two numbers that stand on top of each other. The text layer of a scan can hold
+/// the cells of neighbouring table rows so close together that they overlap. Two parts of one number
+/// follow each other, so they never share half of the narrower run. A lone digit can be a script on its
+/// base and does not count; with a decimal mark (`3.`) it is the whole part of a cell. ~keep
+pub(crate) fn numbers_cover_each_other(previous: &str, next: &str, overlap: f32, narrower_width: f32) -> bool {
+    let in_number = |c: char| c.is_ascii_digit() || matches!(c, '.' | ',');
+    let is_cell = |text: &str| {
+        text.contains(|c: char| c.is_ascii_digit()) && text.chars().filter(|&c| in_number(c)).nth(1).is_some()
+    };
+    narrower_width > 0.0
+        && overlap >= 0.5 * narrower_width
+        && previous.trim_end().ends_with(in_number)
+        && next.trim_start().starts_with(in_number)
+        && is_cell(previous)
+        && is_cell(next)
 }
 
 /// Native ink can reveal separate numeric labels when padded advances overlap. ~keep
@@ -852,6 +878,24 @@ mod tests {
         let prev = segment("Mongo", 100.0, 30.0, 10.0, 700.0);
         let next = segment("Kit", 129.0, 15.0, 10.0, 700.0);
         assert!(!segments_need_space(&prev, "Mongo", &next, "Kit"));
+    }
+
+    #[test]
+    fn two_numbers_that_cover_each_other_are_two_words() {
+        // The boxes of the NASA page of #6187: two cells of one column on one baseline, 1 pt apart.
+        let upper = segment("64. 848", 330.0, 14.0, 4.0, 59.0);
+        let lower = segment("576", 339.0, 6.0, 4.0, 59.0);
+        assert!(segments_need_space(&upper, "848", &lower, "576"));
+    }
+
+    #[test]
+    fn the_parts_of_one_number_stay_joined() {
+        // A script or a split number overlaps its neighbour by less than half of the narrower run.
+        for (first, rest, x) in [("10", "24", 109.0), ("1024", "5", 119.0), ("3.", "562", 107.0)] {
+            let start = segment(first, 100.0, 5.0 * first.len() as f32, 10.0, 700.0);
+            let end = segment(rest, x, 5.0 * rest.len() as f32, 10.0, 700.0);
+            assert!(!segments_need_space(&start, first, &end, rest), "{first} {rest}");
+        }
     }
 
     #[test]
