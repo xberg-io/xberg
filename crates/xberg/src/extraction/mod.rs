@@ -136,6 +136,8 @@ pub(crate) mod ole;
 pub(crate) mod odf;
 #[cfg(feature = "office")]
 pub mod office_metadata;
+#[cfg(feature = "office")]
+pub(crate) mod onenote;
 
 #[cfg(any(
     feature = "hwpx",
