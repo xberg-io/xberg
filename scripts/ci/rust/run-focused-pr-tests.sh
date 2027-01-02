@@ -759,20 +759,48 @@ pdf-direct-rgb-budget)
 pdf-regression-pages)
   # ~keep The snapshots are written with the default features on, as the test's TEST_COMMAND
   # names, so this suite runs the whole test file rather than run_exact's --no-default-features.
-  # ~keep The count is the tests that build with `pdf` alone; the OCR suite below runs the rest.
-  expected=29
   cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
   cargo "${cargo_args[@]}" -- --list --color never 2>&1 | tee "$log_dir/list.log"
-  if ! grep -Fxq "$expected tests, 0 benchmarks" "$log_dir/list.log"; then
-    printf 'Expected exactly %s collected regression page tests\n' "$expected" >&2
+  LC_ALL=C sed -nE 's/^([[:alnum:]_:]+): test$/\1/p' "$log_dir/list.log" | LC_ALL=C sort >"$log_dir/list.names"
+  expected="$(awk 'END { print NR }' "$log_dir/list.names")"
+  if [[ "$expected" -eq 0 ]] ||
+    [[ "$(grep -Fxc "$expected tests, 0 benchmarks" "$log_dir/list.log")" != 1 ]] ||
+    [[ -n "$(uniq -d "$log_dir/list.names")" ]]; then
+    printf 'Invalid or duplicate regression page test inventory\n' >&2
     exit 1
   fi
-  cargo "${cargo_args[@]}" -- --color never 2>&1 | tee "$log_dir/run.log"
-  if ! grep -Fq "test result: ok. $expected passed; 0 failed; 0 ignored;" "$log_dir/run.log"; then
-    printf 'Expected exactly %s executed regression page tests\n' "$expected" >&2
+  for required in regression_pages_match_their_markdown_snapshots \
+    tax_band_values_appear_only_in_the_table_on_the_six_irs_pages \
+    input_checks::write_mode_refuses_a_missing_page_before_writing; do
+    if ! grep -Fxq "$required" "$log_dir/list.names"; then
+      printf 'Required regression page test not collected: %s\n' "$required" >&2
+      exit 1
+    fi
+  done
+
+  status=0
+  cargo "${cargo_args[@]}" -- --color never 2>&1 | tee "$log_dir/run.log" || status=$?
+  LC_ALL=C sed -nE 's/^test ([[:alnum:]_:]+)( - should panic)? \.\.\. (ok|FAILED)$/\1/p' "$log_dir/run.log" |
+    LC_ALL=C sort >"$log_dir/run.names"
+  failed="$(awk '/^test [[:alnum:]_:]+( - should panic)? \.\.\. FAILED$/ { ++failed } END { print failed+0 }' "$log_dir/run.log")"
+  passed=$((expected - failed))
+  result=ok
+  if [[ "$failed" -ne 0 ]]; then
+    result=FAILED
+  fi
+  if ! cmp -s "$log_dir/list.names" "$log_dir/run.names" ||
+    [[ "$(grep -Fxc "running $expected tests" "$log_dir/run.log")" != 1 ]] ||
+    [[ "$(grep -Fc "test result: $result. $passed passed; $failed failed; 0 ignored;" "$log_dir/run.log")" != 1 ]]; then
+    printf 'Regression page execution did not match the collected test inventory\n' >&2
     exit 1
   fi
-  passed=$((passed + expected))
+  printf 'Regression page inventory: %s collected, %s passed, %s failed\n' "$expected" "$passed" "$failed"
+  if [[ "$status" -ne 0 ]]; then
+    exit "$status"
+  fi
+  if [[ "$failed" -ne 0 ]]; then
+    exit 1
+  fi
   ;;
 pdf-regression-pages-ocr)
   # ~keep The OCR and table-layout read of the same pages. It needs the OCR features, so it is its
