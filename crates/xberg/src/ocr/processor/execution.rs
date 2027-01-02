@@ -1156,6 +1156,26 @@ pub(super) fn perform_ocr_source(
     #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
     drop(leader_raster);
 
+    if std::env::var_os("XBERG_PROOF_6274_INTERNAL").is_some() {
+        use std::io::Write as _;
+        let mut output = std::io::stderr().lock();
+        let _ = writeln!(
+            output,
+            "proof6274-internal engine_output enabled={} vertical={vertical_read} count={}",
+            config.enable_table_detection,
+            detected.tables.len()
+        );
+        for (index, table) in detected.tables.iter().enumerate().take(8) {
+            let rows = table.cells.len();
+            let cols = table.cells.iter().map(Vec::len).max().unwrap_or(0);
+            let _ = writeln!(
+                output,
+                "proof6274-internal engine_table page={} index={index} rows={rows} cols={cols} positioned={}",
+                table.page_number,
+                table.bounding_box.is_some()
+            );
+        }
+    }
     page.tables = detected.tables;
     word_count = request
         .restore_rejected_regions(
@@ -1828,6 +1848,18 @@ impl OcrRequest<'_> {
         } else {
             table_regions(&words)
         };
+        let proof6274 = std::env::var_os("XBERG_PROOF_6274_INTERNAL").is_some();
+        if proof6274 {
+            use std::io::Write as _;
+            let (width, height) = detection.dimensions;
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "proof6274-internal engine page={} raster={width}x{height} words={} regions={} turned={turned} page_down={page_down}",
+                config.page_number,
+                words.words.len(),
+                regions.len()
+            );
+        }
         let single_region = regions.len() == 1;
         // The tables of a turned read are not built from the words of this read at their places. ~keep
         detected.text_not_of_region = oriented.is_some();
@@ -1845,6 +1877,20 @@ impl OcrRequest<'_> {
                 &words.read_boxes,
                 stopped,
             );
+            if proof6274 && region_index < 8 {
+                use std::io::Write as _;
+                let (rows, cols) = outcome.table.as_ref().map_or((0, 0), |table| {
+                    (table.cells.len(), table.cells.iter().map(Vec::len).max().unwrap_or(0))
+                });
+                let _ = writeln!(
+                    std::io::stderr().lock(),
+                    "proof6274-internal region page={} index={region_index} accepted={} rows={rows} cols={cols} rejected={} stopped={}",
+                    config.page_number,
+                    outcome.table.is_some(),
+                    outcome.rejected_boxes.is_some(),
+                    outcome.stopped_during_recovery
+                );
+            }
             detected.fully_claimed |= outcome.claims_page;
             if let Some(read_boxes) = outcome.rejected_boxes {
                 detected.rejected_regions.push(read_boxes);

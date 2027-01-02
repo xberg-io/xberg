@@ -93,6 +93,36 @@ impl OcrReadReceipt {
     }
 }
 
+// Scratch #6274 observer. Tables remain in their current frame and ownership.
+pub(crate) fn proof6274_tables<'a>(
+    phase: &str,
+    page: u32,
+    tables: impl ExactSizeIterator<Item = &'a crate::types::Table>,
+) {
+    if std::env::var_os("XBERG_PROOF_6274_INTERNAL").is_none() {
+        return;
+    }
+    use std::io::Write as _;
+    let mut output = std::io::stderr().lock();
+    let _ = writeln!(output, "proof6274-internal tables phase={phase} page={page} count={}", tables.len());
+    for (index, table) in tables.enumerate().take(8) {
+        let rows = table.cells.len();
+        let cols = table.cells.iter().map(Vec::len).max().unwrap_or(0);
+        let positioned = table.bounding_box.is_some_and(|bbox| {
+            [bbox.x0, bbox.y0, bbox.x1, bbox.y1].into_iter().all(f64::is_finite)
+                && bbox.x0 < bbox.x1
+                && bbox.y0 < bbox.y1
+        });
+        let (words, complete) = table.ocr_read.0.as_ref().map_or((0, false), |read| {
+            (read.cell_words.len(), read.cell_words_complete)
+        });
+        let _ = writeln!(
+            output,
+            "proof6274-internal table phase={phase} page={page} index={index} rows={rows} cols={cols} positioned={positioned} words={words} complete={complete}"
+        );
+    }
+}
+
 /// The selected read's raster for routes that require integer dimensions from legacy backends.
 pub(crate) fn selected_processed_size(read: &ExtractedDocument) -> Option<(u32, u32)> {
     match read.ocr_read_receipt {

@@ -372,6 +372,24 @@ impl PageOcrContext<'_> {
             reads.band_redrawn_rows.insert(document_page_number, rows);
         }
         let page_read_frame = page_read_dimensions(&ocr_result);
+        if std::env::var_os("XBERG_PROOF_6274_INTERNAL").is_some() {
+            use std::io::Write as _;
+            let (processed_width, processed_height) = page_read_frame.unwrap_or_default();
+            let receipt = ocr_result.ocr_read_receipt;
+            let rotation = receipt.map(|receipt| receipt.backend_rotation);
+            let psm = receipt.and_then(|receipt| receipt.psm).unwrap_or(-1);
+            let (render_width, render_height) = (encoded_batch[offset].2, encoded_batch[offset].3);
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "proof6274-internal selected page={document_page_number} render={render_width}x{render_height} processed={processed_width}x{processed_height} typed={} rotation={rotation:?} psm={psm} raster_owned={tables_in_render}",
+                receipt.is_some()
+            );
+            crate::ocr_receipt::proof6274_tables(
+                "selected",
+                document_page_number,
+                ocr_result.tables.iter().map(std::sync::Arc::as_ref),
+            );
+        }
         if let Some(document) = structured_page_snapshot::from_selected_read(
             &mut ocr_result,
             structured_page_snapshot::SnapshotFrame {

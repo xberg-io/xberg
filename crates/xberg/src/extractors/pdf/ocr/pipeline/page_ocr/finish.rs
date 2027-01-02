@@ -191,6 +191,7 @@ impl<'ctx> PageOcrContext<'ctx> {
             page_texts: &page_texts,
         });
 
+        crate::ocr_receipt::proof6274_tables("pipeline_output", 0, collected_tables.iter());
         config.runtime.record_render_warnings(render_warnings);
 
         Ok((

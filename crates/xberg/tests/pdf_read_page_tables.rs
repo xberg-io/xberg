@@ -459,8 +459,18 @@ fn proof6274_public_route(route: &str, document: &ExtractedDocument) {
 fn assert_two_ruled_tables_are_printed(ocr_mode: OcrMode) {
     let pdf = two_ruled_tables();
 
+    let proof6274_mark_route = |event: &str, route: &str| {
+        if std::env::var_os("XBERG_PROOF_6274_INTERNAL").is_some() {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr().lock(), "proof6274-internal boundary event={event} route={route}");
+        }
+    };
+    proof6274_mark_route("begin", "plain");
     let elements = extract(&pdf, ocr_mode.clone(), OutputFormat::Plain, ResultFormat::ElementBased);
+    proof6274_mark_route("end", "plain");
+    proof6274_mark_route("begin", "markdown");
     let markdown = extract(&pdf, ocr_mode, OutputFormat::Markdown, ResultFormat::Unified);
+    proof6274_mark_route("end", "markdown");
 
     if std::env::var_os("XBERG_PROOF_6274").is_some() {
         use sha2::{Digest, Sha256};

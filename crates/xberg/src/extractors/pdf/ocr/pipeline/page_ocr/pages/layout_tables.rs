@@ -112,6 +112,34 @@ pub(super) fn place(
     } else {
         RecognizedTableFrame::ImagePixels
     };
+    let proof6274 = std::env::var_os("XBERG_PROOF_6274_INTERNAL").is_some();
+    if proof6274 {
+        use std::io::Write as _;
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "proof6274-internal layout page={} recognized={} rejected={} grids={} twin={}",
+            page.document_page_number,
+            recognized.tables.len(),
+            recognized.unrecognized_table_text.len(),
+            recognized.grids.iter().flatten().count(),
+            page.engine_twin_candidate.is_some()
+        );
+        for (index, table) in recognized.tables.iter().enumerate().take(8) {
+            let rows = table.cells.len();
+            let cols = table.cells.iter().map(Vec::len).max().unwrap_or(0);
+            let grid = recognized.grids.get(index).is_some_and(Option::is_some);
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "proof6274-internal layout_table page={} index={index} rows={rows} cols={cols} grid={grid}",
+                page.document_page_number
+            );
+        }
+        crate::ocr_receipt::proof6274_tables(
+            "before_place",
+            page.document_page_number,
+            tables[page.first_page_table..].iter(),
+        );
+    }
     let tables_before_recognition = tables.len();
     append_recognized_tables(
         recognized,
@@ -124,7 +152,38 @@ pub(super) fn place(
     );
     // A table that leaves below must not hide a table that recognition added.
     let recognition_added_no_table = tables.len() == tables_before_recognition;
+    if proof6274 {
+        crate::ocr_receipt::proof6274_tables(
+            "before_overlap",
+            page.document_page_number,
+            tables[page.first_page_table..].iter(),
+        );
+    }
     drop_tables_of_an_unturned_read(read.ocr_read_receipt, tables, grids, page.first_page_table);
+    if proof6274 {
+        use std::io::Write as _;
+        crate::ocr_receipt::proof6274_tables(
+            "after_overlap",
+            page.document_page_number,
+            tables[page.first_page_table..].iter(),
+        );
+        let mut output = std::io::stderr().lock();
+        for (index, sidecar) in grids
+            .iter()
+            .filter(|sidecar| sidecar.table.page_number == page.document_page_number)
+            .enumerate()
+            .take(8)
+        {
+            let _ = writeln!(
+                output,
+                "proof6274-internal sidecar page={} index={index} rows={} cols={} positioned={}",
+                page.document_page_number,
+                sidecar.grid.rows,
+                sidecar.grid.cols,
+                sidecar.grid.cells.iter().filter(|cell| cell.bbox.is_some()).count()
+            );
+        }
+    }
     recognition_added_no_table
 }
 
@@ -140,6 +199,23 @@ pub(super) async fn recognize(
     let (_, _, ocr_render_width, ocr_render_height) = input.encoded;
     let render_ocr_elements =
         transform_ocr_elements_to_render_space(elements, ocr_result, *ocr_render_width, *ocr_render_height);
+    if std::env::var_os("XBERG_PROOF_6274_INTERNAL").is_some() {
+        use std::io::Write as _;
+        let candidates = render_scaled_detection.as_ref().map_or(0, |det| {
+            det.detections
+                .iter()
+                .filter(|item| item.class_name == crate::layout::LayoutClass::Table)
+                .count()
+        });
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "proof6274-internal layout_input detection={} candidates={candidates} elements={} mapped={} tatr={}",
+            render_scaled_detection.is_some(),
+            elements.len(),
+            render_ocr_elements.is_some(),
+            tatr_model.is_some()
+        );
+    }
     // ~keep A `None` transform means the word boxes cannot be placed in the raster
     // TATR crops from. Running TATR anyway loses every word to the cell-overlap
     // filter and publishes a table holding none of the page's values, so skip the
