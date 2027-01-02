@@ -40,6 +40,7 @@ on:
       - "mise-tasks/nli/**"
       - "tools/benchmark-harness/nli_qualification/**"
       - "scripts/ci/rust/run-focused-pr-tests.sh"
+      - "scripts/ci/rust/test-regression-page-inventory.sh"
       - "scripts/ci/rust/verify-layout-models.sh"
       - "scripts/ci/rust/test-verify-layout-models.sh"
       # The word check reads these, so a change to one of them runs the check on every document. ~keep
@@ -204,6 +205,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
           submodules: ${{ matrix.documents != '' }}
+
+      - name: Check native regression test inventory guards
+        if: matrix.suite == 'pdf-regression-pages'
+        run: bash scripts/ci/rust/test-regression-page-inventory.sh
 
       - name: Fetch the public test documents of the suite
         if: matrix.documents != ''
