@@ -1,59 +1,181 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact proof overlay tree from the signed candidate
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  tesseract-link-modes:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/proof/5413-tesseract-renames' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Require exact candidate and proof overlay
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=463ea10dbab4d212b43663ec3423c562b4f70727
+          candidate_tree=01641e8b85a0fc2b0d1ea91682c1f0aed5e3fe4e
+          [[ "$PROOF" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          test "$(git rev-parse --show-toplevel)" = "$GITHUB_WORKSPACE"
+          test "$(git show -s --format=%P HEAD)" = "$(git rev-parse HEAD^)"
+          product=$(git rev-parse HEAD^)
+          test "$(git rev-parse "$product^{tree}")" = "$candidate_tree"
+          test "$(git show -s --format=%P "$product")" = "$base"
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          printf 'proof5413 guard=passed candidate_tree=%s proof_tree=%s\n' "$candidate_tree" "$PROOF"
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          target: wasm32-unknown-unknown
+          cache-key-prefix: proof-5413-tesseract-renames
+          use-sccache: "true"
+
+      - uses: xberg-io/actions/install-wasi-sdk@v1
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Check feature forwarding without compiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/5413-feature-graphs"
+          mkdir -p "$dir"
+          cargo tree --locked -p xberg -e features -i xberg-tesseract --no-default-features \
+            --features ocr,ocr-tesseract-dynamic > "$dir/dynamic.txt"
+          cargo tree --locked -p xberg -e features -i xberg-tesseract --no-default-features \
+            --features ocr,ocr-tesseract-bundled-eng > "$dir/bundled.txt"
+          cargo tree --locked -p xberg -e features -i xberg-tesseract --no-default-features \
+            --features ocr,ocr-tesseract-dynamic,ocr-tesseract-bundled-eng > "$dir/dual.txt"
+          cargo tree --locked -p xberg -e features > "$dir/default.txt"
+          cargo tree --locked -p xberg -e features --target wasm32-unknown-unknown \
+            --no-default-features --features wasm-target > "$dir/wasm.txt"
+          grep -Fq 'xberg-tesseract feature "system-linking"' "$dir/dynamic.txt"
+          grep -Fq 'xberg-tesseract feature "bundle-tessdata-eng"' "$dir/bundled.txt"
+          grep -Fq 'xberg-tesseract feature "system-linking"' "$dir/dual.txt"
+          grep -Fq 'xberg-tesseract feature "bundle-tessdata-eng"' "$dir/dual.txt"
+          if grep -Fq 'xberg-tesseract' "$dir/default.txt"; then
+            printf 'proof5413 default_graph=unexpected_tesseract\n'
+            exit 1
+          fi
+          grep -Fq 'xberg-tesseract feature "build-tesseract-wasm"' "$dir/wasm.txt"
+          grep -Fq 'xberg-tesseract feature "bundle-tessdata-eng"' "$dir/wasm.txt"
+          printf 'proof5413 features=dynamic,bundled,dual,default,wasm forwarded=passed\n'
+
+      - name: Check default and WASM target configurations
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo check --locked -p xberg --lib
+          cargo check --locked -p xberg --no-default-features --features wasm-target \
+            --target wasm32-unknown-unknown
+          printf 'proof5413 checks=default,wasm passed=2\n'
+
+      - name: Build and execute the real bundled-English recognition test with system linking
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=ocr,ocr-tesseract-dynamic,ocr-tesseract-bundled-eng
+          selector=should_recognize_with_explicit_lstm_and_default_engine_modes
+          dir="$RUNNER_TEMP/5413-tesseract-runtime"
+          mkdir -p "$dir"
+          printf '%s  %s\n' \
+            c26eac5214c6b9c6e99ab3d5d5d4640e97d1a8ab2eaebe8194efbb61327aa9c8 \
+            fixtures/images/test_hello_world.png | sha256sum --check
+          status=0
+          cargo test --locked -p xberg --no-default-features --features "$features" \
+            --test tesseract_engine_mode --no-run --message-format=json \
+            >"$dir/build.jsonl" 2>"$dir/build.err" || status=$?
+          if [[ "$status" != 0 ]]; then
+            printf 'proof5413 build_exit=%s\n' "$status"
+            grep -Eo 'error\[E[0-9]{4}\]|error: could not compile|error: failed to download' "$dir/build.err" |
+              sort -u || true
+            exit "$status"
+          fi
+          grep -Fq 'Using dynamic linking with system-installed Tesseract libraries' "$dir/build.err"
+          binary=$(python3 - "$dir/build.jsonl" <<'PY'
+          import json, sys
+          from pathlib import Path
+          rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+          candidates = [
+              row["executable"] for row in rows
+              if row.get("reason") == "compiler-artifact" and row.get("executable")
+              and row["target"]["name"] == "tesseract_engine_mode"
+              and row["target"]["kind"] == ["test"] and row["profile"]["test"]
+          ]
+          finished = [row["success"] for row in rows if row.get("reason") == "build-finished"]
+          if len(candidates) != 1 or finished != [True]:
+              raise SystemExit("proof5413 build_unqualified=artifact")
+          print(candidates[0])
+          PY
+          )
+          test -x "$binary"
+          ldd "$binary" > "$dir/ldd.txt"
+          python3 - "$dir/ldd.txt" <<'PY'
+          import re, sys
+          from pathlib import Path
+          rows = Path(sys.argv[1]).read_text().splitlines()
+          libs = [line.strip() for line in rows if re.match(r"\s*libtesseract\.so(?:\.|\s)", line)]
+          if len(libs) != 1 or "not found" in libs[0]:
+              raise SystemExit("proof5413 system_link=unqualified")
+          match = re.search(r"=>\s+(/(?:usr/)?lib/[^ ]+)", libs[0])
+          if not match:
+              raise SystemExit("proof5413 system_link=non_system_path")
+          print("proof5413 linked_tesseract=system resolved=1")
+          PY
+          "$binary" --exact "$selector" --list --color never > "$dir/list.txt"
+          python3 - "$dir/list.txt" "$selector" <<'PY'
+          import sys
+          from pathlib import Path
+          rows = [line for line in Path(sys.argv[1]).read_text().splitlines() if line]
+          if rows != [f"{sys.argv[2]}: test", "1 test, 0 benchmarks"]:
+              raise SystemExit("proof5413 listed_case=unqualified")
+          PY
+          status=0
+          "$binary" --exact "$selector" --test-threads=1 --color never > "$dir/run.txt" 2>&1 || status=$?
+          if [[ "$status" -ne 0 ]]; then
+            printf 'proof5413 test_exit=%s selector=%s\n' "$status" "$selector"
+            exit "$status"
+          fi
+          python3 - "$dir/run.txt" "$selector" <<'PY'
+          import sys
+          from pathlib import Path
+          lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          selector = sys.argv[2]
+          if lines.count("running 1 test") != 1:
+              raise SystemExit("proof5413 test_count=unqualified")
+          if lines.count(f"test {selector} ... ok") != 1:
+              raise SystemExit("proof5413 named_test=unqualified")
+          if sum(line.startswith("test result: ok. 1 passed; 0 failed;") for line in lines) != 1:
+              raise SystemExit("proof5413 summary=unqualified")
+          print("proof5413 named_recognition=passed count=1 modes=2")
+          PY
