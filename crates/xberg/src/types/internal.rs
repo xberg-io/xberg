@@ -43,6 +43,9 @@ pub(crate) const STYLE_NAME_ATTRIBUTE: &str = "style_name";
 /// break; plain output and the document structure hold nothing for it.
 pub(crate) const THEMATIC_BREAK_ATTRIBUTE: &str = "xberg:internal:thematic-break";
 /// The state of a list item's task checkbox: `checked` or `unchecked`.
+/// On a block (paragraph, table, picture, code) that the source holds inside a list item after
+/// the item's own text. A renderer that nests blocks by indentation keeps it in the item.
+pub(crate) const LIST_ITEM_BLOCK_ATTRIBUTE: &str = "xberg:internal:list-item-block";
 pub(crate) const TASK_STATE_ATTRIBUTE: &str = "xberg:internal:task-state";
 /// The title of the picture an image element stands for.
 pub(crate) const IMAGE_TITLE_ATTRIBUTE: &str = "xberg:internal:image-title";

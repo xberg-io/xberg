@@ -933,3 +933,182 @@ fn should_keep_the_content_of_a_quote_under_a_heading_inside_the_quote() {
         ]
     );
 }
+
+#[test]
+fn should_keep_the_caption_of_a_table_in_an_html_body() {
+    let eml = "Subject: Stock\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+        <table><caption>Stock in May</caption><tr><th>Name</th></tr><tr><td>Bolt</td></tr></table>\r\n";
+
+    let document = EmailExtractor::new()
+        .extract_sync(eml.as_bytes(), "message/rfc822", &ExtractionConfig::default())
+        .unwrap();
+
+    let content = crate::rendering::render_markdown(&document);
+    let caption = content.find("*Stock in May*");
+    assert!(caption.is_some() && caption < content.find("| Name"), "{content}");
+}
+
+// A body cut off inside a table: the caption is still open at the end of the markup.
+#[test]
+fn should_keep_the_caption_of_a_table_cut_off_at_the_end_of_an_html_body() {
+    let eml = "Subject: Stock\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+        <p>Report</p><table><caption>Stock in May";
+
+    let document = EmailExtractor::new()
+        .extract_sync(eml.as_bytes(), "message/rfc822", &ExtractionConfig::default())
+        .unwrap();
+
+    let content = crate::rendering::render_markdown(&document);
+    assert!(content.contains("*Stock in May*"), "{content}");
+}
+
+// A caption written with significant edge whitespace around its formatted runs: the marks must
+// still slice the formatted words in the text the paragraph finally holds. The caption's own
+// italic covers the whole text and replaces any italic inside it.
+#[test]
+fn should_keep_caption_annotations_aligned_when_the_caption_has_edge_whitespace() {
+    use crate::types::builder::{bold, italic};
+
+    for (caption, marked) in [
+        ("<caption> <b>Stock</b> in May </caption>", "Stock"),
+        ("<caption>\n  <b> Stock </b> in <i> May</i>\n</caption>", "Stock"),
+        ("<caption><i>  Stock </i><b> in</b> May  </caption>", "in"),
+    ] {
+        let result = crate::types::EmailExtractionResult {
+            subject: None,
+            from_email: None,
+            to_emails: vec![],
+            cc_emails: vec![],
+            bcc_emails: vec![],
+            date: None,
+            message_id: None,
+            plain_text: None,
+            html_content: Some(format!("<table>{caption}<tr><td>Bolt</td></tr></table>")),
+            content: String::new(),
+            attachments: vec![],
+            metadata: std::collections::HashMap::new(),
+        };
+
+        let document = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), None).unwrap();
+
+        let element = &document.elements[0];
+        assert_eq!(element.text, "Stock in May", "{caption}");
+        let start = element.text.find(marked).unwrap() as u32;
+        assert_eq!(
+            element.annotations,
+            [bold(start, start + marked.len() as u32), italic(0, 12)],
+            "{caption}"
+        );
+    }
+}
+
+// Text after a table inside an `<li>` of an HTML body is not a second item: caption, table and
+// trailing text stay inside the item that owns them, before the next item.
+#[test]
+fn should_keep_text_after_a_table_in_the_same_list_item_of_an_html_body() {
+    let content = html_body_markdown(
+        "<ol><li>Parts<table><caption>Stock</caption><tr><td>Bolt</td></tr></table>after</li><li>Next</li></ol>",
+    );
+
+    assert!(!content.contains(". after"), "{content}");
+    let places = ["1. Parts", "*Stock*", "| Bolt", "after", "2. Next"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+}
+
+// A list item that opens with its table: the item keeps its own marker around the table and the
+// text after it, and the next item is numbered after it.
+#[test]
+fn should_give_the_text_after_a_leading_table_the_marker_of_its_item_in_an_html_body() {
+    let content = html_body_markdown("<ol><li><table><tr><td>Bolt</td></tr></table>First</li><li>Second</li></ol>");
+
+    let places = ["1. ", "| Bolt", "First", "2. Second"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+    assert!(!content.contains("2. First") && !content.contains("3. "), "{content}");
+}
+
+// A table in a sublist continues the sublist item only: the outer item's later text still
+// starts the item it belongs to.
+#[test]
+fn should_not_let_a_table_in_a_sublist_continue_the_outer_item_in_an_html_body() {
+    let content = html_body_markdown(
+        "<ul><li>Outer<ul><li>Inner<table><tr><td>Bolt</td></tr></table>tail</li></ul>Resumed</li><li>Next</li></ul>",
+    );
+
+    let places = ["Outer", "Inner", "| Bolt", "tail", "Resumed", "Next"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+    assert!(content.contains("- Resumed"), "{content}");
+}
+
+// A caption that opens with a no-break space before linked or italic text: the marks must still
+// slice the formatted words in the text the paragraph finally holds.
+#[test]
+fn should_keep_caption_annotations_aligned_after_a_leading_no_break_space() {
+    use crate::types::builder::{italic, link};
+
+    for caption in [
+        "<caption>&#160;<a href=\"https://example.org\">Stock</a></caption>",
+        "<caption>\u{a0}<a href=\"https://example.org\">Stock</a></caption>",
+    ] {
+        let result = crate::types::EmailExtractionResult {
+            subject: None,
+            from_email: None,
+            to_emails: vec![],
+            cc_emails: vec![],
+            bcc_emails: vec![],
+            date: None,
+            message_id: None,
+            plain_text: None,
+            html_content: Some(format!("<table>{caption}<tr><td>Bolt</td></tr></table>")),
+            content: String::new(),
+            attachments: vec![],
+            metadata: std::collections::HashMap::new(),
+        };
+
+        let document = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), None).unwrap();
+
+        let element = &document.elements[0];
+        assert_eq!(element.text, "Stock", "{caption}");
+        assert_eq!(
+            element.annotations,
+            [link(0, 5, "https://example.org", None), italic(0, 5)],
+            "{caption}"
+        );
+    }
+}
+
+// The same space before italic text in a caption of a table in an item, which the item's own
+// trimming also sees.
+#[test]
+fn should_keep_italic_annotations_aligned_after_a_leading_no_break_space() {
+    use crate::types::builder::italic;
+
+    let result = crate::types::EmailExtractionResult {
+        subject: None,
+        from_email: None,
+        to_emails: vec![],
+        cc_emails: vec![],
+        bcc_emails: vec![],
+        date: None,
+        message_id: None,
+        plain_text: None,
+        html_content: Some("<p>&#160;<i>Stock</i></p>".to_string()),
+        content: String::new(),
+        attachments: vec![],
+        metadata: std::collections::HashMap::new(),
+    };
+
+    let document = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), None).unwrap();
+
+    let element = &document.elements[0];
+    assert_eq!(element.text, "Stock");
+    assert_eq!(element.annotations, [italic(0, 5)]);
+}
+
+fn html_body_markdown(html: &str) -> String {
+    let eml =
+        format!("Subject: Stock\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}\r\n");
+    let document = EmailExtractor::new()
+        .extract_sync(eml.as_bytes(), "message/rfc822", &ExtractionConfig::default())
+        .unwrap();
+    crate::rendering::render_markdown(&document)
+}

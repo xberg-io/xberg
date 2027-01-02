@@ -339,6 +339,34 @@ impl DocumentStructureBuilder {
         }
     }
 
+    /// Move a node, already pushed, under `parent` as its last child.
+    pub(crate) fn reparent(&mut self, child: NodeIndex, parent: NodeIndex) {
+        if let Some(old) = self.doc.nodes[child.0 as usize].parent {
+            self.doc.nodes[old.0 as usize].children.retain(|&c| c != child);
+        }
+        self.doc.add_child(parent, child);
+    }
+
+    /// Move nodes, already pushed, under `parent` as its last children in the order given.
+    /// One pass over each old parent's children, however many nodes move.
+    pub(crate) fn reparent_all(&mut self, children: &[NodeIndex], parent: NodeIndex) {
+        let moved: ahash::AHashSet<NodeIndex> = children.iter().copied().collect();
+        let mut olds: Vec<NodeIndex> = children
+            .iter()
+            .filter_map(|child| self.doc.nodes[child.0 as usize].parent)
+            .collect();
+        olds.sort_unstable_by_key(|old| old.0);
+        olds.dedup();
+        for old in olds {
+            self.doc.nodes[old.0 as usize]
+                .children
+                .retain(|child| !moved.contains(child));
+        }
+        for &child in children {
+            self.doc.add_child(parent, child);
+        }
+    }
+
     /// Push a raw `NodeContent` with full control over content layer and annotations.
     /// Nests under current section unless the content type is a root-level type.
     #[cfg(test)]

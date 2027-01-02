@@ -370,3 +370,14 @@ fn should_resolve_an_upper_case_switch_element() {
     assert!(resolved.contains("RIGHT_DEFAULT"), "got: {resolved}");
     assert!(!resolved.contains("WRONG_CASE"), "got: {resolved}");
 }
+
+// Review of #6094: the tag stripper read `<td>left…</td><td>right</td>` of an unclosed table as
+// `leftright`; a cell that opens with punctuation or follows an opening bracket keeps its tight
+// spacing.
+#[test]
+fn test_strip_html_tags_keeps_a_word_boundary_between_cells() {
+    assert_eq!(strip_html_tags("<tr><td>left</td><td>right</td></tr>"), "left right");
+    assert_eq!(strip_html_tags("<td>left</td><td>, after</td>"), "left, after");
+    assert_eq!(strip_html_tags("<td>(</td><td>x)</td>"), "(x)");
+    assert_eq!(strip_html_tags("<p>a<b>b</b>c</p>"), "abc");
+}

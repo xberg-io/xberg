@@ -6,7 +6,8 @@ use std::cell::RefCell;
 use crate::types::annotations::PdfAnnotation;
 use crate::types::document_structure::AnnotationKind;
 use crate::types::internal::{
-    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement, MarkdownInlineImage,
+    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement, LIST_ITEM_BLOCK_ATTRIBUTE,
+    MarkdownInlineImage,
 };
 use crate::types::render_settings::{
     RenderCodeBlockStyle, RenderHighlightStyle, RenderLinkStyle, RenderSettings, RenderUrlEscapeStyle,
@@ -144,6 +145,10 @@ fn render_djot_inner(
     // after it would continue the item's paragraph lazily, so it gets a blank line first.
     let mut after_list_item = false;
     let mut last_item_depth = 0;
+    // The column where the text of the open list item starts at each list depth: a block the item
+    // holds after its own text is indented to it, or Djot ends the item at that block. One per
+    // depth, so a block after a sublist uses the outer item's column, not the child's.
+    let mut item_columns: Vec<usize> = Vec::new();
     let mut spans: Option<Vec<(usize, Option<u32>)>> = page_of_element.map(|_| Vec::new());
     let admonition_ends = admonition_body_ends(&doc.elements);
     // A fence closes every div opened with no more colons than it has, so an outer one is longer.
@@ -183,6 +188,7 @@ fn render_djot_inner(
                 after_list_item = false;
             }
 
+            let block_start = out.len();
             match elem.kind {
                 ElementKind::ListItem { ordered } => {
                     // A sublist cannot interrupt the item's paragraph. The parent's next
@@ -191,7 +197,12 @@ fn render_djot_inner(
                         push_with_bq(&mut out, "\n", bq_depth);
                     }
                     last_item_depth = state.list_depth();
-                    push_list_item(&mut out, elem, ordered, &mut state, bq_depth, &spelling);
+                    let column = push_list_item(&mut out, elem, ordered, &mut state, bq_depth, &spelling);
+                    item_columns.truncate(state.list_depth().saturating_sub(1));
+                    item_columns.resize(state.list_depth(), 0);
+                    if let Some(last) = item_columns.last_mut() {
+                        *last = column;
+                    }
                 }
                 ElementKind::Table { table_index } => push_table(&mut out, doc, table_index, bq_depth, &spelling),
                 ElementKind::Image { image_index } => {
@@ -219,6 +230,15 @@ fn render_djot_inner(
 
             if matches!(elem.kind, ElementKind::ListItem { .. }) {
                 after_list_item = true;
+            } else if state.list_depth() > 0
+                && elem
+                    .attributes
+                    .as_ref()
+                    .is_some_and(|attributes| attributes.contains_key(LIST_ITEM_BLOCK_ATTRIBUTE))
+            {
+                item_columns.truncate(state.list_depth());
+                let item_column = item_columns.last().copied().unwrap_or(0);
+                indent_written(&mut out, block_start, item_column, bq_depth);
             }
 
             inline_block_end = inline_block_end_after(elem, &out, bq_depth, inline_block_end);
@@ -634,7 +654,7 @@ fn push_list_item(
     state: &mut RenderState,
     bq_depth: usize,
     spelling: &Spelling,
-) {
+) -> usize {
     let settings = spelling.settings;
     let depth = state.list_depth().saturating_sub(1);
     let indent = indent_step(settings.list_indent, 2).repeat(depth);
@@ -654,12 +674,29 @@ fn push_list_item(
         block.push(bullet);
         block.push(' ');
     };
+    let column = block.len();
     if let Some(checked) = elem.task_state() {
         block.push_str(if checked { "[x] " } else { "[ ] " });
     }
     block.push_str(&text);
     block.push('\n');
     push_with_bq(out, &block, bq_depth);
+    column
+}
+
+/// Indent the lines written since `start` by `column`, after any blockquote marker.
+fn indent_written(out: &mut String, start: usize, column: usize, bq_depth: usize) {
+    let prefix_len = "> ".len() * bq_depth;
+    let pad = " ".repeat(column);
+    let written = out.split_off(start);
+    for line in written.split_inclusive('\n') {
+        let (prefix, rest) = line.split_at(prefix_len.min(line.len()));
+        out.push_str(prefix);
+        if !rest.trim().is_empty() {
+            out.push_str(&pad);
+        }
+        out.push_str(rest);
+    }
 }
 
 fn push_table(out: &mut String, doc: &InternalDocument, table_index: u32, bq_depth: usize, spelling: &Spelling) {

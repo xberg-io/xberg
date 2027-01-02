@@ -972,16 +972,154 @@ fn collapse_blank_lines(text: &str) -> String {
     result
 }
 
+/// Tags that end a run of text: a cut or a removed tag next to one cannot fuse two words.
+pub(super) fn is_block_tag(tag: &str) -> bool {
+    let name = tag
+        .trim_start_matches(['<', '/'])
+        .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "p" | "div"
+            | "br"
+            | "li"
+            | "ul"
+            | "ol"
+            | "td"
+            | "th"
+            | "tr"
+            | "table"
+            | "caption"
+            | "section"
+            | "body"
+            | "blockquote"
+            | "pre"
+            | "hr"
+            | "figure"
+            | "figcaption"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+    )
+}
+
+/// Whether two words that meet with no space between them need one: none after an opening
+/// character, none before closing punctuation, none where whitespace is already there.
+pub(super) fn words_fuse(prev: char, next: char) -> bool {
+    !prev.is_whitespace() && !"([{«“‘¿¡".contains(prev) && !next.is_whitespace() && !",.;:!?)]}»”’…%".contains(next)
+}
+
+/// The character a reference at the start of `src` (`&#44;`, `&comma;`) decodes to, with its
+/// length in bytes. A reference is looked for within a short window, so reading one costs no
+/// more than a character; a decoded `<` or `&` is a character like any other, never markup.
+pub(super) fn decode_reference_at(src: &str) -> Option<(char, usize)> {
+    // Longest named reference is well under this; a longer run is not one.
+    const MAX_REFERENCE_BYTES: usize = 32;
+    if !src.starts_with('&') {
+        return None;
+    }
+    let semicolon = src.bytes().take(MAX_REFERENCE_BYTES).position(|b| b == b';')?;
+    let reference = &src[..=semicolon];
+    match html_escape::decode_html_entities(reference) {
+        std::borrow::Cow::Owned(decoded) => decoded.chars().next().map(|c| (c, reference.len())),
+        std::borrow::Cow::Borrowed(_) => None,
+    }
+}
+
+/// The last character of `text` as it will read once references are decoded.
+pub(super) fn last_char_decoded(text: &str) -> Option<char> {
+    let bytes = text.as_bytes();
+    if bytes.last() == Some(&b';') {
+        let window = bytes.len().saturating_sub(33);
+        if let Some(at) = bytes[window..].iter().rposition(|&b| b == b'&')
+            && let Some((decoded, len)) = decode_reference_at(&text[window + at..])
+            && window + at + len == text.len()
+        {
+            return Some(decoded);
+        }
+    }
+    text.chars().next_back()
+}
+
+/// A `<script>` or `<style>` tag at the start of `src`, which starts with `<`: whether it is an
+/// end tag, and its length up to and including `>`. The name is compared first, ASCII case
+/// insensitive and ended by whitespace or `/`, and only a match looks for the `>`; that search
+/// stops at the next `<`, which starts a new tag. So a tag that is not one of these costs a name
+/// and a scan over a long suffix stays linear. `<script/>` is a start tag, `<scripts>` is not one.
+fn hidden_tag_at(src: &str) -> Option<(bool, usize)> {
+    let bytes = src.as_bytes();
+    let closing = bytes.get(1) == Some(&b'/');
+    let name_start = 1 + bytes[1..].iter().take_while(|&&b| b == b'/').count();
+    let name_len = bytes[name_start..]
+        .iter()
+        .position(|&b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | b'<'))
+        .unwrap_or(bytes.len() - name_start);
+    let name = &src[name_start..name_start + name_len];
+    if !(name.eq_ignore_ascii_case("script") || name.eq_ignore_ascii_case("style")) {
+        return None;
+    }
+    let end = bytes[name_start + name_len..]
+        .iter()
+        .position(|&b| matches!(b, b'>' | b'<'))?;
+    let at = name_start + name_len + end;
+    (bytes[at] == b'>').then_some((closing, at + 1))
+}
+
+/// Where the body of a `<script>` or `<style>` start tag ends in `rest` (the source after that
+/// tag): the length up to and including the end tag, or `None` when it never ends. One forward
+/// scan; it is the rule of `strip_html_tags` and of the cut scanners alike, where any such end
+/// tag closes either element.
+pub(super) fn hidden_body_len(rest: &str) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    let mut from = 0;
+    while let Some(at) = bytes[from..].iter().position(|&b| b == b'<') {
+        let start = from + at;
+        match hidden_tag_at(&rest[start..]) {
+            Some((true, len)) => return Some(start + len),
+            Some((false, len)) => from = start + len,
+            None => from = start + 1,
+        }
+    }
+    None
+}
+
+/// The length of the `<script>` or `<style>` element at the start of `src` (which starts with
+/// `<`), start tag and body: the rest of `src` when it never ends. `None` when `src` does not
+/// open one.
+pub(super) fn hidden_extent_at(src: &str) -> Option<usize> {
+    let (false, open) = hidden_tag_at(src)? else {
+        return None;
+    };
+    Some(open + hidden_body_len(&src[open..]).unwrap_or(src.len() - open))
+}
+
 /// Fallback for chapters that are not well-formed XML: strip tags, skip
 /// `<script>`/`<style>` bodies, and decode character references.
 pub(super) fn strip_html_tags(html: &str) -> String {
     let mut text = String::new();
     let mut in_tag = false;
-    let mut in_script_style = false;
+    // Where a script or style element that the scan has skipped over ends.
+    let mut skip_to = 0;
     let mut tag_name = String::new();
+    // Removing `</td><td>` must not glue `left` to `right`, but the gap follows the same
+    // punctuation rule as an equation cut (`words_fuse`), so `, after` gets no space before it.
+    let mut block_break = false;
 
-    for ch in html.chars() {
+    for (at, ch) in html.char_indices() {
+        if at < skip_to {
+            continue;
+        }
         if ch == '<' {
+            if let Some(len) = hidden_extent_at(&html[at..]) {
+                skip_to = at + len;
+                in_tag = false;
+                continue;
+            }
             in_tag = true;
             tag_name.clear();
             continue;
@@ -990,16 +1128,7 @@ pub(super) fn strip_html_tags(html: &str) -> String {
         if ch == '>' {
             in_tag = false;
 
-            let is_closing = tag_name.starts_with('/');
-            let name = tag_name
-                .trim_start_matches('/')
-                .split(|c: char| c.is_ascii_whitespace() || c == '/')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if name == "script" || name == "style" {
-                in_script_style = !is_closing;
-            }
+            block_break |= is_block_tag(&tag_name);
             continue;
         }
 
@@ -1008,8 +1137,15 @@ pub(super) fn strip_html_tags(html: &str) -> String {
             continue;
         }
 
-        if in_script_style {
-            continue;
+        // Spacing is decided on the characters the text will read as, so `&#44;` and `,` agree.
+        if std::mem::take(&mut block_break)
+            && let Some(last) = last_char_decoded(&text)
+            && words_fuse(
+                last,
+                decode_reference_at(&html[at..]).map_or(ch, |(decoded, _)| decoded),
+            )
+        {
+            text.push(' ');
         }
 
         if ch == '\n' || ch == '\r' || ch == '\t' || ch == ' ' {

@@ -4,7 +4,8 @@
 use super::*;
 
 impl HtmlWalker<'_, '_> {
-    pub(super) fn handle_open_tag(&mut self, tag: &str, attrs_str: &str, is_self_closing: bool) {
+    pub(super) fn handle_open_tag(&mut self, tag: &str, attrs_str: &str, is_self_closing: bool, tag_start: usize) {
+        self.end_caption(tag, tag_start);
         self.separate_cell_blocks(tag);
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
@@ -30,6 +31,7 @@ impl HtmlWalker<'_, '_> {
             "ol" => self.handle_open_ol(attrs_str),
             "li" => self.handle_open_li(),
             "table" => self.handle_open_table(),
+            "caption" if !is_self_closing => self.handle_open_caption(),
             "tr" | "thead" | "tbody" | "tfoot" => self.handle_open_row_group(tag),
             "th" | "td" if self.nested_table_depth > 0 => self.handle_open_nested_cell(),
             "th" | "td" => self.handle_open_cell(tag, attrs_str),
@@ -80,7 +82,18 @@ impl HtmlWalker<'_, '_> {
     fn handle_open_checkbox(&mut self, attrs_str: &str) {
         let kind = selection::attribute(attrs_str, "type");
         if kind.is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox")) {
-            self.task = Some(selection::attribute(attrs_str, "checked").is_some());
+            let checked = selection::attribute(attrs_str, "checked").is_some();
+            // A table already wrote the item this checkbox belongs to, and no later flush
+            // writes it again, so the state goes on that item.
+            let written = self
+                .list_stack
+                .last()
+                .filter(|ctx| ctx.continued && self.table.is_none())
+                .and_then(|ctx| ctx.last_item_idx);
+            match written {
+                Some(item) => self.set_task_state(item, checked),
+                None => self.task = Some(checked),
+            }
         }
     }
 
@@ -184,6 +197,7 @@ impl HtmlWalker<'_, '_> {
             node_idx: idx,
             item_open: false,
             last_item_idx: None,
+            continued: false,
         });
     }
 
@@ -200,6 +214,7 @@ impl HtmlWalker<'_, '_> {
             node_idx: idx,
             item_open: false,
             last_item_idx: None,
+            continued: false,
         });
     }
 
@@ -211,6 +226,7 @@ impl HtmlWalker<'_, '_> {
         if let Some(ctx) = self.list_stack.last_mut() {
             ctx.item_open = true;
             ctx.last_item_idx = None;
+            ctx.continued = false;
         }
     }
 
@@ -219,9 +235,76 @@ impl HtmlWalker<'_, '_> {
             self.nested_table_depth += 1;
             table.push_text(" ");
         } else {
+            // The table is written when it closes, so the item it stands in is flushed first or
+            // its text would land after the table.
+            self.flush_list_item();
             self.flush_paragraph();
+            self.write_leading_table_item();
             self.table = Some(TableAccumulator::new());
+            self.table_resume = self.pos;
+            self.late_captions.clear();
         }
+    }
+
+    /// A nested table is text of the cell it stands in, and so is its caption.
+    fn handle_open_caption(&mut self) {
+        if self.nested_table_depth == 0
+            && let Some(ref mut table) = self.table
+        {
+            table.open_caption();
+        }
+    }
+
+    /// Write the caption that `tag` ends. HTML may omit its end tag before a row or a cell; the
+    /// caption then ends where that tag starts, not after it (`tag_start`).
+    fn end_caption(&mut self, tag: &str, tag_start: usize) {
+        if self.nested_table_depth == 0 && matches!(tag, "caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td") {
+            let end = if tag == "caption" { self.pos } else { tag_start };
+            self.write_caption_until(end);
+        }
+    }
+
+    /// Write the open caption, if any, as an italic paragraph before its table, as the HTML
+    /// conversion does.
+    pub(super) fn write_caption(&mut self) {
+        self.write_caption_until(self.pos);
+    }
+
+    fn write_caption_until(&mut self, end: usize) {
+        self.write_caption_text(true, end);
+    }
+
+    /// Write the caption text read so far; `close` ends the caption, otherwise a picture of it
+    /// follows and the rest is written after the picture.
+    pub(super) fn write_caption_text(&mut self, close: bool, end: usize) {
+        let Some((text, mut annotations)) = self.table.as_mut().and_then(|table| table.take_caption(close)) else {
+            return;
+        };
+        annotations.retain(|annotation| !matches!(annotation.kind, AnnotationKind::Italic));
+        annotations.push(builder::italic(0, text.len() as u32));
+        // A caption after a row cannot move the resume offset past that row, which no node
+        // holds. It waits for its table instead: written just before it when the table closes,
+        // and otherwise left to the tail recovery, which reads it between the rows it stood
+        // between (a node would come out ahead of them).
+        if close && self.table.as_ref().is_some_and(TableAccumulator::has_cells) {
+            if !text.is_empty() {
+                self.late_captions.push((text, annotations));
+            }
+            return;
+        }
+        // Past the whole caption, also when its last part is a picture with no text after it.
+        if close {
+            self.table_resume = end;
+        }
+        self.push_caption_paragraph(text, annotations);
+    }
+
+    fn push_caption_paragraph(&mut self, text: String, annotations: Vec<TextAnnotation>) {
+        if text.is_empty() {
+            return;
+        }
+        let caption = self.builder.push_paragraph(&text, annotations, None, None);
+        self.keep_in_open_item(caption);
     }
 
     fn handle_open_row_group(&mut self, tag: &str) {
@@ -425,6 +508,8 @@ impl HtmlWalker<'_, '_> {
         let Some((close_start, close_end)) = self.find_close_tag("math") else {
             return;
         };
+        // Start of the opening tag, for the span recorded when the equation becomes a node.
+        let tag_start = self.src[..self.pos].rfind('<').unwrap_or(self.pos);
         let inner = &self.src[self.pos..self.pos + close_start];
         let raw_xml = if attrs_str.is_empty() {
             format!("<math>{inner}</math>")
@@ -438,7 +523,17 @@ impl HtmlWalker<'_, '_> {
                 self.write_math(&latex, crate::extractors::html::is_display_math(attrs_str));
                 return;
             }
-            self.builder.push_formula(&latex, None);
+            // The caption text before the equation is written first, so the equation keeps
+            // its place in the caption instead of landing before all of it.
+            let in_caption = self.nested_table_depth == 0 && self.table.as_ref().is_some_and(|table| table.in_caption);
+            if in_caption {
+                self.write_caption_text(false, self.pos);
+            }
+            let formula = self.builder.push_formula(&latex, None);
+            self.formula_spans.push(tag_start..self.pos);
+            if in_caption {
+                self.keep_in_open_item(formula);
+            }
         }
     }
 
@@ -539,7 +634,8 @@ impl HtmlWalker<'_, '_> {
         }
     }
 
-    pub(super) fn handle_close_tag(&mut self, tag: &str, _tag_start: usize) {
+    pub(super) fn handle_close_tag(&mut self, tag: &str, tag_start: usize) {
+        self.end_caption(tag, tag_start);
         self.separate_cell_blocks(tag);
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => self.handle_close_heading(tag),
@@ -662,11 +758,21 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_close_table(&mut self) {
+        self.write_caption();
+        for (text, annotations) in std::mem::take(&mut self.late_captions) {
+            self.push_caption_paragraph(text, annotations);
+        }
         if let Some(mut table) = self.table.take() {
             table.close_cell();
             table.close_row();
+            // Cells with no `<tr>` are one row. Only a table with no row of its own takes them:
+            // a stray cell after `</tr>` is not made a row of a table that has them.
+            if table.rows.is_empty() && !table.current_row.is_empty() {
+                table.rows.push(std::mem::take(&mut table.current_row));
+            }
             if !table.rows.is_empty() {
                 let index = self.emit_table_with_spans(&table.rows);
+                self.keep_in_open_item(index);
                 if table.rows.iter().flatten().any(|cell| !cell.annotations.is_empty()) {
                     let marks = table
                         .rows
@@ -676,6 +782,14 @@ impl HtmlWalker<'_, '_> {
                         .collect();
                     self.cell_marks.insert(index.0, marks);
                 }
+            }
+            // Text after the table still belongs to the enclosing item, without a marker of its own.
+            self.in_list_item = self.list_stack.last().is_some_and(|ctx| ctx.item_open);
+            // A first block of the item (`<li><table>…</table>after</li>`) has no node to continue.
+            if self.in_list_item
+                && let Some(ctx) = self.list_stack.last_mut()
+            {
+                ctx.continued |= ctx.last_item_idx.is_some();
             }
         }
     }

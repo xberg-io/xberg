@@ -62,6 +62,15 @@ pub(crate) struct TreeWalk {
     pub base_url: Option<url::Url>,
     /// The paragraphs and list items that hold pictures in their line.
     pub inline_lines: Vec<InlineLine>,
+    /// The walk ended inside a table that was never closed: its rows and the text after them
+    /// were dropped. The offset in the source from which that text starts, past the caption
+    /// (already written as nodes, with its pictures), so a caller with a plain-text fallback
+    /// can recover the tail without repeating anything the structure holds.
+    pub open_table_resume: Option<usize>,
+    /// The source range of each `<math>` element that was written as a formula node, in
+    /// document order. A plain-text recovery of the tail skips these, since a node holds them;
+    /// an equation written into text (a cell) is not here and is still recovered.
+    pub formula_spans: Vec<std::ops::Range<usize>>,
 }
 
 /// The structure and cell formatting of `html`, walked under `options`.
@@ -91,6 +100,8 @@ pub(crate) fn build_document_structure_for_tree(
     let depth_limit = walker.depth_limit;
     let base_url = walker.base_url.take();
     let inline_lines = std::mem::take(&mut walker.inline_lines);
+    let open_table_resume = walker.open_table_resume;
+    let formula_spans = std::mem::take(&mut walker.formula_spans);
     TreeWalk {
         structure: builder.build(),
         cell_marks,
@@ -99,6 +110,8 @@ pub(crate) fn build_document_structure_for_tree(
         depth_limit,
         base_url,
         inline_lines,
+        open_table_resume,
+        formula_spans,
     }
 }
 
@@ -180,6 +193,35 @@ enum InlineKind {
     Highlight,
 }
 
+/// The annotation an inline span makes once it ends at `end`.
+fn inline_annotation(span: &InlineSpan, end: u32) -> TextAnnotation {
+    use crate::types::document_structure::AnnotationKind;
+    let start = span.text_start;
+    match &span.kind {
+        InlineKind::Bold => builder::bold(start, end),
+        InlineKind::Italic => builder::italic(start, end),
+        InlineKind::Code => builder::code(start, end),
+        InlineKind::Underline => builder::underline(start, end),
+        InlineKind::Strikethrough => builder::strikethrough(start, end),
+        InlineKind::Subscript => TextAnnotation {
+            start,
+            end,
+            kind: AnnotationKind::Subscript,
+        },
+        InlineKind::Superscript => TextAnnotation {
+            start,
+            end,
+            kind: AnnotationKind::Superscript,
+        },
+        InlineKind::Highlight => TextAnnotation {
+            start,
+            end,
+            kind: AnnotationKind::Highlight,
+        },
+        InlineKind::Link { href, title } => builder::link(start, end, href, title.as_deref()),
+    }
+}
+
 /// Represents a `<pre><code>` block being accumulated.
 #[derive(Debug)]
 struct PreBlock {
@@ -212,6 +254,8 @@ struct TableAccumulator {
     current_is_header: bool,
     in_row: bool,
     in_cell: bool,
+    /// Whether the open cell is the table's `<caption>`.
+    in_caption: bool,
     in_thead: bool,
 }
 
@@ -228,6 +272,7 @@ impl TableAccumulator {
             current_is_header: false,
             in_row: false,
             in_cell: false,
+            in_caption: false,
             in_thead: false,
         }
     }
@@ -256,14 +301,7 @@ impl TableAccumulator {
 
     fn close_cell(&mut self) {
         if self.in_cell {
-            let mut annotations = std::mem::take(&mut self.annotations);
-            let text = normalize_annotated_whitespace(&self.current_cell, &mut annotations)
-                .replace('\x02', " ")
-                .replace('\x03', "\t");
-            // A renderer refuses the whole table's records over one empty range.
-            annotations.retain(|annotation| annotation.start < annotation.end);
-            self.current_cell.clear();
-            self.inline_stack.clear();
+            let (text, annotations) = self.take_cell_text();
             self.current_row.push(CellMeta {
                 text,
                 annotations,
@@ -276,6 +314,58 @@ impl TableAccumulator {
             self.current_row_span = 1;
             self.current_is_header = false;
         }
+    }
+
+    /// The text of the open cell and its annotations.
+    fn take_cell_text(&mut self) -> (String, Vec<TextAnnotation>) {
+        let mut annotations = std::mem::take(&mut self.annotations);
+        let text = normalize_annotated_whitespace(&self.current_cell, &mut annotations)
+            .replace('\x02', " ")
+            .replace('\x03', "\t");
+        // A renderer refuses the whole table's records over one empty range.
+        annotations.retain(|annotation| annotation.start < annotation.end);
+        self.current_cell.clear();
+        self.inline_stack.clear();
+        (text, annotations)
+    }
+
+    /// Whether a cell has been closed: the rows are written only when the table closes.
+    fn has_cells(&self) -> bool {
+        !self.rows.is_empty() || !self.current_row.is_empty()
+    }
+
+    /// Read the text that follows as the table's caption, unless a cell is open.
+    fn open_caption(&mut self) {
+        if !self.in_cell {
+            self.open_cell(1, 1, false);
+            self.in_caption = true;
+        }
+    }
+
+    /// The text of the open caption and its annotations, if one is open. `close` ends the
+    /// caption; without it the caption goes on after the text taken (a picture in its line).
+    fn take_caption(&mut self, close: bool) -> Option<(String, Vec<TextAnnotation>)> {
+        if !self.in_caption {
+            return None;
+        }
+        if close {
+            self.in_caption = false;
+            self.in_cell = false;
+            return Some(self.take_cell_text());
+        }
+        // A span still open when a picture splits the caption (`<a>Stock <img> in May</a>`)
+        // annotates the text before it, and goes on over the text after it.
+        let open = std::mem::take(&mut self.inline_stack);
+        let end = self.current_cell.len() as u32;
+        for span in open.iter().filter(|span| end > span.text_start) {
+            self.annotations.push(inline_annotation(span, end));
+        }
+        let taken = self.take_cell_text();
+        self.inline_stack = open
+            .into_iter()
+            .map(|span| InlineSpan { text_start: 0, ..span })
+            .collect();
+        Some(taken)
     }
 
     fn push_text(&mut self, text: &str) {
@@ -302,6 +392,10 @@ struct ListContext {
     /// Reset when an `<li>` opens, so it never names a previous sibling's item. A sublist
     /// opening while `item_open` is set is parented under this node (task #728).
     last_item_idx: Option<NodeIndex>,
+    /// A table closed inside the open `<li>` after the item was written. Text that resumes
+    /// after it continues that item, so it is written as a paragraph and not as a second item
+    /// with its own marker. Kept per level: a table in a sublist leaves the outer item alone.
+    continued: bool,
 }
 
 /// Definition list context.
@@ -402,6 +496,18 @@ struct HtmlWalker<'a, 'b> {
     unbalanced_quote: bool,
     /// The bytes read so far to find where hidden elements end.
     hidden_searched: usize,
+    /// Where the text of the open outer table starts that no node holds yet: after its opening
+    /// tag, moved past its caption once that is written.
+    table_resume: usize,
+    /// See [`TreeWalk::open_table_resume`].
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    open_table_resume: Option<usize>,
+    /// Captions read after a row of the open table, written before it when it closes. One that
+    /// is still here at the end stays in the source tail, between its rows.
+    late_captions: Vec<(String, Vec<TextAnnotation>)>,
+    /// See [`TreeWalk::formula_spans`].
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    formula_spans: Vec<std::ops::Range<usize>>,
 }
 
 impl<'a, 'b> HtmlWalker<'a, 'b> {
@@ -455,6 +561,10 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             inline_lines: Vec::new(),
             unbalanced_quote: false,
             hidden_searched: 0,
+            table_resume: 0,
+            open_table_resume: None,
+            late_captions: Vec::new(),
+            formula_spans: Vec::new(),
         }
     }
 
@@ -475,8 +585,14 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
                 self.handle_text();
             }
         }
+        // A caption left open by a truncated page lives in the table accumulator, not in the
+        // paragraph buffer; the walk only ends at the end of the source, so nothing halts it early.
+        self.write_caption();
         self.flush_paragraph();
         self.flush_heading_images();
+        // The table's rows are written when it closes, so an open one lost them and the text
+        // after them.
+        self.open_table_resume = self.table.is_some().then_some(self.table_resume);
     }
 
     fn handle_text(&mut self) {
@@ -600,7 +716,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         if is_closing {
             self.handle_close_tag(tag, tag_start);
         } else {
-            self.handle_open_tag(tag, attrs, is_self_closing);
+            self.handle_open_tag(tag, attrs, is_self_closing, tag_start);
         }
     }
 
@@ -824,29 +940,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         if let Some(i) = idx {
             let span = stack.remove(i);
             if end > span.text_start {
-                let annotation = match span.kind {
-                    InlineKind::Bold => builder::bold(span.text_start, end),
-                    InlineKind::Italic => builder::italic(span.text_start, end),
-                    InlineKind::Code => builder::code(span.text_start, end),
-                    InlineKind::Underline => builder::underline(span.text_start, end),
-                    InlineKind::Strikethrough => builder::strikethrough(span.text_start, end),
-                    InlineKind::Subscript => TextAnnotation {
-                        start: span.text_start,
-                        end,
-                        kind: crate::types::document_structure::AnnotationKind::Subscript,
-                    },
-                    InlineKind::Superscript => TextAnnotation {
-                        start: span.text_start,
-                        end,
-                        kind: crate::types::document_structure::AnnotationKind::Superscript,
-                    },
-                    InlineKind::Highlight => TextAnnotation {
-                        start: span.text_start,
-                        end,
-                        kind: crate::types::document_structure::AnnotationKind::Highlight,
-                    },
-                    InlineKind::Link { .. } => unreachable!("Links handled separately by pop_inline_link"),
-                };
+                let annotation = inline_annotation(&span, end);
                 annotations.push(annotation);
             }
         }
@@ -917,6 +1011,66 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         }
     }
 
+    /// The `ListItem` node of the innermost open `<li>`, once it has been written.
+    fn open_item_node(&self) -> Option<NodeIndex> {
+        self.list_stack
+            .last()
+            .filter(|ctx| ctx.item_open)
+            .and_then(|ctx| ctx.last_item_idx)
+    }
+
+    /// Move a block written inside an open `<li>` under that item, so a consumer that walks
+    /// the tree reads it before the next item and not after the whole list.
+    pub(super) fn keep_in_open_item(&mut self, block: NodeIndex) {
+        if let Some(item) = self.open_item_node() {
+            self.builder.reparent(block, item);
+        }
+    }
+
+    /// [`Self::keep_in_open_item`] for several blocks, in one pass over the children they leave.
+    pub(super) fn keep_all_in_open_item(&mut self, blocks: &[NodeIndex]) {
+        if let Some(item) = self.open_item_node() {
+            self.builder.reparent_all(blocks, item);
+        }
+    }
+
+    /// Write a `ListItem` under `list_idx` and make it the item the open `<li>` has produced.
+    ///
+    /// The checkbox state belongs to the item that is written, so a flush that wrote none (a
+    /// table opening right after the checkbox) leaves it for the item written next.
+    fn write_list_item(&mut self, list_idx: NodeIndex, text: &str, annotations: Vec<TextAnnotation>) -> NodeIndex {
+        let item_idx = self.builder.push_list_item(list_idx, text, annotations, None);
+        if let Some(checked) = self.task.take() {
+            self.set_task_state(item_idx, checked);
+        }
+        if let Some(ctx) = self.list_stack.last_mut() {
+            ctx.last_item_idx = Some(item_idx);
+        }
+        item_idx
+    }
+
+    pub(super) fn set_task_state(&mut self, item: NodeIndex, checked: bool) {
+        let state = if checked { "checked" } else { "unchecked" };
+        let attributes = AHashMap::from_iter([(
+            crate::types::internal::TASK_STATE_ATTRIBUTE.to_string(),
+            state.to_string(),
+        )]);
+        self.builder.set_attributes(item, attributes);
+    }
+
+    /// Write the item whose first block is a table (`<li><table>…</table>after</li>`) with no
+    /// text yet, so the table and the text after it stay inside it and the item keeps its
+    /// marker and checkbox state.
+    pub(super) fn write_leading_table_item(&mut self) {
+        let Some(ctx) = self.list_stack.last() else {
+            return;
+        };
+        if ctx.item_open && ctx.last_item_idx.is_none() {
+            let list_idx = ctx.node_idx;
+            self.write_list_item(list_idx, "", Vec::new());
+        }
+    }
+
     /// Emit the buffered `<li>` text as a `ListItem` and reset the inline state that
     /// belonged to it.
     ///
@@ -931,35 +1085,31 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             return;
         }
         self.in_list_item = false;
+        let continued = self.list_stack.last().is_some_and(|ctx| ctx.continued);
         let mut annotations = std::mem::take(&mut self.annotations);
         let text = normalize_annotated_whitespace(&self.list_item_text, &mut annotations);
-        let task = self.task.take();
         let images = std::mem::take(&mut self.item_images);
         let line = lines::Line::read(text, annotations, images);
+        // A picture alone after a table has no text to hold the link around it, so an empty
+        // paragraph of the item stands for the line. ~keep
+        let picture_only = continued && line.text.is_empty() && !line.images.is_empty();
         let mut element = None;
-        if (!line.text.is_empty() || !line.images.is_empty())
+        if !continued
+            && (!line.text.is_empty() || !line.images.is_empty())
             && let Some(list_idx) = self.list_stack.last().map(|ctx| ctx.node_idx)
         {
-            let item_idx = self
-                .builder
-                .push_list_item(list_idx, &line.text, line.annotations, None);
+            let item_idx = self.write_list_item(list_idx, &line.text, line.annotations);
             element = Some(item_idx);
-            if let Some(checked) = task {
-                let state = if checked { "checked" } else { "unchecked" };
-                let attributes = AHashMap::from_iter([(
-                    crate::types::internal::TASK_STATE_ATTRIBUTE.to_string(),
-                    state.to_string(),
-                )]);
-                self.builder.set_attributes(item_idx, attributes);
-            }
-            if let Some(ctx) = self.list_stack.last_mut() {
-                ctx.last_item_idx = Some(item_idx);
-            }
-        } else if self.inline_images && !line.text.is_empty() {
+        } else if (self.inline_images || continued) && (!line.text.is_empty() || picture_only) {
             // An item outside a list, such as one `data-as` names, keeps its text. ~keep
-            element = Some(self.builder.push_paragraph(&line.text, line.annotations, None, None));
+            let paragraph = self.builder.push_paragraph(&line.text, line.annotations, None, None);
+            self.keep_in_open_item(paragraph);
+            element = Some(paragraph);
         }
-        self.push_line_images(element, line.marked, line.images);
+        let pictures = self.push_line_images(element, line.marked, line.images);
+        if continued {
+            self.keep_all_in_open_item(&pictures);
+        }
         self.list_item_text.clear();
         self.inline_stack.clear();
     }

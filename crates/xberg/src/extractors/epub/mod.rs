@@ -35,8 +35,9 @@ use crate::{
     },
     rendering::common::safe_image_url,
     types::internal::{
-        HARD_LINE_BREAKS_ATTRIBUTE, IMAGE_TITLE_ATTRIBUTE, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
-        MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, TASK_STATE_ATTRIBUTE,
+        HARD_LINE_BREAKS_ATTRIBUTE, IMAGE_TITLE_ATTRIBUTE, LIST_ITEM_BLOCK_ATTRIBUTE,
+        MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage,
+        MarkdownInlineImages, TASK_STATE_ATTRIBUTE,
     },
     types::render_settings::RenderSettings,
 };
@@ -278,6 +279,8 @@ impl EpubExtractor {
                 depth_limit,
                 base_url,
                 inline_lines,
+                open_table_resume,
+                formula_spans,
             } = build_document_structure_for_tree(
                 sanitized,
                 config.security_limits.as_ref().unwrap_or(&default_limits),
@@ -305,22 +308,7 @@ impl EpubExtractor {
                 let chapter_title =
                     extract_title_from_xhtml(sanitized).unwrap_or_else(|| format!("Chapter {}", index + 1));
                 builder.push_heading(1, &chapter_title, None, None);
-
-                let text = extract_text_from_xhtml_budgeted(sanitized, budget);
-                for paragraph in text.split("\n\n") {
-                    let trimmed = paragraph.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    // MathML subtrees are converted to LaTeX and isolated as their
-                    // own `$$...$$` block by `content::render_math_element`; route
-                    // those through `push_formula` instead of `push_paragraph`. ~keep
-                    if let Some(latex) = trimmed.strip_prefix("$$").and_then(|rest| rest.strip_suffix("$$")) {
-                        builder.push_formula(latex, None, None);
-                    } else {
-                        builder.push_paragraph(trimmed, vec![], None, None);
-                    }
-                }
+                push_recovered_text(&mut builder, &extract_text_from_xhtml_budgeted(sanitized, budget));
             } else {
                 let mut first_heading_idx: Option<u32> = None;
                 // `nodes` is flat and a child always follows its parent, so each node's subtree
@@ -352,6 +340,7 @@ impl EpubExtractor {
                         open_containers.pop();
                     }
 
+                    let first_element = builder.element_count();
                     match &node.content {
                         // The blockquote container itself is recorded (issue #127): its
                         // children still follow as ordinary flat entries in `nodes`, so the
@@ -601,6 +590,28 @@ impl EpubExtractor {
                         }
                         _ => {}
                     }
+                    // A block the item holds after its own text stays in the item where blocks
+                    // nest by indentation (Djot).
+                    let holds_block = matches!(
+                        node.content,
+                        NodeContent::Paragraph { .. }
+                            | NodeContent::Table { .. }
+                            | NodeContent::Image { .. }
+                            | NodeContent::Code { .. }
+                            | NodeContent::Formula { .. }
+                    );
+                    if holds_block
+                        && node.parent.is_some_and(|parent| {
+                            matches!(
+                                chapter_structure.nodes[parent.0 as usize].content,
+                                NodeContent::ListItem { .. }
+                            )
+                        })
+                    {
+                        for element in first_element..builder.element_count() {
+                            builder.merge_attribute(element, LIST_ITEM_BLOCK_ATTRIBUTE, "true");
+                        }
+                    }
                 }
 
                 for (_, container) in open_containers.into_iter().rev() {
@@ -609,6 +620,36 @@ impl EpubExtractor {
                 place_line_images(&mut builder, placed_lines, line_images);
 
                 let _ = first_heading_idx;
+
+                // An unclosed table lost its rows and the text after them. The structure holds
+                // everything before them, caption pictures included, so only the text from
+                // there on is read from the source: nothing is written twice. It lands after
+                // the chapter's nodes, outside a list or quote the table stood in.
+                if let Some(resume) = open_table_resume.filter(|_| !excluded)
+                    && let Some(tail) = sanitized.get(resume..)
+                {
+                    // An equation a node already holds is cut out of the tail; one that is not
+                    // a node (a Markdown cell's) is still read from it.
+                    let mut kept = String::with_capacity(tail.len());
+                    let mut from = resume;
+                    let mut prev = None;
+                    let mut scan = None;
+                    let spans = coalesce_spans_from(formula_spans, resume);
+                    for (index, span) in spans.iter().enumerate() {
+                        let segment = &sanitized[from..span.start];
+                        kept.push_str(segment);
+                        prev = advance_prev(prev, segment);
+                        // A gap only where the cut would fuse two words (`Before<math/>after`); the
+                        // original spacing stays where punctuation or a block edge meets the cut.
+                        if cut_fuses_words(prev, sanitized, span.end, &spans[index + 1..], &mut scan) {
+                            kept.push(' ');
+                            prev = Some(' ');
+                        }
+                        from = span.end;
+                    }
+                    kept.push_str(&sanitized[from..]);
+                    push_recovered_text(&mut builder, &extract_text_from_xhtml_budgeted(&kept, budget));
+                }
             }
         }
 
@@ -629,6 +670,146 @@ impl EpubExtractor {
         doc.render_settings.pad_tables = false;
 
         Ok(doc)
+    }
+}
+
+/// What a cut sees on its left: the last visible character kept so far, `None` at the start of
+/// the tail or after a block boundary. Carried forward so each retained segment is read once;
+/// walking back through `kept` from every cut revisits the same run of inline tags when no
+/// visible text sits between two cuts.
+#[cfg(feature = "office")]
+fn advance_prev(mut prev: Option<char>, segment: &str) -> Option<char> {
+    let mut rest = segment;
+    // No `>` left in the segment: no later `<` opens a tag either, so it is not searched again.
+    let mut closed = true;
+    while let Some(c) = rest.chars().next() {
+        if c == '<' {
+            // A script or style body is dropped by the recovery, so it is never the text to the left.
+            if let Some(len) = content::hidden_extent_at(rest) {
+                rest = &rest[len..];
+                continue;
+            }
+            if closed && let Some(close) = rest.find('>') {
+                if content::is_block_tag(&rest[..=close]) {
+                    prev = None;
+                }
+                rest = &rest[close + 1..];
+                continue;
+            }
+            closed = false;
+        }
+        if let Some((decoded, len)) = content::decode_reference_at(rest) {
+            prev = Some(decoded);
+            rest = &rest[len..];
+            continue;
+        }
+        prev = Some(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    prev
+}
+
+/// What a cut sees on its right, read from `at` in the source, inline tags looked through. The
+/// equations still to be cut (`later`, coalesced and sorted) count as absent: the scan jumps over
+/// each one it meets, so the text inside the next removed equation never decides the spacing. The
+/// last scan is kept as `(from, stop, result)`: a later cut that starts inside the stretch it
+/// crossed gets the same answer, so tags-only stretches and the equations between them are
+/// crossed once.
+#[cfg(feature = "office")]
+type NextScan = Option<(usize, usize, Option<char>)>;
+
+#[cfg(feature = "office")]
+fn next_visible(src: &str, at: usize, later: &[std::ops::Range<usize>], scan: &mut NextScan) -> Option<char> {
+    if let Some((from, stop, result)) = *scan
+        && (from..=stop).contains(&at)
+    {
+        return result;
+    }
+    let mut pos = at;
+    let mut cursor = 0;
+    let result = loop {
+        // A span ends strictly after `pos` or is behind it for good; `pos` only moves forward.
+        while later.get(cursor).is_some_and(|span| span.end <= pos) {
+            cursor += 1;
+        }
+        if let Some(span) = later.get(cursor)
+            && span.start <= pos
+        {
+            pos = span.end;
+            continue;
+        }
+        let tail = &src[pos..];
+        let Some(c) = tail.chars().next() else { break None };
+        if c == '<' {
+            // Its body is dropped by the recovery, so what it holds never decides the spacing.
+            if let Some(len) = content::hidden_extent_at(tail) {
+                pos += len;
+                continue;
+            }
+            let Some(close) = tail.find('>') else { break None };
+            if content::is_block_tag(&tail[..=close]) {
+                break None;
+            }
+            pos += close + 1;
+            continue;
+        }
+        break Some(content::decode_reference_at(tail).map_or(c, |(decoded, _)| decoded));
+    };
+    *scan = Some((at, pos, result));
+    result
+}
+
+/// Whether removing an equation between the text kept so far (`prev`, see `advance_prev`) and
+/// the source from `at` would glue a word to the next one. `later` are the equations still to
+/// be cut; they are coalesced, so none starts where another ends.
+#[cfg(feature = "office")]
+fn cut_fuses_words(
+    prev: Option<char>,
+    src: &str,
+    at: usize,
+    later: &[std::ops::Range<usize>],
+    scan: &mut NextScan,
+) -> bool {
+    match (prev, next_visible(src, at, later, scan)) {
+        (Some(p), Some(n)) => content::words_fuse(p, n),
+        _ => false,
+    }
+}
+
+/// The ranges of `spans` that start at or after `from`, in source order, with touching ranges
+/// merged. One pass over the result then visits each cut once: a cut never has to look up its
+/// neighbour, so a chapter of many separate equations costs linear time, not quadratic.
+#[cfg(feature = "office")]
+fn coalesce_spans_from(spans: Vec<std::ops::Range<usize>>, from: usize) -> Vec<std::ops::Range<usize>> {
+    let mut ordered: Vec<_> = spans.into_iter().filter(|span| span.start >= from).collect();
+    // The walker records them in document order already; sorting keeps the merge below correct
+    // if that ever changes, and costs a single linear scan on sorted input.
+    ordered.sort_by_key(|span| span.start);
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ordered.len());
+    for span in ordered {
+        match merged.last_mut() {
+            Some(last) if span.start <= last.end => last.end = last.end.max(span.end),
+            _ => merged.push(span),
+        }
+    }
+    merged
+}
+
+/// Write the plain text of a chapter, or of the tail of one, as paragraphs and formulas.
+#[cfg(feature = "office")]
+fn push_recovered_text(builder: &mut InternalDocumentBuilder, text: &str) {
+    for paragraph in text.split("\n\n") {
+        let trimmed = paragraph.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // MathML subtrees are converted to LaTeX and isolated as their own `$$...$$` block by
+        // `content::render_math_element`; route those through `push_formula`. ~keep
+        if let Some(latex) = trimmed.strip_prefix("$$").and_then(|rest| rest.strip_suffix("$$")) {
+            builder.push_formula(latex, None, None);
+        } else {
+            builder.push_paragraph(trimmed, vec![], None, None);
+        }
     }
 }
 

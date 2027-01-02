@@ -1,5 +1,6 @@
 use super::*;
 
+mod captions;
 /// What `html_options` change in a chapter.
 mod options;
 

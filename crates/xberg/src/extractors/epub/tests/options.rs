@@ -7,7 +7,7 @@ fn with_options(output_format: OutputFormat, options: html_to_markdown_rs::Conve
     }
 }
 
-async fn extract_epub(epub: &[u8], config: &ExtractionConfig) -> InternalDocument {
+pub(super) async fn extract_epub(epub: &[u8], config: &ExtractionConfig) -> InternalDocument {
     EpubExtractor::new()
         .extract_content(epub, "application/epub+zip", config)
         .await
@@ -138,7 +138,7 @@ async fn should_keep_preserved_elements_as_html_in_code_list_items_and_cells() {
     assert!(markdown.contains("| <kbd>C</kbd> |"), "{markdown}");
 }
 
-fn epub_with_label_chapter(body: &str) -> Vec<u8> {
+pub(super) fn epub_with_label_chapter(body: &str) -> Vec<u8> {
     let chapter = format!(r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>{body}</body></html>"#);
     epub_with_members(
         r#"<item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/><item id="p1" href="label.png" media-type="image/png"/>"#,
