@@ -102,6 +102,7 @@ jpeg-decoder = { version = "0.3.2", default-features = false }                  
 md-5 = "0.11"
 memchr = "2"
 nom = "8.0"
+pdfc-png = "0.2.0"
 phf = { version = "0.14", features = ["macros"] }
 qcms = "0.3"
 quick-xml = "0.43"

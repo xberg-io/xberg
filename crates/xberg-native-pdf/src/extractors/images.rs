@@ -501,20 +501,15 @@ impl PdfImage {
     /// Save the image as PNG format.
     pub fn save_as_png(&self, path: impl AsRef<Path>) -> Result<()> {
         if self.paints_through_tints() {
-            return self
-                .to_dynamic_image()?
-                .save_with_format(path, image::ImageFormat::Png)
-                .map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)));
+            let png = encode_dynamic_image_png_adaptive(&self.to_dynamic_image()?)?;
+            return write_png_file(path, &png);
         }
         match &self.data {
             ImageData::Jpeg(jpeg_data) => {
                 if self.color_space.components() == 4 {
                     let transform = self.build_icc_transform();
                     let rgb = decode_cmyk_jpeg_to_rgb_with_profile(jpeg_data, transform.as_deref())?;
-                    let buf = image::ImageBuffer::<image::Rgb<u8>, _>::from_raw(self.width, self.height, rgb)
-                        .ok_or_else(|| Error::Image("Invalid CMYK image dimensions".to_string()))?;
-                    buf.save_with_format(path, image::ImageFormat::Png)
-                        .map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)))
+                    save_raster_as_png(&rgb, self.width, self.height, pdfc_png::ColorType::Rgb, "CMYK", path)
                 } else {
                     save_jpeg_as_png(jpeg_data, path)
                 }
@@ -570,19 +565,6 @@ impl PdfImage {
 
     /// Convert image to PNG bytes in memory.
     pub fn to_png_bytes(&self) -> Result<Vec<u8>> {
-        use image::ImageEncoder;
-        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-        use std::io::Cursor;
-
-        let mut buffer = Cursor::new(Vec::new());
-        // Adaptive per-scanline filtering (Sub/Up/Avg/Paeth) is where PNG's
-        // deflate win actually comes from: with `NoFilter` deflate cannot
-        // exploit a smooth gradient and the stream stays near-raw — a 256x256
-        // ramp encodes *larger* than its uncompressed samples. Purely a
-        // container-size choice; PNG is lossless, so the decoded pixels are
-        // byte-identical either way. ~keep
-        let encoder = PngEncoder::new_with_quality(&mut buffer, CompressionType::Default, FilterType::Adaptive);
-
         let (pixels, color_type) = match &self.data {
             ImageData::Raw { pixels, format } => {
                 let expected_gray = (self.width * self.height) as usize;
@@ -602,12 +584,9 @@ impl PdfImage {
                         | ColorSpace::DeviceN
                 );
                 if !tinted && *format == PixelFormat::Grayscale && gray_like && pixels.len() == expected_gray {
-                    // image 0.25 changed `write_image` to take
-                    // `ExtendedColorType` — `ColorType::*` now converts
-                    // through `Into`. API-only change, same semantics. ~keep
-                    (Cow::Borrowed(pixels.as_slice()), image::ColorType::L8)
+                    (Cow::Borrowed(pixels.as_slice()), pdfc_png::ColorType::Gray)
                 } else if !tinted && *format == PixelFormat::RGB && pixels.len() == expected_rgb {
-                    (Cow::Borrowed(pixels.as_slice()), image::ColorType::Rgb8)
+                    (Cow::Borrowed(pixels.as_slice()), pdfc_png::ColorType::Rgb)
                 } else {
                     let dynamic_image = self.to_dynamic_image()?;
                     let (bytes, color_type) = self.dynamic_png_payload(dynamic_image)?;
@@ -620,26 +599,23 @@ impl PdfImage {
                 (Cow::Owned(bytes), color_type)
             }
         };
-        encoder
-            .write_image(&pixels, self.width, self.height, color_type.into())
-            .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
-
-        Ok(buffer.into_inner())
+        encode_png_adaptive(&pixels, self.width, self.height, color_type)
+            .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))
     }
 
     /// The bytes and colour type an already-decoded image encodes to. Keeps an L8 or Rgb8 raster in
     /// its own format instead of widening a gray raster to RGB first. Rejects a buffer whose length
-    /// does not match the image dimensions instead of handing the encoder a mismatched buffer,
-    /// which it asserts on (panicking through the FFI boundary where callers cannot catch it).
-    fn dynamic_png_payload(&self, dynamic_image: image::DynamicImage) -> Result<(Vec<u8>, image::ColorType)> {
+    /// does not match the image dimensions with a descriptive `Error::Encode` before the encoder
+    /// sees it.
+    fn dynamic_png_payload(&self, dynamic_image: image::DynamicImage) -> Result<(Vec<u8>, pdfc_png::ColorType)> {
         let expected_gray = (self.width * self.height) as usize;
         let expected_rgb = expected_gray * 3;
         let (bytes, color_type, expected, kind) = match dynamic_image {
-            image::DynamicImage::ImageLuma8(gray) => (gray.into_raw(), image::ColorType::L8, expected_gray, "L8"),
-            image::DynamicImage::ImageRgb8(rgb) => (rgb.into_raw(), image::ColorType::Rgb8, expected_rgb, "RGB"),
+            image::DynamicImage::ImageLuma8(gray) => (gray.into_raw(), pdfc_png::ColorType::Gray, expected_gray, "L8"),
+            image::DynamicImage::ImageRgb8(rgb) => (rgb.into_raw(), pdfc_png::ColorType::Rgb, expected_rgb, "RGB"),
             other => (
                 other.into_rgb8().into_raw(),
-                image::ColorType::Rgb8,
+                pdfc_png::ColorType::Rgb,
                 expected_rgb,
                 "RGB",
             ),
@@ -3441,8 +3417,106 @@ fn save_jpeg_as_png(jpeg_data: &[u8], path: impl AsRef<Path>) -> Result<()> {
     use image::ImageFormat;
     let img = image::load_from_memory_with_format(jpeg_data, ImageFormat::Jpeg)
         .map_err(|e| Error::Image(format!("Failed to decode JPEG: {}", e)))?;
-    img.save_with_format(path, ImageFormat::Png)
+    let png = encode_dynamic_image_png_adaptive(&img)?;
+    write_png_file(path, &png)
+}
+
+/// zlib level of every exported PNG ([`PdfImage::to_png_bytes`], [`PdfImage::save_as_png`]):
+/// level 6 paired with adaptive per-row filters, the balanced point `image`'s
+/// `CompressionType::Default` + `FilterType::Adaptive` stood for before `pdfc-png`.
+///
+/// Adaptive per-scanline filtering (Sub/Up/Avg/Paeth) is where PNG's
+/// deflate win actually comes from: with `NoFilter` deflate cannot
+/// exploit a smooth gradient and the stream stays near-raw — a 256x256
+/// ramp encodes *larger* than its uncompressed samples. Purely a
+/// container-size choice; PNG is lossless, so the decoded pixels are
+/// byte-identical either way. ~keep
+const PNG_EXPORT_ZLIB_LEVEL: u8 = 6;
+
+/// Encodes an 8-bit raster as an exported PNG. `pdfc_png::encode` checks the dimensions and the
+/// exact buffer length before allocating, so a mismatched buffer is an `Err`, never a panic.
+fn encode_png_adaptive(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    color_type: pdfc_png::ColorType,
+) -> std::result::Result<Vec<u8>, pdfc_png::EncodeError> {
+    encode_png_adaptive_with_depth(pixels, width, height, color_type, pdfc_png::BitDepth::Eight)
+}
+
+/// [`encode_png_adaptive`] for `bit_depth` samples (16-bit samples big-endian, as PNG stores them).
+fn encode_png_adaptive_with_depth(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    color_type: pdfc_png::ColorType,
+    bit_depth: pdfc_png::BitDepth,
+) -> std::result::Result<Vec<u8>, pdfc_png::EncodeError> {
+    let options = pdfc_png::EncodeOptions {
+        bit_depth,
+        filter: pdfc_png::FilterStrategy::Adaptive,
+        level: PNG_EXPORT_ZLIB_LEVEL,
+        ..pdfc_png::EncodeOptions::new(color_type)
+    };
+    pdfc_png::encode(pixels, width, height, &options)
+}
+
+/// Encodes a decoded image in its own layout: 8-bit Luma/LumaA/RGB/RGBA rasters are borrowed
+/// as-is, 16-bit ones keep their depth (re-laid big-endian), and float images — which PNG cannot
+/// store — are reduced to RGB8 or RGBA8.
+fn encode_dynamic_image_png_adaptive(image: &image::DynamicImage) -> Result<Vec<u8>> {
+    use image::DynamicImage;
+    use pdfc_png::{BitDepth, ColorType};
+
+    fn big_endian(samples: &[u16]) -> Cow<'static, [u8]> {
+        Cow::Owned(samples.iter().flat_map(|sample| sample.to_be_bytes()).collect())
+    }
+
+    let (pixels, color_type, bit_depth): (Cow<'_, [u8]>, _, _) = match image {
+        DynamicImage::ImageLuma8(buf) => (Cow::Borrowed(buf.as_raw()), ColorType::Gray, BitDepth::Eight),
+        DynamicImage::ImageLumaA8(buf) => (Cow::Borrowed(buf.as_raw()), ColorType::GrayAlpha, BitDepth::Eight),
+        DynamicImage::ImageRgb8(buf) => (Cow::Borrowed(buf.as_raw()), ColorType::Rgb, BitDepth::Eight),
+        DynamicImage::ImageRgba8(buf) => (Cow::Borrowed(buf.as_raw()), ColorType::Rgba, BitDepth::Eight),
+        DynamicImage::ImageLuma16(buf) => (big_endian(buf.as_raw()), ColorType::Gray, BitDepth::Sixteen),
+        DynamicImage::ImageLumaA16(buf) => (big_endian(buf.as_raw()), ColorType::GrayAlpha, BitDepth::Sixteen),
+        DynamicImage::ImageRgb16(buf) => (big_endian(buf.as_raw()), ColorType::Rgb, BitDepth::Sixteen),
+        DynamicImage::ImageRgba16(buf) => (big_endian(buf.as_raw()), ColorType::Rgba, BitDepth::Sixteen),
+        other if other.color().has_alpha() => (
+            Cow::Owned(other.to_rgba8().into_raw()),
+            ColorType::Rgba,
+            BitDepth::Eight,
+        ),
+        other => (Cow::Owned(other.to_rgb8().into_raw()), ColorType::Rgb, BitDepth::Eight),
+    };
+    encode_png_adaptive_with_depth(&pixels, image.width(), image.height(), color_type, bit_depth)
         .map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)))
+}
+
+/// Saves the leading `width * height` pixels of `pixels` as an exported PNG, borrowing them rather
+/// than copying. Keeps the `ImageBuffer::from_raw` contract the `image` save path had: a buffer
+/// too short for the raster is an "Invalid {kind} image dimensions" error and bytes past the raster
+/// are ignored. ~keep
+fn save_raster_as_png(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    color_type: pdfc_png::ColorType,
+    kind: &str,
+    path: impl AsRef<Path>,
+) -> Result<()> {
+    let raster = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixel_count| pixel_count.checked_mul(usize::from(color_type.channels())))
+        .and_then(|raster_bytes| pixels.get(..raster_bytes))
+        .ok_or_else(|| Error::Image(format!("Invalid {kind} image dimensions")))?;
+    let png = encode_png_adaptive(raster, width, height, color_type)
+        .map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)))?;
+    write_png_file(path, &png)
+}
+
+/// Writes an encoded PNG, reporting a failed write as the `image` save path did.
+fn write_png_file(path: impl AsRef<Path>, png: &[u8]) -> Result<()> {
+    std::fs::write(path, png).map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)))
 }
 
 /// Decide whether a given ICC transform should actually be applied to a
@@ -3477,7 +3551,7 @@ fn save_raw_as_png(
     transform: Option<&crate::color::Transform>,
     path: impl AsRef<Path>,
 ) -> Result<()> {
-    use image::{ImageBuffer, ImageFormat, Luma, Rgb};
+    use pdfc_png::ColorType;
 
     match format {
         PixelFormat::RGB => {
@@ -3488,33 +3562,21 @@ fn save_raw_as_png(
                 Some(t) => Cow::Owned(t.convert_rgb_buffer(pixels)),
                 None => Cow::Borrowed(pixels),
             };
-            let img = ImageBuffer::<Rgb<u8>, _>::from_raw(width, height, rgb)
-                .ok_or_else(|| Error::Image("Invalid RGB image dimensions".to_string()))?;
-            img.save_with_format(path, ImageFormat::Png)
-                .map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)))
+            save_raster_as_png(&rgb, width, height, ColorType::Rgb, "RGB", path)
         }
         PixelFormat::Grayscale => {
             // A Gray ICC profile promotes to sRGB RGB; without one the
             // single channel is written as an L8 PNG. ~keep
             if let Some(t) = icc_matches_format(transform, format) {
                 let rgb = t.convert_gray_buffer(pixels);
-                let img = ImageBuffer::<Rgb<u8>, _>::from_raw(width, height, rgb)
-                    .ok_or_else(|| Error::Image("Invalid grayscale image dimensions".to_string()))?;
-                img.save_with_format(path, ImageFormat::Png)
-                    .map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)))
+                save_raster_as_png(&rgb, width, height, ColorType::Rgb, "grayscale", path)
             } else {
-                let img = ImageBuffer::<Luma<u8>, _>::from_raw(width, height, pixels)
-                    .ok_or_else(|| Error::Image("Invalid grayscale image dimensions".to_string()))?;
-                img.save_with_format(path, ImageFormat::Png)
-                    .map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)))
+                save_raster_as_png(pixels, width, height, ColorType::Gray, "grayscale", path)
             }
         }
         PixelFormat::CMYK => {
             let rgb = cmyk_to_rgb_with_transform(pixels, icc_matches_format(transform, format));
-            let img = ImageBuffer::<Rgb<u8>, _>::from_raw(width, height, rgb)
-                .ok_or_else(|| Error::Image("Invalid CMYK image dimensions".to_string()))?;
-            img.save_with_format(path, ImageFormat::Png)
-                .map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)))
+            save_raster_as_png(&rgb, width, height, ColorType::Rgb, "CMYK", path)
         }
     }
 }

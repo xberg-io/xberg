@@ -6410,6 +6410,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdfc-flate"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85aaf341dc70c1c061c26e48aadada24550d5c9d1a92637854f7e095b7392081"
+
+[[package]]
+name = "pdfc-png"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bac13e3e1409fdb83760c4bd5ef192c4daf707a5744ae851a1fb4ec6de294c4f"
+dependencies = [
+ "pdfc-flate",
+]
+
+[[package]]
 name = "pdfium-render"
 version = "0.9.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11554,6 +11569,7 @@ dependencies = [
  "md-5 0.11.0",
  "memchr",
  "nom 8.0.0",
+ "pdfc-png",
  "phf",
  "qcms",
  "quick-xml 0.43.0",
