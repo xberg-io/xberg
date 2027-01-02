@@ -310,6 +310,7 @@ pub struct PageRenderer {
     source_image_budget: Option<image_budget::ImageBudget>,
     /// Retry a measured source-image refusal at a lower admitted page DPI when the caller can resize.
     pub(super) retry_source_image_budget: bool,
+    pub(super) retried_source_image_budget: bool,
     masked_widened_bytes: u64,
     pub(super) masked_fallback_draws: u32,
     pub(super) reported_source_budget_exceeded: bool,
@@ -792,6 +793,7 @@ impl PageRenderer {
         let _warnings = doc.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_num);
         self.smask_cache_refused = false;
+        self.retried_source_image_budget = false;
         let limited = self.take_work_left(page_num, doc);
         // The diagnostics of a render that the work limit ends go with its raster. ~keep
         let ((result, diagnostics), attempt) = crate::diagnostics::attempt(|| {
@@ -867,6 +869,7 @@ impl PageRenderer {
                 diagnostics.keep();
                 return result;
             }
+            self.retried_source_image_budget |= source_shortfall.is_some();
             self.cmyk_sidecar = None;
             self.smask_cache_refused = true;
             self.knockout_resources.reset_attempt();

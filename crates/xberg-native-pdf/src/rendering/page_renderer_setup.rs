@@ -11,6 +11,7 @@ impl PageRenderer {
             canvas_limits: None,
             source_image_budget: None,
             retry_source_image_budget: false,
+            retried_source_image_budget: false,
             masked_widened_bytes: 0,
             masked_fallback_draws: 0,
             reported_source_budget_exceeded: false,

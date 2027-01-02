@@ -7377,21 +7377,21 @@ async fn extract_with_ocr_with_unpruned_text(
 }
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn permits_automatic_jpeg_recovery(config: &ExtractionConfig, ocr: &crate::core::config::OcrConfig) -> bool {
+    !config.requests_scanned_pages()
+        && super::document::budget_recovery_preserves_native(config, 1)
+        && !config.pages.as_ref().is_some_and(|pages| pages.insert_page_markers)
+        && uses_default_ocr_pipeline(ocr)
+        && crate::ocr_language::is_default_language(&ocr.language)
+}
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn budget_retry_backend(
     config: &ExtractionConfig,
     ocr: &crate::core::config::OcrConfig,
     failed: &FailedOcrRun,
 ) -> Option<std::sync::Arc<dyn crate::plugins::OcrBackend>> {
-    // Native preservation excludes explicit layout: the refused render produced no detections
-    // to validate before a source retry could replace the read. ~keep
-    if !render_refused_by_source_image_budget(&failed.error)
-        || config.requests_scanned_pages()
-        || !super::document::budget_recovery_preserves_native(config, 1)
-        || config.pages.as_ref().is_some_and(|pages| pages.insert_page_markers)
-        || !uses_default_ocr_pipeline(ocr)
-        // A language change is a different recognition request, not a render recovery. ~keep
-        || !crate::ocr_language::is_default_language(&ocr.language)
-    {
+    if !render_refused_by_source_image_budget(&failed.error) || !permits_automatic_jpeg_recovery(config, ocr) {
         return None;
     }
     let registry = config.plugins().ocr();

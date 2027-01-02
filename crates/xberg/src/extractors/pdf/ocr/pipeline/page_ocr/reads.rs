@@ -804,15 +804,31 @@ impl PageOcrContext<'_> {
                         &mut self.page_failure_warnings,
                     )
                 {
-                    self.tall_source_used |= super::tall_source::try_replace(
-                        document,
-                        &self.backend,
-                        config,
-                        &config.ocr_for_page(base_ocr_config, self.page_index_offset + page_idx),
-                        source,
-                        &encoded[page_idx - batch_start],
-                    )
-                    .await?;
+                    let raster = &encoded[page_idx - batch_start];
+                    let ocr = config.ocr_for_page(base_ocr_config, self.page_index_offset + page_idx);
+                    let jpeg_replaced = self.images.is_none()
+                        && self.detached_page.is_none()
+                        && self.total_pages == 1
+                        && self.page_index_offset == 0
+                        && page_idx == 0
+                        && self.lazy_pdf_page_count == 1
+                        && self
+                            .raster_dpis
+                            .get(&page_idx)
+                            .is_some_and(|dpi| dpi.retried_source_image_budget)
+                        && permits_automatic_jpeg_recovery(config, &ocr)
+                        && super::tall_source::try_replace_after_source_budget_retry(
+                            document,
+                            &self.backend,
+                            config,
+                            &ocr,
+                            source.0,
+                            raster,
+                        )
+                        .await?;
+                    self.tall_source_used |= jpeg_replaced
+                        || super::tall_source::try_replace(document, &self.backend, config, &ocr, source, raster)
+                            .await?;
                 } else if let Some(reason) = self.tall_source_unsupported
                     && correction_degrees == 0
                     && let Ok(document) = &mut ocr_result

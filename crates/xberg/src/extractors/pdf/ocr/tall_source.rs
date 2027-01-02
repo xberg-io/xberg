@@ -53,7 +53,7 @@ pub(crate) use standalone::try_replace_standalone;
 mod strip_certificate_tests;
 #[cfg(test)]
 mod strip_fixture;
-pub(super) use gray_jpeg::recover_after_jpeg_render_failure;
+pub(super) use gray_jpeg::{recover_after_jpeg_render_failure, try_replace_after_source_budget_retry};
 use samples::{
     GrayPacking, decode_source_gray, flate_packing, retained_gray_bytes, source_density_allowed, source_frame,
 };
@@ -854,13 +854,12 @@ fn prepare(
         .byte_limit
         .checked_sub(normal_bytes)?
         .checked_sub(FIXED_WORK_BYTES)?;
-    let source = certify(
-        attempt.document,
-        attempt.page,
-        attempt.read_width,
-        available,
-        source_refusal,
-    )?;
+    let read = match (attempt.read_width, attempt.raster) {
+        (Some(width), _) => SourceImageRead::Rendered(width),
+        (None, Some(_)) => SourceImageRead::ReducedGrayJpeg,
+        (None, None) => SourceImageRead::RefusedRender,
+    };
+    let source = certify_source(attempt.document, attempt.page, read, available, source_refusal)?;
     let max_tile_pixels = available.checked_sub(source.retained_bytes)? / TILE_BYTES_PER_PIXEL;
     let mut bands = source.blank_bands(&cancelled, if source.certify_rows { 1 } else { MIN_BLANK_ROWS })?;
     let ink_rows = if source.certify_rows
@@ -872,7 +871,7 @@ fn prepare(
     } else {
         Vec::new()
     };
-    if (attempt.raster.is_none() || source.dpi < MIN_STANDARD_SOURCE_DPI) && ink_rows.is_empty() {
+    if (attempt.read_width.is_none() || source.dpi < MIN_STANDARD_SOURCE_DPI) && ink_rows.is_empty() {
         return None;
     }
     bands.retain(|band| band.end - band.start >= MIN_BLANK_ROWS);
@@ -903,6 +902,14 @@ fn prepare(
     })
 }
 
+#[derive(Clone, Copy)]
+enum SourceImageRead {
+    Rendered(u32),
+    RefusedRender,
+    ReducedGrayJpeg,
+}
+
+#[cfg(test)]
 fn certify(
     doc: &PdfDocument,
     page: usize,
@@ -910,6 +917,21 @@ fn certify(
     byte_limit: usize,
     source_refusal: &mut Option<Unrecovered>,
 ) -> Option<Source> {
+    let read = rendered_width.map_or(SourceImageRead::RefusedRender, SourceImageRead::Rendered);
+    certify_source(doc, page, read, byte_limit, source_refusal)
+}
+
+fn certify_source(
+    doc: &PdfDocument,
+    page: usize,
+    read: SourceImageRead,
+    byte_limit: usize,
+    source_refusal: &mut Option<Unrecovered>,
+) -> Option<Source> {
+    let rendered_width = match read {
+        SourceImageRead::Rendered(width) => Some(width),
+        SourceImageRead::RefusedRender | SourceImageRead::ReducedGrayJpeg => None,
+    };
     let (frame, content) = page_frame_and_contents(doc, page)?;
     let Object::Stream { dict, data } = content else {
         return None;
@@ -947,11 +969,11 @@ fn certify(
     let (width, height, dpi) = source_frame(&dict, frame, rendered_width)?;
     // Keep this image certificate's scalar-only filter grammar unchanged; shared content probes
     // and Indexed image certification admit singleton Flate arrays. ~keep
-    let (packing, jpeg_components) = match (rendered_width, dict.get("Filter")?.as_name()?) {
-        (None, "DCTDecode") => {
+    let (packing, jpeg_components) = match (read, dict.get("Filter")?.as_name()?) {
+        (SourceImageRead::RefusedRender | SourceImageRead::ReducedGrayJpeg, "DCTDecode") => {
             let components = match dict.get("ColorSpace")?.as_name()? {
                 "DeviceGray" => 1,
-                "DeviceRGB" => 3,
+                "DeviceRGB" if matches!(read, SourceImageRead::RefusedRender) => 3,
                 _ => return None,
             };
             if dict.get("BitsPerComponent")?.as_integer()? != 8 || dict.contains_key("DecodeParms") {
@@ -959,7 +981,7 @@ fn certify(
             }
             (None, Some(components))
         }
-        (Some(_), "FlateDecode") => (
+        (SourceImageRead::Rendered(_), "FlateDecode") => (
             Some(flate_packing_or_refusal(
                 &dict,
                 (width, height, dpi),

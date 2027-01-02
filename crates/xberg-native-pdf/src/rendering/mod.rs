@@ -566,18 +566,52 @@ pub fn render_rgb8_page_with_source_budget_retries(
     minimum_dpi: u32,
     max_working_bytes: usize,
 ) -> std::result::Result<(Rgb8Raster, u32, bool), (crate::Error, bool)> {
+    render_rgb8_page_with_source_retry_receipt(doc, page_num, dpi, minimum_dpi, max_working_bytes)
+        .map(|receipt| (receipt.raster, receipt.dpi, receipt.type0_ink_loss))
+}
+
+/// An OCR render and the provenance of its accepted scale.
+#[doc(hidden)]
+pub struct OcrRgb8RenderReceipt {
+    /// Accepted RGB pixels and dimensions.
+    pub raster: Rgb8Raster,
+    /// DPI at which the pixels were drawn.
+    pub dpi: u32,
+    /// True if the renderer could not paint some Type 0 text.
+    pub type0_ink_loss: bool,
+    /// True if a measured source-image shortfall required a retry.
+    pub retried_source_image_budget: bool,
+}
+
+/// The bounded OCR render and whether an actual source reservation refusal caused a DPI retry.
+#[doc(hidden)]
+pub fn render_rgb8_page_with_source_retry_receipt(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    minimum_dpi: u32,
+    max_working_bytes: usize,
+) -> std::result::Result<OcrRgb8RenderReceipt, (crate::Error, bool)> {
     let budget = page_renderer::PngRenderBudget {
         max_working_bytes,
         minimum_dpi,
     };
-    rgb8_of(render_page_impl(
+    let mut retried_source_image_budget = false;
+    let (raster, dpi, type0_ink_loss) = rgb8_of(render_page_with_retry_receipt(
         doc,
         page_num,
         &RenderOptions::with_dpi(dpi).as_raw(),
         Some(budget),
         None,
         true,
-    ))
+        &mut retried_source_image_budget,
+    ))?;
+    Ok(OcrRgb8RenderReceipt {
+        raster,
+        dpi,
+        type0_ink_loss,
+        retried_source_image_budget,
+    })
 }
 
 /// Internal Core bridge: [`render_rgb8_page_with_budget_evidence`] with the ink of the page's text
@@ -1156,7 +1190,6 @@ mod text_ink_tests;
 #[cfg(test)]
 mod walk_tests;
 
-#[tracing::instrument(name = "pdf.render_page", skip_all, fields(page = page_num, dpi = options.dpi))]
 fn render_page_impl(
     doc: &crate::document::PdfDocument,
     page_num: usize,
@@ -1164,6 +1197,27 @@ fn render_page_impl(
     png_budget: Option<page_renderer::PngRenderBudget>,
     canvas_limits: Option<(u32, u64)>,
     retry_source_image_budget: bool,
+) -> std::result::Result<(RenderedImage, u32, bool), (crate::Error, bool)> {
+    render_page_with_retry_receipt(
+        doc,
+        page_num,
+        options,
+        png_budget,
+        canvas_limits,
+        retry_source_image_budget,
+        &mut false,
+    )
+}
+
+#[tracing::instrument(name = "pdf.render_page", skip_all, fields(page = page_num, dpi = options.dpi))]
+fn render_page_with_retry_receipt(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    options: &RenderOptions,
+    png_budget: Option<page_renderer::PngRenderBudget>,
+    canvas_limits: Option<(u32, u64)>,
+    retry_source_image_budget: bool,
+    retried_source_image_budget: &mut bool,
 ) -> std::result::Result<(RenderedImage, u32, bool), (crate::Error, bool)> {
     // The rasterizer decodes text through the same font paths as extraction, so
     // it needs the document in scope for those recoveries to be counted rather
@@ -1173,6 +1227,7 @@ fn render_page_impl(
     renderer.canvas_limits = canvas_limits;
     renderer.retry_source_image_budget = retry_source_image_budget;
     let result = renderer.render_page_with_budget(page_num, doc, png_budget);
+    *retried_source_image_budget = renderer.retried_source_image_budget;
     if let Err(error) = &result {
         crate::error::trace_failure("render_page", error);
     }

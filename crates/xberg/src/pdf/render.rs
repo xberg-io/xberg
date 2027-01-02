@@ -739,6 +739,8 @@ pub(crate) struct OcrRasterDpi {
     requested: u32,
     actual: u32,
     budget_clamped: bool,
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    pub(crate) retried_source_image_budget: bool,
     #[cfg(ocr_native)]
     pub(crate) type0_ink_loss: bool,
 }
@@ -818,15 +820,31 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<(xberg_native_pdf::rendering::Rgb8Raster, OcrRasterDpi), xberg_native_pdf::Error> {
-    render_pdf_ocr_page_through(
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let mut retried_source_image_budget = false;
+    let (raster, dpi) = render_pdf_ocr_page_through(
         (doc, page_index),
         images_config,
         security_limits,
         source_budget_exceeded,
         preprocessing_dpi,
-        xberg_native_pdf::rendering::render_rgb8_page_with_source_budget_retries,
+        |doc, page, dpi, floor, limit| {
+            let receipt =
+                xberg_native_pdf::rendering::render_rgb8_page_with_source_retry_receipt(doc, page, dpi, floor, limit)?;
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            {
+                retried_source_image_budget = receipt.retried_source_image_budget;
+            }
+            Ok((receipt.raster, receipt.dpi, receipt.type0_ink_loss))
+        },
         warnings,
-    )
+    )?;
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let dpi = OcrRasterDpi {
+        retried_source_image_budget,
+        ..dpi
+    };
+    Ok((raster, dpi))
 }
 
 /// [`render_pdf_ocr_rgb8_page_with_budget_evidence`] with the page's native text left unpainted,
@@ -890,19 +908,10 @@ pub(crate) fn planned_pdf_ocr_render_dimensions(
     Some((width, height))
 }
 
-/// The OCR page render shared by the PNG and RGB8 outputs: plans the DPI, renders through
-/// `render` under `security_limits.max_content_size` and records a budget-clamp warning.
-/// A page rasterizer: `(document, page, dpi, max dimension, pixel budget)` to the raster, its DPI
-/// and whether the source budget ran out, or the error and that same flag.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
-type OcrPageRenderer<T> = fn(
-    &xberg_native_pdf::PdfDocument,
-    usize,
-    u32,
-    u32,
-    usize,
-) -> std::result::Result<(T, u32, bool), (xberg_native_pdf::Error, bool)>;
+type OcrPageRenderResult<T> = std::result::Result<(T, u32, bool), (xberg_native_pdf::Error, bool)>;
 
+/// Plans the DPI, renders under the page byte limit, and records the existing clamp warning.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
 fn render_pdf_ocr_page_through<T>(
     (doc, page_index): (&xberg_native_pdf::PdfDocument, usize),
@@ -910,7 +919,7 @@ fn render_pdf_ocr_page_through<T>(
     security_limits: &crate::security::SecurityLimits,
     source_budget_exceeded: &mut bool,
     preprocessing_dpi: Option<i32>,
-    render: OcrPageRenderer<T>,
+    render: impl FnOnce(&xberg_native_pdf::PdfDocument, usize, u32, u32, usize) -> OcrPageRenderResult<T>,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<(T, OcrRasterDpi), xberg_native_pdf::Error> {
     *source_budget_exceeded = false;
@@ -950,6 +959,8 @@ fn render_pdf_ocr_page_through<T>(
         requested: requested.max(1) as u32,
         actual: dpi,
         budget_clamped: dpi < requested.max(1) as u32 && (planned < requested || dpi < options.dpi),
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        retried_source_image_budget: false,
         #[cfg(ocr_native)]
         type0_ink_loss,
     };

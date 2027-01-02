@@ -1,4 +1,5 @@
 use super::*;
+use crate::rendering::{render_rgb8_page_with_source_budget_retries, render_rgb8_page_with_source_retry_receipt};
 #[path = "image_budget_tests/devicen.rs"]
 mod devicen;
 #[path = "image_budget_tests/guards.rs"]
@@ -82,15 +83,32 @@ fn ocr_rgb8_bridge_retries_a_measured_source_refusal_but_keeps_an_admitted_dpi()
     assert_source_refusal(&mut stock);
 
     let render = |max_working_bytes| {
-        crate::rendering::render_rgb8_page_with_source_budget_retries(&document, 0, 300, 72, max_working_bytes)
+        render_rgb8_page_with_source_retry_receipt(&document, 0, 300, 72, max_working_bytes)
             .expect("the ordinary unmasked image is reducible within the supplied cap")
     };
-    let (retried, retry_dpi, _) = render(LOW_CAP);
-    assert!((72..PAGE_ONLY_DPI).contains(&retry_dpi), "retry DPI was {retry_dpi}");
-    assert!(retried.data.as_chunks::<3>().0.contains(&[0, 0, 0]));
+    let retried = render(LOW_CAP);
+    assert!(
+        (72..PAGE_ONLY_DPI).contains(&retried.dpi),
+        "retry DPI was {}",
+        retried.dpi
+    );
+    assert!(retried.retried_source_image_budget);
+    assert!(retried.raster.data.as_chunks::<3>().0.contains(&[0, 0, 0]));
+    let (ordinary, dpi, ink_loss) =
+        render_rgb8_page_with_source_budget_retries(&document, 0, 300, 72, LOW_CAP).unwrap();
+    assert_eq!(
+        (ordinary, dpi, ink_loss),
+        (retried.raster, retried.dpi, retried.type0_ink_loss)
+    );
 
-    let (_, admitted_dpi, _) = render(8 * 1024 * 1024);
-    assert_eq!(admitted_dpi, 300);
+    let admitted = render(8 * 1024 * 1024);
+    assert_eq!(admitted.dpi, 300);
+    assert!(!admitted.retried_source_image_budget);
+
+    let vector = source::document_painting(&source::jpeg(32), 32, b"0 0 32 32 re f", "");
+    let clamped = render_rgb8_page_with_source_retry_receipt(&vector, 0, 300, 72, LOW_CAP).unwrap();
+    assert!((72..300).contains(&clamped.dpi));
+    assert!(!clamped.retried_source_image_budget);
 
     let mut fixed = PageRenderer::new(options);
     fixed.options.scale_override = Some(PAGE_ONLY_DPI as f32 / 72.0);
