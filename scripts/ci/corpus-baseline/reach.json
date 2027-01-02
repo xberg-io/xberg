@@ -100,6 +100,7 @@
     "crates/xberg/src/extractors/vtt": "own",
     "crates/xberg/src/extractors/wordperfect": "own",
     "crates/xberg/src/extractors/works": "own",
-    "crates/xberg/src/extractors/xml": "own"
+    "crates/xberg/src/extractors/xml": "own",
+    "crates/xberg/src/extractors/xps": "own"
   }
 }
