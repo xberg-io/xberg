@@ -60,6 +60,10 @@ pub(in crate::extractors::pdf::ocr) async fn try_replace_after_source_budget_ret
     let Some((recovered, strips)) = recover(&attempt, backend, ocr, &mut None).await? else {
         return Ok(false);
     };
+    if std::env::var_os("XBERG_PROOF_6257_INVENTORY").is_some() {
+        report_selected_words(original, raster);
+        report_protected_inventory(&original.content, &quality, &recovered);
+    }
     if !improves_reduced_read(&original.content, quality, &recovered, &thresholds) {
         return Ok(false);
     }
@@ -81,6 +85,157 @@ pub(in crate::extractors::pdf::ocr) async fn try_replace_after_source_budget_ret
         receipt.psm = Some(psm);
     }
     Ok(true)
+}
+
+fn report_selected_words(original: &ExtractedDocument, raster: (u32, u32)) {
+    use crate::types::OcrElementLevel;
+
+    let receipt = original.ocr_read_receipt;
+    let frame = receipt.and_then(|receipt| receipt.processed_size);
+    let mut word_counter = 0;
+    let mut low = 0;
+    let mut high = 0;
+    let mut unknown = 0;
+    let mut numeric = 0;
+    let mut frame_words = 0;
+    for element in original.ocr_elements.iter().take(8192) {
+        if element.level != OcrElementLevel::Word {
+            continue;
+        }
+        word_counter += 1;
+        numeric += usize::from(element.text.chars().any(char::is_numeric));
+        let missing = element
+            .backend_metadata
+            .get("recognition_confidence_unavailable")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let confidence = element.confidence.recognition;
+        if missing || !(0.0..=1.0).contains(&confidence) {
+            unknown += 1;
+        } else if confidence < 0.5 {
+            low += 1;
+        } else {
+            high += 1;
+        }
+        let (x, y, w, h) = element.geometry.to_aabb();
+        frame_words += usize::from(frame.is_some_and(|(width, height)| {
+            w > 0
+                && h > 0
+                && x.checked_add(w).is_some_and(|right| right <= width)
+                && y.checked_add(h).is_some_and(|bottom| bottom <= height)
+        }));
+    }
+    let raw_blocks = original
+        .ocr_internal_document
+        .as_ref()
+        .map_or(0, |raw| raw.elements.len());
+    let (width, height) = frame.unwrap_or_default();
+    let retained = crate::ocr_receipt::selected_word_count(original).map_or(-1, i64::from);
+    eprintln!(
+        "proof6257-inventory phase=selected elements={} capped={} word_elements={word_counter} low={low} nonlow={high} unknown={unknown} numeric={numeric} in_frame={frame_words} processed_width={width} processed_height={height} raster_width={} raster_height={} raw_blocks={raw_blocks} raw_frame={} retained={retained}",
+        original.ocr_elements.len(),
+        original.ocr_elements.len() > 8192,
+        raster.0,
+        raster.1,
+        original.raw_ocr_source_frame.is_some(),
+    );
+}
+
+fn report_protected_inventory(
+    primary: &str,
+    quality: &RecognitionQuality,
+    recovered: &TextAccumulator,
+) {
+    use std::collections::BTreeMap;
+
+    const MAX_TEXT_BYTES: usize = 256 * 1024;
+    const MAX_TOKENS: usize = 8192;
+    if primary.len() > MAX_TEXT_BYTES || recovered.text.len() > MAX_TEXT_BYTES {
+        eprintln!("proof6257-inventory phase=bounded capped=true");
+        return;
+    }
+    let primary_count = primary.split_whitespace().count();
+    let source_count = recovered.text.split_whitespace().count();
+    if primary_count > MAX_TOKENS || source_count > MAX_TOKENS {
+        eprintln!("proof6257-inventory phase=bounded capped=true");
+        return;
+    }
+    let every_word_is_weak =
+        quality.low_confidence_words == quality.words && quality.words as usize == primary_count;
+    let protected = primary
+        .split_whitespace()
+        .filter(|word| !every_word_is_weak || word.chars().any(char::is_numeric));
+    let mut ordered_source = recovered.text.split_whitespace();
+    let first_miss = protected.clone().position(|word| {
+        !ordered_source
+            .by_ref()
+            .any(|source| source.eq_ignore_ascii_case(word))
+    });
+    let normalize = |word: &str| {
+        word.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_ascii_lowercase()
+    };
+    let mut exact = BTreeMap::<String, usize>::new();
+    let mut normalized = BTreeMap::<String, usize>::new();
+    for token in recovered.text.split_whitespace() {
+        *exact.entry(token.to_ascii_lowercase()).or_default() += 1;
+        let key = normalize(token);
+        if !key.is_empty() {
+            *normalized.entry(key).or_default() += 1;
+        }
+    }
+    let spend = |counts: &mut BTreeMap<String, usize>, key: String| {
+        if let Some(count) = counts.get_mut(&key)
+            && *count != 0
+        {
+            *count -= 1;
+            return 1;
+        }
+        0
+    };
+    let (mut protected_count, mut number_only, mut mixed_number, mut alpha, mut marks) =
+        (0, 0, 0, 0, 0);
+    let (mut exact_matches, mut normalized_matches, mut normalized_numeric) = (0, 0, 0);
+    let (mut stripped, mut first_miss_class) = (0, 0);
+    for token in protected {
+        let has_number = token.chars().any(char::is_numeric);
+        let has_alpha = token.chars().any(char::is_alphabetic);
+        let class = match (has_alpha, has_number) {
+            (false, true) => {
+                number_only += 1;
+                1
+            }
+            (true, true) => {
+                mixed_number += 1;
+                2
+            }
+            (true, false) => {
+                alpha += 1;
+                3
+            }
+            (false, false) => {
+                marks += 1;
+                4
+            }
+        };
+        if first_miss == Some(protected_count) {
+            first_miss_class = class;
+        }
+        protected_count += 1;
+        exact_matches += spend(&mut exact, token.to_ascii_lowercase());
+        let key = normalize(token);
+        stripped += usize::from(key.len() != token.len());
+        let matched = spend(&mut normalized, key);
+        normalized_matches += matched;
+        if has_number {
+            normalized_numeric += matched;
+        }
+    }
+    let first_miss = first_miss.map_or(0, |ordinal| ordinal + 1);
+    eprintln!(
+        "proof6257-inventory phase=protected primary={primary_count} source={source_count} protected={protected_count} number={number_only} mixed_number={mixed_number} alpha={alpha} marks={marks} edge_stripped={stripped} first_miss={first_miss} first_miss_class={first_miss_class} exact={exact_matches} normalized={normalized_matches} normalized_numeric={normalized_numeric} all_weak={every_word_is_weak} selected_count={} selected_low={} strip_count={}",
+        quality.words, quality.low_confidence_words, recovered.words,
+    );
 }
 
 fn weak_primary_quality(original: &ExtractedDocument, thresholds: &OcrQualityThresholds) -> Option<RecognitionQuality> {

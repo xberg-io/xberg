@@ -214,6 +214,12 @@ impl NativeReadInput {
             (result, scale_only, inventory)
         };
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        let inventory_probe = std::env::var_os("XBERG_PROOF_6257_INVENTORY")
+            .is_some()
+            .then(|| result.as_ref().ok())
+            .flatten()
+            .map(|first| (blake3::hash(first.content.as_bytes()), first.ocr_read_receipt, first.ocr_elements.len()));
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let paint_read = (observe_paint_frame && scale_only)
             .then(|| result.as_ref().ok().map(|read| blake3::hash(read.content.as_bytes())))
             .flatten();
@@ -301,6 +307,20 @@ impl NativeReadInput {
             .map_or_else(|error| (Err(error), None), |(primary, order)| (Ok(primary), order)),
             (_, result) => (result, None),
         };
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        if std::env::var_os("XBERG_PROOF_6257_INVENTORY").is_some() {
+            if let (Some((first_text, first_receipt, first_elements)), Ok(selected)) = (inventory_probe, &result) {
+                let (count, skipped) = inventory.map_or((-1, -1), |value| {
+                    (i64::try_from(value.count).unwrap_or(-1), i64::try_from(value.skipped).unwrap_or(-1))
+                });
+                eprintln!(
+                    "proof6257-inventory phase=selection page={} same_content={} same_receipt={} first_elements={} selected_elements={} first_scale_only={} first_words={} first_skipped={}",
+                    idx + 1, first_text == blake3::hash(selected.content.as_bytes()),
+                    first_receipt == selected.ocr_read_receipt, first_elements, selected.ocr_elements.len(),
+                    scale_only, count, skipped,
+                );
+            }
+        }
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let number_frame = number_proof.is_some_and(|proof| result.as_ref().is_ok_and(|read| proof.matches(read)));
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
