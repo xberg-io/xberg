@@ -101,8 +101,11 @@ async fn processors_all_run_when_the_limit_is_not_reached() {
     assert!(!token.result_is_partial());
 }
 
+#[cfg(feature = "redaction")]
 #[tokio::test]
 async fn the_builtin_redaction_processor_still_runs_after_the_limit_is_requested() {
+    use crate::core::config::redaction::{RedactionConfig, RedactionTerm};
+
     let token = CancellationToken::new();
     let ran: Ran = Arc::default();
     let handle = |name: &'static str, stops: Option<&CancellationToken>| -> PostProcessorHandle {
@@ -112,24 +115,49 @@ async fn the_builtin_redaction_processor_still_runs_after_the_limit_is_requested
             ran: Arc::clone(&ran),
         })
     };
-    let redaction = handle("redaction", None);
-    let stages = vec![(
-        ProcessingStage::Middle,
-        Arc::new(vec![
-            handle("stopper", Some(&token)),
-            handle("skipped", None),
-            Arc::clone(&redaction),
-        ]),
-    )];
-    let mut result = ExtractedDocument::default();
+    let redaction: PostProcessorHandle = Arc::new(crate::plugins::processor::builtin::redaction::RedactionProcessor);
+    let stages = vec![
+        (
+            ProcessingStage::Middle,
+            Arc::new(vec![handle("stopper", Some(&token)), handle("skipped", None)]),
+        ),
+        (ProcessingStage::Late, Arc::new(vec![Arc::clone(&redaction)])),
+    ];
+    let mut result = ExtractedDocument {
+        content: "the secret word".into(),
+        ..Default::default()
+    };
+    let config = ExtractionConfig {
+        redaction: Some(RedactionConfig {
+            custom_terms: vec![RedactionTerm::labeled("private", "secret")],
+            ..Default::default()
+        }),
+        ..config_with(&token)
+    };
 
-    execute_processor_stages(&mut result, &config_with(&token), &None, &stages, Some(&redaction))
+    execute_processor_stages(&mut result, &config, &None, &stages, Some(&redaction))
         .await
         .expect("processors run");
 
+    assert_eq!(*ran.lock(), ["stopper"]);
     assert_eq!(
-        *ran.lock(),
-        ["stopper", "redaction"],
-        "dropping redaction would return the text it removes"
+        result.content, "the [REDACTED] word",
+        "6258-redaction-content-control: the built-in redaction output must survive the deadline"
     );
+    assert_eq!(
+        result.redaction_report.as_ref().map(|report| report.total_redacted),
+        Some(1)
+    );
+    let warning = result
+        .processing_warnings
+        .iter()
+        .find(|warning| warning.source == "time_limit")
+        .expect("skipped post-processors must be reported");
+    assert!(
+        warning.message.contains("post-processors skipped"),
+        "{}",
+        warning.message
+    );
+    assert!(!warning.message.contains("redaction"), "{}", warning.message);
+    assert!(token.result_is_partial(), "the document must not be cached");
 }
