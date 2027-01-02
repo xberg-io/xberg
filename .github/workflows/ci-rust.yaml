@@ -1,59 +1,124 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  tall-strip-attribution:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/proof/6257-typed-source-refusal' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_BUILD_WARNINGS: deny
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Require exact current base and attribution-only overlays
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=1c9b17183f73bff24f4cd134ab21b9520fe9e4fb
+          [[ "$PROOF" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          subject=$(git rev-parse HEAD^)
+          test "$(git show -s --format=%P HEAD)" = "$subject"
+          test "$(git show -s --format=%P "$subject")" = "$base"
+          test "$(git rev-parse "$subject^{tree}")" = 8b1b7424247222cc3457960e3ed9518e9c8ad975
+          test "$(git diff --name-only "$subject" HEAD)" = .github/workflows/ci-rust.yaml
+          test -z "$(git status --porcelain --untracked-files=normal)"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6257-typed-source-refusal
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Install the pinned English OCR data
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/6257-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Observe the current reduction and the source-strip recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${TESSDATA_PREFIX:?set the pinned English model directory}"
+          printf '%s\n' \
+            'c1d51612ea92e34e7ac0bac621fad1615d14508e4864402839478a45e6001da8  fixtures/repros/tall-scan-strips/jpeg-tall.pdf' \
+            '6c63ee7f951f24aa3a40ad6384e885047697d30fb68f798a5c5892e2c725111c  fixtures/repros/tall-scan-strips/expected.txt' \
+            "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  $TESSDATA_PREFIX/eng.traineddata" |
+            sha256sum --check
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6257-receipts.XXXXXX")"
+          features=pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types
+          selector=tall_gray_jpeg_recovers_every_source_word_after_render_budget_refusal
+          cargo_args=(test --locked -p xberg --no-default-features --features "$features" --test pdf_tall_scan_strips)
+          export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_TERM_COLOR=never
+          export RUST_MIN_STACK=16777216 RUST_BACKTRACE=0 OMP_THREAD_LIMIT=1 HF_HUB_OFFLINE=1 XBERG_TESSDATA_SYSTEM_PATHS=0
+          for lane in current strict; do
+            export XBERG_PROOF_6257_BRIDGE="$lane" XBERG_CACHE_DIR="$dir/$lane-cache"
+            status=0
+            cargo "${cargo_args[@]}" -- --exact "$selector" --show-output --test-threads=1 --color never \
+              > "$dir/$lane.out" 2> "$dir/$lane.err" || status=$?
+            printf '%s\n' "$status" > "$dir/$lane.status"
+          done
+          python3 - "$dir" "$selector" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+          r, selector = Path(sys.argv[1]), sys.argv[2]
+          qualified = True
+          for lane in ('current', 'strict'):
+              stdout = (r / f'{lane}.out').read_text(errors='replace')
+              stderr = (r / f'{lane}.err').read_text(errors='replace')
+              raw = stdout + '\n' + stderr
+              exit_code = int((r / f'{lane}.status').read_text())
+              collected = stdout.splitlines().count('running 1 test') == 1
+              status = 'FAILED' if lane == 'current' else 'ok'
+              exact = stdout.splitlines().count(f'test {selector} ... {status}') == 1
+              reasons = re.findall(r'panicked at .*pdf_tall_scan_strips\.rs:(\d+):[0-9]+:', raw)
+              gates = {line: label for line, label in [('99', 'source_strip_warning'), ('100', 'document_words'), ('104', 'page_words')]}
+              reason = gates.get(reasons[0], 'unknown') if len(reasons) == 1 else 'none' if not reasons else 'unknown'
+              receipts = [tuple(map(int, row)) for row in re.findall(
+                  r'^proof6257 bridge page=(\d{1,3}) requested=(\d{1,4}) planned=(\d{1,4}) tried=(\d{1,4}) '
+                  r'actual=(\d{1,4}) success=([01]) source_refusal=([01])$', raw, re.M)]
+              adopted = len(re.findall(r'^proof6257 strip event=adopted$', raw, re.M))
+              same_lane = bool(receipts) and all(row[0] == 1 for row in receipts)
+              bridge = (any(success and 0 < actual < tried and not refusal for _, _, _, tried, actual, success, refusal in receipts)
+                        if lane == 'current' else any(not success and not actual and refusal for _, _, _, _, actual, success, refusal in receipts))
+              gate = (exit_code == 101 and reason == 'source_strip_warning' and adopted == 0) if lane == 'current' else (exit_code == 0 and not reasons and adopted == 1)
+              ok = collected and exact and same_lane and bridge and gate
+              print(f'proof6257 lane={lane} exit={exit_code} collected={int(collected)} exact={int(exact)} '
+                    f'bridge={int(bridge)} attempts={len(receipts)} strips_adopted={adopted} assertion={reason} qualified={int(ok)}')
+              for page, requested, planned, tried, actual, success, refusal in receipts:
+                  print(f'proof6257 lane={lane} page={page} requested={requested} planned={planned} tried={tried} '
+                        f'actual={actual} success={success} source_refusal={refusal}')
+              qualified &= ok
+          sys.exit(0 if qualified else 1)
+          PY
