@@ -801,7 +801,11 @@ pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
         security_limits,
         source_budget_exceeded,
         preprocessing_dpi,
-        xberg_native_pdf::rendering::render_png_page_with_source_budget_retries,
+        if std::env::var("XBERG_PROOF_6257_BRIDGE").as_deref() == Ok("strict") {
+            xberg_native_pdf::rendering::render_png_page_with_budget_evidence
+        } else {
+            xberg_native_pdf::rendering::render_png_page_with_source_budget_retries
+        },
         warnings,
     )
 }
@@ -824,7 +828,11 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
         security_limits,
         source_budget_exceeded,
         preprocessing_dpi,
-        xberg_native_pdf::rendering::render_rgb8_page_with_source_budget_retries,
+        if std::env::var("XBERG_PROOF_6257_BRIDGE").as_deref() == Ok("strict") {
+            xberg_native_pdf::rendering::render_rgb8_page_with_budget_evidence
+        } else {
+            xberg_native_pdf::rendering::render_rgb8_page_with_source_budget_retries
+        },
         warnings,
     )
 }
@@ -847,7 +855,11 @@ pub(crate) fn render_pdf_ocr_rgb8_page_without_text(
         security_limits,
         source_budget_exceeded,
         preprocessing_dpi,
-        xberg_native_pdf::rendering::render_rgb8_page_without_text_with_source_budget_retries,
+        if std::env::var("XBERG_PROOF_6257_BRIDGE").as_deref() == Ok("strict") {
+            xberg_native_pdf::rendering::render_rgb8_page_without_text_with_budget_evidence
+        } else {
+            xberg_native_pdf::rendering::render_rgb8_page_without_text_with_source_budget_retries
+        },
         warnings,
     )
 }
@@ -934,7 +946,7 @@ fn render_pdf_ocr_page_through<T>(
     } else {
         1
     };
-    let (rendered, dpi, type0_ink_loss) = render_page_reporting_warnings(page_index, warnings, || {
+    let outcome = render_page_reporting_warnings(page_index, warnings, || {
         guard_render_panic(page_index, || {
             render(doc, page_index, options.dpi, floor, security_limits.max_content_size).map_err(
                 |(error, exceeded)| {
@@ -943,7 +955,23 @@ fn render_pdf_ocr_page_through<T>(
                 },
             )
         })
-    })?;
+    });
+    if matches!(std::env::var("XBERG_PROOF_6257_BRIDGE").as_deref(), Ok("current" | "strict")) {
+        use std::io::Write as _;
+        let actual = outcome.as_ref().map_or(0, |(_, actual, _)| *actual);
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "proof6257 bridge page={} requested={} planned={} tried={} actual={} success={} source_refusal={}",
+            page_index + 1,
+            requested,
+            planned,
+            options.dpi,
+            actual,
+            u8::from(outcome.is_ok()),
+            u8::from(*source_budget_exceeded),
+        );
+    }
+    let (rendered, dpi, type0_ink_loss) = outcome?;
     #[cfg(not(ocr_native))]
     let _ = type0_ink_loss;
     let raster_dpi = OcrRasterDpi {

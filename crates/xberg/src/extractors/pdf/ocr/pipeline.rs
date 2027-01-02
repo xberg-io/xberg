@@ -7409,8 +7409,15 @@ async fn try_gray_jpeg_render_recovery(
     config: &ExtractionConfig,
     failed: &FailedOcrRun,
 ) -> crate::Result<Option<WholeDirectOcrOutput>> {
+    let report = |event: &str| {
+        if matches!(std::env::var("XBERG_PROOF_6257_BRIDGE").as_deref(), Ok("current" | "strict")) {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr().lock(), "proof6257 strip event={event}");
+        }
+    };
     let ocr = super::resolve_ocr_config(config);
     let Some(backend) = budget_retry_backend(config, &ocr, failed) else {
+        report("ineligible");
         return Ok(None);
     };
     let Some(content) = content else { return Ok(None) };
@@ -7420,8 +7427,10 @@ async fn try_gray_jpeg_render_recovery(
     let Some((result, psm)) =
         super::tall_source::recover_after_jpeg_render_failure(&document, &backend, config, &ocr).await?
     else {
+        report("not_adopted");
         return Ok(None);
     };
+    report("adopted");
     Ok(Some(gray_jpeg_recovery_output(result, psm, backend.as_ref())))
 }
 
