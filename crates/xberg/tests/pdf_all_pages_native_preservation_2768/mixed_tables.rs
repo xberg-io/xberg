@@ -633,6 +633,7 @@ async fn layout_route_reports_the_backend_and_layout_tables_in_page_points() {
     let backend = TABLE_PAGES[0].rectangles[0];
     let detected = [61.88, 442.17, 547.54, 693.63];
     assert_table_rectangles(&actual, &[backend, detected], "layout OCR of the shaded table");
+    println!("proof6136 assertion=ordinary_rectangles actual_count={}", actual.tables.len());
 }
 
 #[cfg(feature = "layout-detection")]
@@ -648,6 +649,7 @@ async fn layout_route_reports_the_detected_table_in_page_points_after_undoing_pd
     let actual = read_with_layout(&bytes, "application/pdf").await;
     let detected = [61.88, 442.17, 547.54, 693.63];
     assert_table_rectangles(&actual, &[detected], "layout OCR after undoing /Rotate");
+    println!("proof6136 assertion=rotated_rectangles actual_count={}", actual.tables.len());
 }
 
 #[cfg(feature = "layout-detection")]

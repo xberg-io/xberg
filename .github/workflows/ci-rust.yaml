@@ -1,59 +1,168 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  selected-rotation-table-words:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6136-1c9-table-rotation' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+          submodules: true
+
+      - name: Require the signed stock and candidate trees
+        shell: bash
+        env:
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          base=1c9b17183f73bff24f4cd134ab21b9520fe9e4fb
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          candidate=$(git rev-parse HEAD^)
+          test "$(git show -s --format=%P HEAD)" = "$candidate"
+          test "$(git show -s --format=%P "$candidate")" = "$base"
+          test "$(git rev-parse "$candidate^{tree}")" = f0dff1d0f445dbe86911473117e8deb6f9d11c89
+          test "$(git rev-parse "$base^{tree}")" = e1dce6679855597d6316b9e4cf6342a18fffd983
+          fixture_test=crates/xberg/tests/pdf_all_pages_native_preservation_2768/mixed_tables.rs
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml "$fixture_test") \
+            <(git diff --name-only "$candidate" HEAD)
+          test "$(git rev-parse "$candidate:$fixture_test")" = 603529fc92466c8dc5acb9a9797844034ffafa38
+          test "$(git rev-parse "HEAD:$fixture_test")" = 77b4bccca6fa317377664238242c8dac52e8244a
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          printf 'RED_COMMIT=%s\nPROOF_COMMIT=%s\n' "$base" "$GITHUB_SHA" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 6136-1c9-table-rotation
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the pinned scan and layout models
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' cf665df67f6da4601f2861bc418a960cd99a86e35c9db50b1c0d195be558bef0 \
+            crates/xberg/tests/fixtures/ocr/shaded_table_scan.pdf | sha256sum --check
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+
+      - name: Compare ownership regression and check ordinary and rotated publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6136.XXXXXX")"
+          trap 'git switch --quiet --detach "$PROOF_COMMIT"; rm -rf -- "$dir"' EXIT
+          features=pdf,ocr,tokio-runtime,layout-detection,bundle-tessdata-eng
+          unit=extractors::pdf::ocr::pipeline::page_ocr::table_words::tests
+          native=$unit::selected_upright_read_matches_only_the_table_at_the_projected_word_positions
+          mirror=$unit::a_table_of_a_turned_read_does_not_take_the_place_of_a_table_that_is_not_its_copy
+          distinct=$unit::a_table_with_one_word_that_no_other_table_holds_stays
+          ordinary=mixed_tables::layout_route_reports_the_backend_and_layout_tables_in_page_points
+          rotated=mixed_tables::layout_route_reports_the_detected_table_in_page_points_after_undoing_pdf_rotation
+          run_case() {
+            local label="$1" selector="$2" selection=0 status=0
+            shift 2
+            local -a target=() extra=()
+            if [[ "$1" = --lib ]]; then
+              target=(--lib)
+            else
+              target=(--test pdf_all_pages_native_preservation_2768)
+              extra=(--ignored)
+            fi
+            local -a args=(test --locked -p xberg --no-default-features --features "$features" "${target[@]}")
+            cargo "${args[@]}" -- --exact "$selector" "${extra[@]}" --list --color never \
+              > "$dir/$label.list" 2> "$dir/$label.list.err" || selection=$?
+            printf '%s\n' "$selection" > "$dir/$label.list.status"
+            if [[ "$selection" -eq 0 ]]; then
+              cargo "${args[@]}" -- --exact "$selector" "${extra[@]}" --show-output --test-threads=1 --color never \
+                > "$dir/$label.out" 2> "$dir/$label.err" || status=$?
+            else
+              status=125
+              touch "$dir/$label.out" "$dir/$label.err"
+            fi
+            printf '%s\n' "$status" > "$dir/$label.status"
+          }
+          git switch --quiet --detach "$RED_COMMIT"
+          run_case red "$rotated" public
+          git switch --quiet --detach "$PROOF_COMMIT"
+          run_case green "$native" --lib
+          run_case mirror "$mirror" --lib
+          run_case distinct "$distinct" --lib
+          run_case ordinary "$ordinary" public
+          run_case rotated "$rotated" public
+          python3 - "$dir" "$native" "$mirror" "$distinct" "$ordinary" "$rotated" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          directory, native, mirror, distinct, ordinary, rotated = sys.argv[1:]
+          root = Path(directory)
+          jobs = [("red", rotated), ("green", native), ("mirror", mirror),
+                  ("distinct", distinct), ("ordinary", ordinary), ("rotated", rotated)]
+          qualified = True
+          for label, selector in jobs:
+              def read(ext):
+                  return (root / f"{label}.{ext}").read_text(errors="replace")
+
+              listing = read("list").splitlines()
+              listed = int(read("list.status")) == 0 and listing.count(f"{selector}: test") == 1 and listing.count("1 test, 0 benchmarks") == 1
+              stdout = read("out")
+              logs = stdout + "\n" + read("err") + "\n" + read("list.err")
+              exit_code = int(read("status"))
+              collected = stdout.splitlines().count("running 1 test") == 1
+              status = "FAILED" if label == "red" else "ok"
+              matches = stdout.splitlines().count(f"test {selector} ... {status}")
+              summary = re.findall(r"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored;", stdout, re.M)
+              expected = ("FAILED", "0", "1", "0") if label == "red" else ("ok", "1", "0", "0")
+              wanted_marker = {"ordinary": [("ordinary_rectangles", "2")], "rotated": [("rotated_rectangles", "1")]}.get(label, [])
+              marker = re.findall(r"^proof6136 assertion=(ordinary_rectangles|rotated_rectangles) actual_count=([0-9]{1,3})$", stdout, re.M)
+              reason = bool(re.search(
+                  r"assertion `left == right` failed: layout OCR after undoing /Rotate: .*\n"
+                  r"\s*left: 2\n\s*right: 1\b", logs
+              ))
+              area_checks = {"ordinary": "layout OCR of the shaded table", "rotated": "layout OCR after undoing /Rotate"}
+              rect_failure = label in area_checks and f"{area_checks[label]}: expected rectangles" in logs
+              compiler_codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]", logs, re.M)))
+              case_pass = (listed and collected and matches == 1 and summary == [expected]
+                           and exit_code == (101 if label == "red" else 0)
+                           and marker == wanted_marker and (label != "red" or reason))
+              area_count = int(marker[0][1]) if marker == wanted_marker and marker else 0
+              print(f"proof6136 case={label} exit={exit_code} listed={int(listed)} collected={int(collected)} "
+                    f"exact_result={matches} after_rectangle_assertions={int(bool(marker) and marker == wanted_marker)} "
+                    f"areas={area_count} stock_cardinality_red={int(reason)} rectangle_mismatch={int(rect_failure)} "
+                    f"compiler_codes={','.join(compiler_codes) or 'none'} qualified={int(case_pass)}")
+              qualified &= case_pass
+          sys.exit(0 if qualified else 1)
+          PY
