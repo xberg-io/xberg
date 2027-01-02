@@ -4,6 +4,7 @@
 //! place: between the lines of the read that are above it and below it.
 
 use super::super::document::{LineAt, LineBox, PageLineBoxes, line_key};
+use std::ops::Range;
 
 /// A native line that the read lacks, with its own box when the layer gives one.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,26 +13,61 @@ pub(in crate::extractors::pdf::ocr) struct MissingLine<'a> {
     place: Option<LineBox>,
 }
 
-/// Finds the box of each line of a text. Equal lines take the boxes of their key in order. The boxes list a
-/// line by its pieces, with spaces between them that the text can lack, so a line without a box of its key takes
-/// the only box with its characters. ~keep
+/// Finds the box of each line of a text. Equal lines take the boxes of their key in order. A line without a box of
+/// its key takes the boxes of its pieces: a read can print the cells of a row on one line. The boxes also list a
+/// line with spaces that the text can lack, so the line then takes the only box with its characters. ~keep
 fn boxes_in_order(lines: &[LineAt]) -> impl FnMut(&str) -> Option<LineBox> {
     let mut earlier = ahash::AHashMap::<String, usize>::new();
     move |line| {
         let key = line_key(line);
         let nth = earlier.entry(key.clone()).or_default();
-        let found = lines.iter().filter(|line| line.key == key).nth(*nth).or_else(|| {
+        let own = lines.iter().filter(|line| line.key == key).nth(*nth);
+        let found = own.map(|line| line.bbox).or_else(|| {
+            let mut runs = (0..lines.len()).filter_map(|at| {
+                let count = pieces_of(lines[at..].iter().map(|line| line.key.as_str()), &key)?;
+                lines[at..at + count].iter().map(|line| line.bbox).reduce(around)
+            });
+            runs.nth(*nth)
+        });
+        let found = found.or_else(|| {
             let mut fits = lines.iter().filter(|line| same_characters(&line.key, &key));
-            fits.next().filter(|_| *nth == 0 && fits.next().is_none())
+            let only = fits.next().filter(|_| *nth == 0 && fits.next().is_none());
+            only.map(|line| line.bbox)
         });
         *nth += 1;
-        found.map(|line| line.bbox)
+        found
+    }
+}
+
+/// The box around two boxes.
+fn around(a: LineBox, b: LineBox) -> LineBox {
+    LineBox {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
     }
 }
 
 /// Whether two line keys differ in spaces only. ~keep
 fn same_characters(a: &str, b: &str) -> bool {
     a.chars().filter(|&c| c != ' ').eq(b.chars().filter(|&c| c != ' '))
+}
+
+/// How many of `pieces`, from the first one on and with one space between them, make `whole`.
+pub(in crate::extractors::pdf::ocr) fn pieces_of<'k>(
+    pieces: impl Iterator<Item = &'k str>,
+    whole: &str,
+) -> Option<usize> {
+    let mut rest = whole;
+    for (at, piece) in pieces.enumerate() {
+        rest = rest.strip_prefix(piece).filter(|_| !piece.is_empty())?;
+        if rest.is_empty() {
+            return Some(at + 1);
+        }
+        rest = rest.strip_prefix(' ')?;
+    }
+    None
 }
 
 /// The lines of `native` that the read does not hold where they stand. A read without native glyphs
@@ -139,16 +175,27 @@ pub(in crate::extractors::pdf::ocr) fn place_lines<'a>(
     read: &str,
     missing: &[MissingLine<'a>],
     boxes: Option<&PageLineBoxes>,
+    tables: &[(Range<usize>, Option<LineBox>)],
 ) -> (String, Vec<(usize, &'a str)>) {
     let read_lines: Vec<&str> = read.trim_end().lines().collect();
     let ocr = boxes.map_or(&[][..], |boxes| &boxes.ocr[..]);
     let middle = |place: LineBox| (place.top + place.bottom) / 2.0;
     let mut place_of = boxes_in_order(ocr);
-    let read_centres: Vec<Option<f32>> = read_lines.iter().map(|line| place_of(line).map(middle)).collect();
+    // A row of a table takes no box of the text: the first row stands at the top edge of its table. ~keep
+    let read_centres: Vec<Option<f32>> = read_lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| match tables.iter().find(|(rows, _)| rows.contains(&at)) {
+            Some((rows, top)) => top.filter(|_| rows.start == at).map(middle),
+            None => place_of(line).map(middle),
+        })
+        .collect();
     // The vertical axis points up: a line below `height` has a lower centre. A line above every box of
     // the read precedes all of it, also the read lines that have no box of their own. ~keep
     let index_in_read = |height: f32| {
-        if !ocr.is_empty() && ocr.iter().all(|read| middle(read.bbox) < height) {
+        let tops = tables.iter().filter_map(|&(_, top)| top);
+        let mut places = ocr.iter().map(|read| read.bbox).chain(tops).peekable();
+        if places.peek().is_some() && places.all(|place| middle(place) < height) {
             return Some(0);
         }
         read_centres.iter().position(|y| y.is_some_and(|y| y < height))
@@ -184,7 +231,7 @@ mod tests {
 
     /// The read `text` with every line of `native` that it lacks put in its place.
     fn joined<'a>(text: &str, native: &'a str, boxes: Option<&PageLineBoxes>) -> (String, Vec<(usize, &'a str)>) {
-        place_lines(text, &lines_not_read_in_place(native, boxes), boxes)
+        place_lines(text, &lines_not_read_in_place(native, boxes), boxes, &[])
     }
 
     fn at(line: &str, bottom: f32) -> LineAt {
@@ -301,6 +348,36 @@ mod tests {
     }
 
     #[test]
+    fn a_line_goes_above_the_row_whose_cells_have_a_box_each() {
+        let boxes = PageLineBoxes {
+            layer: vec![at("Summer", 450.0), at("Autumn", 350.0)],
+            ocr: vec![
+                at("North", 500.0),
+                at("Pier", 400.0),
+                at("4", 400.0),
+                at("Winter", 300.0),
+            ],
+        };
+        let (text, _) = joined("North\nPier 4\nWinter", "Summer\nAutumn", Some(&boxes));
+        assert_eq!(text, "North\nSummer\nPier 4\nAutumn\nWinter");
+    }
+
+    #[test]
+    fn a_line_listed_as_two_cells_owns_the_words_under_both() {
+        let cell = |line: &str, left: f32, right: f32| {
+            let mut cell = at(line, 400.0);
+            (cell.bbox.left, cell.bbox.right) = (left, right);
+            cell
+        };
+        let cells = || vec![cell("Year", 72.0, 150.0), cell("South", 300.0, 360.0)];
+        let boxes = PageLineBoxes {
+            layer: cells(),
+            ocr: cells(),
+        };
+        assert!(lines_not_read_in_place("Year South", Some(&boxes)).is_empty());
+    }
+
+    #[test]
     fn a_line_split_by_the_read_is_held_in_its_place() {
         let half = |line: &str, left: f32, right: f32| {
             let mut half = at(line, 400.0);
@@ -409,6 +486,39 @@ mod tests {
         let (text, placed) = joined("above\nbelow", "Figure 2", Some(&boxes));
         assert_eq!(text, "above\nFigure 2\nbelow");
         assert_eq!(placed, vec![(1, "Figure 2")]);
+    }
+
+    #[test]
+    fn a_line_goes_between_two_tables_by_their_top_edges() {
+        let rows = "| Year | North |\n| --- | --- |\n| 1 | 137 |";
+        let read = format!("{rows}\n\n{rows}");
+        let boxes = PageLineBoxes {
+            layer: vec![at("Figure 2", 600.0)],
+            ocr: vec![],
+        };
+        let top = |height: f32| Some(at("", height - 5.0).bbox);
+        let tables = [(0..3, top(700.0)), (4..7, top(500.0))];
+        let missing = lines_not_read_in_place("Figure 2", Some(&boxes));
+        let (_, placed) = place_lines(&read, &missing, Some(&boxes), &tables);
+        assert_eq!(placed, vec![(4, "Figure 2")]);
+        // A table without a box is no place: it neither takes the line nor puts it first. ~keep
+        let tables = [(0..3, None), (4..7, None)];
+        let (_, placed) = place_lines(&read, &missing, Some(&boxes), &tables);
+        assert_eq!(placed, vec![(7, "Figure 2")]);
+    }
+
+    #[test]
+    fn a_row_of_a_table_takes_no_box_of_the_text_and_its_top_stands_above_a_line() {
+        let read = "| Year | North |\n| --- | --- |\n| 1 | 137 |\n\nYear North";
+        let boxes = PageLineBoxes {
+            layer: vec![at("Figure 2", 500.0)],
+            ocr: vec![at("Year North", 200.0)],
+        };
+        // The text below the table has the words of its first row. The typed line stands between the two. ~keep
+        let tables = [(0..3, Some(at("", 695.0).bbox))];
+        let missing = lines_not_read_in_place("Figure 2", Some(&boxes));
+        let (_, placed) = place_lines(read, &missing, Some(&boxes), &tables);
+        assert_eq!(placed, vec![(4, "Figure 2")]);
     }
 
     #[test]
