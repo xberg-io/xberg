@@ -1,49 +1,279 @@
-name: CI E2E
+name: OneNote exact Elixir transport proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
+    inputs:
+      product_commit:
+        description: Exact two-parent merge projection commit to verify
+        type: string
+        required: true
 
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+      product_base:
+        description: Signed main parent of the merge projection
+        type: string
+        required: true
+      onenote_head:
+        description: Exact contributor parent of the merge projection
+        type: string
+        required: true
+      product_tree:
+        description: Exact signed merge projection tree
+        type: string
+        required: true
+      proof_tree:
+        description: Exact signed workflow-only proof tree
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+  elixir-onenote:
+    if: ${{ github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/6100-bd9-real-transport' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      RUST_MIN_STACK: "16777216"
+      RUSTFLAGS: ""
+      ORT_VERSION: "1.32.0"
+      XBERG_BUILD: "1"
+      NO_COLOR: "1"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the exact current-main plus OneNote projection
+        shell: bash
+        env:
+          PRODUCT_COMMIT: ${{ inputs.product_commit }}
+          PRODUCT_BASE: ${{ inputs.product_base }}
+          ONENOTE_HEAD: ${{ inputs.onenote_head }}
+          PRODUCT_TREE: ${{ inputs.product_tree }}
+          PROOF_TREE: ${{ inputs.proof_tree }}
+        run: |
+          set -euo pipefail
+          sha='^[0-9a-f]{40}$'
+          for value in "$PRODUCT_COMMIT" "$PRODUCT_BASE" "$ONENOTE_HEAD" "$PRODUCT_TREE" "$PROOF_TREE"; do
+            [[ "$value" =~ $sha ]]
+          done
+          test "$PRODUCT_BASE" = bd9c61f2f7f772a46d4056b9ea5f0a1eb3c31da9
+          test "$ONENOTE_HEAD" = 85374ae125ae86d88cd8815a94b695eb610f43ad
+          test "$PRODUCT_TREE" = 0826c24bb1552084a869aef9433dca4b029b0dcf
+          test "$(git rev-parse "$PRODUCT_BASE^{tree}")" = d0d6f1438c1a37dcb4462ab001daf67b15a79bbf
+          test "$(git rev-parse "$ONENOTE_HEAD^{tree}")" = 50a14c859621870c5d755371044967baf4c6b8e2
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_COMMIT"
+          test "$(git diff --name-only "$PRODUCT_COMMIT" HEAD)" = .github/workflows/ci-e2e.yaml
+          test "$(git show -s --format=%P "$PRODUCT_COMMIT")" = "$PRODUCT_BASE $ONENOTE_HEAD"
+          test "$(git show -s --format=%T "$PRODUCT_COMMIT")" = "$PRODUCT_TREE"
+          test "$(git rev-parse "$PRODUCT_COMMIT:e2e/elixir/mix.lock")" = 0f81dcb342133843218800d292902135f58e0432
+          test "$(git rev-parse "$PRODUCT_COMMIT:e2e/elixir/test/format_specific_test.exs")" = 0e5b46233e6fe517c39892e2a0512f106c1b27da
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/lib/xberg.ex")" = "0f69f3a6aad6011d120a91419a4d6d0e7baf813b"
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/native/xberg_nif/src/lib.rs")" = "5812d98ae81cd80a648e68b611479f9b160997e8"
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/lib/xberg/extract_input.ex")" = "1e2824bc50ee02bc6feb02d581948b5d3ebf005e"
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/lib/xberg/extraction_result.ex")" = "e87358e2674f64397ad2d863c008c01465273f83"
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/lib/xberg/extracted_document.ex")" = "dde08da666c8a47a9434337bcea864be1b1fde6f"
+          test "$(git rev-parse "$PRODUCT_COMMIT:Cargo.lock")" = 2c1d1332b69a6a6b7a3ca50efabc545817da9b07
+          test "$(git rev-parse "$PRODUCT_COMMIT:packages/elixir/native/xberg_nif/Cargo.lock")" = 8328365d147ff405944d0f28428912051d9c410c
+          git switch --detach "$PRODUCT_COMMIT"
+          test -z "$(git status --porcelain)"
+          printf 'product_commit=%s product_tree=%s main=%s onenote_head=%s\n' \
+            "$PRODUCT_COMMIT" "$(git show -s --format=%T HEAD)" "$PRODUCT_BASE" "$ONENOTE_HEAD"
+
+      - name: Verify the two pinned OneNote fixtures
+        shell: bash
+        run: |
+          sha256sum --check <<'FIXTURES'
+          83a8d47025dc5329420c48066ed96453aaf98568ee917454d00329d9f53655f2  crates/xberg/tests/fixtures/onenote/testOneNote3.one
+          8cd245ed549043534118a00ce29715147c880c38ca88c3481acc19ae28e980c2  crates/xberg/tests/fixtures/onenote/testOneNoteFromOffice365-2.one
+          FIXTURES
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6100-real-transport
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+
+      - name: Setup Elixir
+        uses: xberg-io/actions/setup-elixir@v1
+        with:
+          elixir-version: "1.19.7"
+          otp-version: "28"
+
+      - name: Install locked E2E dependencies
+        working-directory: e2e/elixir
+        run: |
+          env MIX_ENV=test mix deps.get
+          git diff --exit-code -- mix.lock
+
+      - name: Compile the locked test environment and source-built NIF
+        working-directory: e2e/elixir
+        shell: bash
+        env:
+          MIX_ENV: test
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6100-transport.XXXXXXXX")"
+          printf 'PROOF6100_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+          status=0
+          mix compile >"$dir/compile.log" 2>&1 || status=$?
+          printf 'proof6100 compile_exit=%s\n' "$status"
+          if [[ "$status" != 0 ]]; then
+            grep -Eo 'error\[E[0-9]{4}\]|error: could not compile|failed to run custom build command' "$dir/compile.log" |
+              sort -u || true
+            exit "$status"
+          fi
+          git diff --exit-code -- mix.lock
+
+      - name: Run both real fixture transports and classify all outcomes
+        working-directory: e2e/elixir
+        shell: bash
+        env:
+          MIX_ENV: test
+        run: |
+          set -euo pipefail
+          umask 077
+          cat >"$PROOF6100_DIR/transport.exs" <<'EXS'
+          anchors = [
+            {{37, "91bb93b676cf388917b78fc1ffe3349f2fd85ed5abe61b8ae76ec5976d6aed02"}, {15, "ae45fb0920fd03de3ab967a5b1c195b08fb3b92babfc4a2ce81e044a3b8e2711"}},
+            {{20, "23588afbbec92ab27c8658bc00fbcad441d1b02aa6d3df48cdfcf86f3954a2df"}, {15, "f163fabe403b2677f47edabbc7c864edaacceb29f3599b24668640a08d23eeaa"}},
+          ]
+
+          defmodule OneNoteTransportProof do
+            def stage(name, success) do
+              IO.puts("proof6100 stage=#{name} pass=#{if(success, do: 1, else: 0)}")
+              success
+            end
+
+            def run(paths, anchors) do
+              valid = length(paths) == 2 and
+                Enum.map(paths, &Path.basename/1) == ["testOneNote3.one", "testOneNoteFromOffice365-2.one"]
+
+              with true <- stage(:argv, valid),
+                   true <- stage(:fixtures, Enum.all?(paths, &File.regular?/1)),
+                   true <- stage(:nif_wrapper, Code.ensure_loaded?(Xberg.Native) and
+                     function_exported?(Xberg.Native, :extract_async, 2)) do
+                config = %Xberg.ExtractionConfig{use_cache: false}
+                for {{path, assertions}, index} <- Enum.with_index(Enum.zip(paths, anchors), 1),
+                    transport <- [:path, :bytes] do
+                  result = try do
+                    extract(Path.expand(path), transport, config, assertions)
+                  rescue
+                    error in ErlangError ->
+                      if error.original == :nif_not_loaded, do: :nif_not_loaded, else: :erlang_exception
+                    _ in ArgumentError -> :argument_exception
+                    _ in UndefinedFunctionError -> :undefined_function
+                    _ -> :exception
+                  catch
+                    :exit, _ -> :exit
+                    _, _ -> :caught
+                  end
+                  IO.puts("proof6100 fixture=#{index} transport=#{transport} result=#{result}")
+                  result
+                end
+                |> Enum.all?(&(&1 == :passed))
+              else
+                _ -> false
+              end
+            end
+
+            defp extract(path, :path, config, assertions) do
+              Xberg.extract(input: %Xberg.ExtractInput{kind: :uri, uri: path}, config: config)
+              |> confirm(assertions)
+            end
+
+            defp extract(path, :bytes, config, assertions) do
+              case File.read(path) do
+                {:ok, bytes} ->
+                  Xberg.extract(input: %Xberg.ExtractInput{kind: :bytes, bytes: bytes,
+                    mime_type: "application/msonenote", filename: Path.basename(path)}, config: config)
+                  |> confirm(assertions)
+                {:error, _} -> :fixture_read_error
+              end
+            end
+
+            defp confirm({:error, _}, _), do: :api_error
+            defp confirm({:ok, %Xberg.ExtractionResult{errors: [_ | _]}}, _), do: :result_errors
+
+            defp confirm({:ok, %Xberg.ExtractionResult{results: [%Xberg.ExtractedDocument{} = doc]}},
+                         {current, superseded}) do
+              cond do
+                doc.mime_type != "application/onenote" -> :canonical_mime
+                not is_binary(doc.content) -> :content_type
+                byte_size(doc.content) > 262_144 -> :content_bound
+                not contains?(doc.content, current) -> :current_missing
+                contains?(doc.content, superseded) -> :superseded_present
+                true -> :passed
+              end
+            end
+
+            defp confirm({:ok, %Xberg.ExtractionResult{}}, _), do: :result_count
+            defp confirm(_, _), do: :result_type
+
+            defp contains?(content, {width, sha}) when byte_size(content) >= width do
+              Enum.any?(0..(byte_size(content) - width), fn offset ->
+                sample = binary_part(content, offset, width)
+                Base.encode16(:crypto.hash(:sha256, sample), case: :lower) == sha
+              end)
+            end
+
+            defp contains?(_, _), do: false
+          end
+
+          unless OneNoteTransportProof.run(System.argv(), anchors), do: System.halt(1)
+          EXS
+          log="$PROOF6100_DIR/transport.log"
+          status=0
+          mix run --no-compile "$PROOF6100_DIR/transport.exs" \
+            ../../crates/xberg/tests/fixtures/onenote/testOneNote3.one \
+            ../../crates/xberg/tests/fixtures/onenote/testOneNoteFromOffice365-2.one >"$log" 2>&1 || status=$?
+          python3 - "$log" "$status" <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          import re
+          import sys
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          stages = re.findall(r"(?m)^proof6100 stage=(argv|fixtures|nif_wrapper) pass=([01])$", log)
+          results = re.findall(
+              r"(?m)^proof6100 fixture=([12]) transport=(path|bytes) result="
+              r"(passed|nif_not_loaded|erlang_exception|argument_exception|undefined_function|exception|exit|caught|"
+              r"fixture_read_error|api_error|result_errors|canonical_mime|content_type|content_bound|"
+              r"current_missing|superseded_present|result_count|result_type)$", log)
+          for name, result in stages:
+              print(f"proof6100 stage={name} pass={result}")
+          for fixture, mode, result in results:
+              print(f"proof6100 fixture={fixture} transport={mode} result={result}")
+          if not stages:
+              classes = {
+                  "mix_environment": r"(?im)^\*\* \(Mix\)|Unchecked dependencies",
+                  "nif_load": r"(?i)load_nif|nif_not_loaded|failed to load NIF",
+                  "script_compile": r"(?m)^\*\* \(CompileError\)|^error: .*undefined function",
+              }
+              stage = next((name for name, pattern in classes.items() if re.search(pattern, log)), "pre_script_unknown")
+              print(f"proof6100 fail_stage={stage}")
+          inventory = Counter((fixture, mode) for fixture, mode, _ in results)
+          expected = {(fixture, mode) for fixture in ("1", "2") for mode in ("path", "bytes")}
+          qualified = sum(result == "passed" for _, _, result in results)
+          print(f"proof6100 real_transport_exit={status} qualified={qualified} expected=4")
+          if (status or stages != [("argv", "1"), ("fixtures", "1"), ("nif_wrapper", "1")]
+              or len(results) != 4 or set(inventory) != expected or qualified != 4):
+              raise SystemExit(1)
+          PY
