@@ -1,59 +1,201 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      source_tree:
+        description: Exact signed product tree beneath the diagnostic patch
+        required: true
+        type: string
+      proof_tree:
+        description: Exact signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  tall-strip-attribution:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/proof/6257-product-gates' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_BUILD_WARNINGS: deny
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Require exact current base and attribution-only overlays
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+          INPUT_SOURCE: ${{ inputs.source_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=3790e1d2b8d8ebd312cb9b1f3d7f54dc43202402
+          [[ "$PROOF" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          subject=$(git rev-parse HEAD^)
+          test "$(git show -s --format=%P HEAD)" = "$subject"
+          product=$(git rev-parse "$subject^")
+          test "$(git show -s --format=%P "$subject")" = "$product"
+          test "$(git show -s --format=%P "$product")" = "$base"
+          test "$INPUT_SOURCE" = aa4e05a24e51a637a9fc3e5883cb2be188b823f9
+          test "$(git rev-parse "$product^{tree}")" = "$INPUT_SOURCE"
+          test "$(git rev-parse "$subject^{tree}")" = 05984f64bb5d5a2f604df669d462097211cb49fa
+          test "$(git diff --name-only "$subject" HEAD)" = .github/workflows/ci-rust.yaml
+          test -z "$(git status --porcelain --untracked-files=normal)"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6257-product-gates
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Install the pinned English OCR data
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/6257-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Build once and observe both exact public selectors
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${TESSDATA_PREFIX:?set the pinned English model directory}"
+          printf '%s\n' \
+            'c1d51612ea92e34e7ac0bac621fad1615d14508e4864402839478a45e6001da8  fixtures/repros/tall-scan-strips/jpeg-tall.pdf' \
+            '6c63ee7f951f24aa3a40ad6384e885047697d30fb68f798a5c5892e2c725111c  fixtures/repros/tall-scan-strips/expected.txt' \
+            "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  $TESSDATA_PREFIX/eng.traineddata" |
+            sha256sum --check
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6257-product-gates.XXXXXXXX")"
+          features=pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types
+          cargo_args=(test --locked -p xberg --no-default-features --features "$features" --test pdf_tall_scan_strips)
+          export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_TERM_COLOR=never
+          export RUST_MIN_STACK=16777216 RUST_BACKTRACE=0 OMP_THREAD_LIMIT=1 HF_HUB_OFFLINE=1 XBERG_TESSDATA_SYSTEM_PATHS=0
+          status=0
+          cargo "${cargo_args[@]}" --no-run --message-format=json > "$dir/build.jsonl" 2> "$dir/build.err" || status=$?
+          if [[ "$status" != 0 ]]; then
+            printf 'proof6257-product build_exit=%s\n' "$status"
+            grep -Eo 'error\[E[0-9]{4}\]|error: failed to download|error: could not compile|error: no matching package' "$dir/build.err" |
+              sort -u || true
+            python3 - "$dir/build.jsonl" <<'CODES'
+          import json, re, sys
+          from pathlib import Path
+          codes = set()
+          for line in Path(sys.argv[1]).read_text(errors="replace").splitlines():
+              try:
+                  row = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              if row.get("reason") == "compiler-message" and row["message"].get("level") == "error":
+                  code = (row["message"].get("code") or {}).get("code", "")
+                  if re.fullmatch(r"E[0-9]{4}", code):
+                      codes.add(code)
+          print("proof6257-product compiler_codes=" + (",".join(sorted(codes)) or "none"))
+          CODES
+            exit "$status"
+          fi
+          binary="$(python3 - "$dir/build.jsonl" <<'PY'
+          import json, sys
+          from pathlib import Path
+          rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+          candidates = [
+              row["executable"] for row in rows
+              if row.get("reason") == "compiler-artifact" and row.get("executable")
+              and row["target"]["name"] == "pdf_tall_scan_strips"
+              and row["target"]["kind"] == ["test"] and row["profile"]["test"]
+              and Path(row["target"]["src_path"]).resolve() == Path("crates/xberg/tests/pdf_tall_scan_strips.rs").resolve()
+          ]
+          if len(candidates) != 1 or [row["success"] for row in rows if row.get("reason") == "build-finished"] != [True]:
+              raise SystemExit("proof6257-product build_unqualified=artifact")
+          print(candidates[0])
+          PY
+          )"
+          test -x "$binary"
+          printf 'proof6257-product build_exit=0 artifacts=1\n'
+          export XBERG_PROOF_6257_PRODUCT=1
+          for lane in explicit default; do
+            case "$lane" in
+              explicit) selector=tall_gray_jpeg_recovers_every_source_word_after_render_budget_refusal ;;
+              default) selector=tall_gray_jpeg_recovers_every_source_word_with_default_settings ;;
+            esac
+            export XBERG_CACHE_DIR="$dir/$lane-cache"
+            status=0
+            "$binary" --exact "$selector" --list --color never > "$dir/$lane.list" 2> "$dir/$lane.list.err" || status=$?
+            printf '%s\n' "$status" > "$dir/$lane.list.status"
+            status=0
+            "$binary" --exact "$selector" --show-output --test-threads=1 --color never > "$dir/$lane.out" 2> "$dir/$lane.err" || status=$?
+            printf '%s\n' "$status" > "$dir/$lane.status"
+          done
+          python3 - "$dir" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          cases = {
+              "explicit": ("tall_gray_jpeg_recovers_every_source_word_after_render_budget_refusal",
+                           {99: "strip_warning", 100: "document_words", 104: "page_words", 107: "confidence_count"}),
+              "default": ("tall_gray_jpeg_recovers_every_source_word_with_default_settings",
+                          {316: "strip_warning", 317: "document_words"}),
+          }
+          allowed = re.compile(
+              r"proof6257-product phase=(render|direct|mixed|frame|primary|strip_result|final_certificate|"
+              r"comparison|plan|strip_limit|bytes|source_certificate|blank_bands|jpeg_decode_budget|"
+              r"row_certificate|strip_blocked)"
+              r"(?: [a-z0-9_]+=(?:true|false|-?[0-9]{1,20}|call_allowance|backend_error|accumulator)){1,20}"
+          )
+          qualified = True
+          for lane, (selector, assertions) in cases.items():
+              listed = (root / f"{lane}.list").read_text(errors="replace").splitlines()
+              list_exit = int((root / f"{lane}.list.status").read_text())
+              stdout = (root / f"{lane}.out").read_text(errors="replace")
+              stderr = (root / f"{lane}.err").read_text(errors="replace")
+              raw = stdout + "\n" + stderr
+              exit_code = int((root / f"{lane}.status").read_text())
+              listed_ok = list_exit == 0 and [line for line in listed if line] == [
+                  f"{selector}: test", "1 test, 0 benchmarks"
+              ]
+              red = exit_code == 101
+              expected_status = "FAILED" if red else "ok"
+              expected_summary = "test result: FAILED. 0 passed; 1 failed;" if red else "test result: ok. 1 passed; 0 failed;"
+              exact = (stdout.splitlines().count(f"test {selector} ... {expected_status}") == 1
+                       and sum(line.startswith(expected_summary + " 0 ignored;") for line in stdout.splitlines()) == 1
+                       and stdout.splitlines().count("running 1 test") == 1)
+              panics = re.findall(r"^thread .* panicked at ([^\n]+):\s*$", raw, re.M)
+              anchor = None
+              if len(panics) == 1:
+                  anchor = re.fullmatch(r".*pdf_tall_scan_strips[.]rs:([0-9]+):[0-9]+", panics[0])
+              reason = assertions.get(int(anchor[1]), "unknown") if anchor else "unknown" if panics else "none"
+              rows = [line for line in raw.splitlines() if line.startswith("proof6257-product phase=")]
+              safe_rows = 1 <= len(rows) <= 160 and all(allowed.fullmatch(row) is not None for row in rows)
+              rendered = any(row.startswith("proof6257-product phase=render ") and " retry=true " in row for row in rows)
+              reads = [row for row in rows if re.match(r"^proof6257-product phase=(direct|mixed) ", row)
+                       and " read_ok=true " in row]
+              compared = safe_rows and rendered and bool(reads)
+              qualified_lane = listed_ok and exact and compared and (
+                  (exit_code == 0 and not panics) or (red and reason not in {"none", "unknown"})
+              )
+              print(f"proof6257-product lane={lane} listed={int(listed_ok)} exact={int(exact)} "
+                    f"exit={exit_code} assertion={reason} observed={int(compared)} qualified={int(qualified_lane)}")
+              if safe_rows:
+                  print(*rows, sep="\n")
+              qualified &= qualified_lane
+          sys.exit(0 if qualified else 1)
+          PY
