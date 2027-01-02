@@ -526,7 +526,7 @@ fn segments_need_space_with(
     if numbers_cover_each_other(
         &prev_seg.text,
         &next_seg.text,
-        -advance_gap,
+        prev_end.min(next_end) - prev_start.max(next_start),
         (prev_end - prev_start).min(next_end - next_start),
     ) {
         return true;
@@ -886,6 +886,14 @@ mod tests {
         let upper = segment("64. 848", 330.0, 14.0, 4.0, 59.0);
         let lower = segment("576", 339.0, 6.0, 4.0, 59.0);
         assert!(segments_need_space(&upper, "848", &lower, "576"));
+    }
+
+    #[test]
+    fn right_to_left_pieces_that_only_touch_stay_joined() {
+        // Right-to-left text moves left, so the second piece ends where the first one starts.
+        let first = segment("\u{5d0}\u{5d1}12", 100.0, 20.0, 10.0, 700.0);
+        let second = segment("34\u{5d2}\u{5d3}", 80.0, 20.0, 10.0, 700.0);
+        assert!(!segments_need_space(&first, &first.text, &second, &second.text));
     }
 
     #[test]
