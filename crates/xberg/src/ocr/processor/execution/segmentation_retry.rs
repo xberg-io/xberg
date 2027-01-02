@@ -910,11 +910,15 @@ fn in_reading_order(assigned: &[(usize, WordReading)]) -> Vec<WordReading> {
     pieces.into_iter().flat_map(|(_, _, words)| words).collect()
 }
 
-/// Require every first-read word and preserve the body words' order within this
-/// place. Other places (including independent second-only rows) stay eligible.
+/// Require every first-read word and preserve body word order within each
+/// original row and across the place. Other places stay eligible.
 /// A detached list marker may deliberately move to the front of its item; it
 /// still has to survive the occurrence check.
 fn reflow_holds_first_words(place: &Place, first: &[Line], reflowed: &HashMap<[u32; 4], Vec<WordReading>>) -> bool {
+    let mut row_keys = HashSet::with_capacity(place.first.len());
+    if place.first.iter().any(|&id| !row_keys.insert(first[id].key)) {
+        return false;
+    }
     let first_text = place
         .first
         .iter()
@@ -938,8 +942,15 @@ fn reflow_holds_first_words(place: &Place, first: &[Line], reflowed: &HashMap<[u
         .iter()
         .map(|&id| &first[id])
         .filter(|line| !(is_detached_marker_line(line) && is_list_marker_token(line.text.trim())))
-        .flat_map(|line| word_keys(&line.text))
-        .all(|word| reflowed_words.by_ref().any(|candidate| candidate == word))
+        .all(|line| {
+            let mut row_words = reflowed
+                .get(&line.key)
+                .into_iter()
+                .flatten()
+                .flat_map(|word| word_keys(&word.text));
+            word_keys(&line.text).all(|word| row_words.by_ref().any(|candidate| candidate == word))
+                && word_keys(&line.text).all(|word| reflowed_words.by_ref().any(|candidate| candidate == word))
+        })
 }
 
 /// Merges the two hOCR reads of one page place by place, or `None` when the first read stays: no
@@ -1681,6 +1692,116 @@ mod tests {
             .split_whitespace()
             .all(|word| ordered_words.by_ref().any(|after| after == word));
         assert!(in_order, "the merged page kept the first-read words but reordered them");
+    }
+
+    fn audit_4683_bridge_word_boxes(retry_bravo_box: [u32; 4]) -> (String, String, String) {
+        let first = [
+            ([10, 10, 210, 40], 35, "alpha bravo"),
+            ([10, 65, 210, 95], 35, "charlie delta"),
+        ];
+        let bridge = [10, 10, 265, 95];
+        let mut second = hocr(&[
+            (bridge, 95, "alpha bravo charlie delta cargo"),
+            ([10, 200, 310, 230], 90, "the depot closes"),
+        ]);
+        let step = (bridge[2] - bridge[0]) / 5;
+        for (index, (text, bounds)) in [
+            ("alpha", [10, 10, 78, 40]),
+            ("bravo", retry_bravo_box),
+            ("charlie", [65, 65, 107, 95]),
+            ("delta", [110, 65, 208, 95]),
+            ("cargo", [215, 65, 255, 95]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let index = index as u32;
+            let left = bridge[0] + index * step;
+            let old = word(index, [left, bridge[1], left + step - 2, bridge[3]], 95, text);
+            assert_eq!(second.matches(&old).count(), 1, "one synthetic span to reposition");
+            second = second.replacen(&old, &word(index, bounds, 95, text), 1);
+        }
+        (hocr(&first), second, text_of(&first))
+    }
+
+    #[test]
+    fn audit_4683_retry_preserves_each_first_read_body_row_not_only_flat_word_order() {
+        let (first, retry, original) = audit_4683_bridge_word_boxes([10, 65, 57, 95]);
+        let merged =
+            merge_reads(&first, &retry, None, 0, &original).expect("the independent retry-only row still qualifies");
+        assert!(text_holds_every_word(&merged.text, &original));
+        let mut ordered = merged.text.split_whitespace();
+        assert!(
+            original
+                .split_whitespace()
+                .all(|word| ordered.by_ref().any(|next| next == word))
+        );
+        let actual: Vec<_> = merged
+            .document
+            .elements
+            .iter()
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(
+            actual,
+            ["alpha bravo", "charlie delta", "the depot closes"],
+            "first-read body row ownership"
+        );
+        assert_eq!(merged.text, "alpha bravo\n\ncharlie delta\n\nthe depot closes");
+    }
+
+    #[test]
+    fn audit_4683_an_ordered_retry_bridge_can_add_words_without_moving_first_read_rows() {
+        let (first, retry, original) = audit_4683_bridge_word_boxes([110, 10, 200, 40]);
+        let merged = merge_reads(&first, &retry, None, 0, &original).expect("both retry gains qualify");
+        let actual: Vec<_> = merged
+            .document
+            .elements
+            .iter()
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(actual, ["alpha bravo", "charlie delta cargo", "the depot closes"]);
+        assert_eq!(merged.text, "alpha bravo\n\ncharlie delta cargo\n\nthe depot closes");
+    }
+
+    #[test]
+    fn audit_4683_duplicate_first_read_row_keys_keep_the_original_rows() {
+        let first = hocr(&[
+            ([10, 10, 210, 40], 35, "alpha bravo"),
+            ([10, 10, 210, 40], 35, "alpha bravo"),
+        ]);
+        let retry = hocr(&[
+            ([10, 10, 210, 40], 95, "alpha bravo alpha bravo cargo depot"),
+            ([10, 200, 310, 230], 90, "the depot closes"),
+        ]);
+        let original = "alpha bravo\n\nalpha bravo";
+
+        let first_lines: Vec<_> = hocr_line_summaries(&first, None, None).iter().map(Line::from).collect();
+        let retry_lines: Vec<_> = hocr_line_summaries(&retry, None, None).iter().map(Line::from).collect();
+        let duplicate_row_place = places(&first_lines, &retry_lines)
+            .into_iter()
+            .find(|place| place.first.len() == 2 && place.second.len() == 1)
+            .expect("the two first-read rows share one retry place");
+        assert_eq!(
+            first_lines[duplicate_row_place.first[0]].key,
+            first_lines[duplicate_row_place.first[1]].key
+        );
+        assert_eq!(
+            better_reading(&duplicate_row_place, &first_lines, &retry_lines),
+            Reading::Second
+        );
+
+        let merged =
+            merge_reads(&first, &retry, None, 0, original).expect("the independent retry-only row still qualifies");
+
+        let actual: Vec<_> = merged
+            .document
+            .elements
+            .iter()
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(actual, ["alpha bravo", "alpha bravo", "the depot closes"]);
+        assert_eq!(merged.text, "alpha bravo\n\nalpha bravo\n\nthe depot closes");
     }
 
     #[test]
