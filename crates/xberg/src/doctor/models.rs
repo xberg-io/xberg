@@ -781,6 +781,47 @@ mod tests {
         assert!(cached());
     }
 
+    #[cfg(all(auto_rotate, not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    const OCR_FOLDER_ROOT: &str = "XBERG_DOCTOR_OCR_FOLDER_ROOT";
+
+    #[cfg(all(auto_rotate, not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    fn the_orientation_probe_reads_the_ocr_model_folder() {
+        let root = tempfile::TempDir::new().unwrap();
+        crate::utils::test_support::run_child_test(
+            "doctor::models::tests::orientation_probe_in_the_ocr_folder_child",
+            OCR_FOLDER_ROOT,
+            root.path(),
+            |command| {
+                command
+                    .env(
+                        crate::cache_dir::OCR_MODEL_CACHE_DIR_ENV,
+                        root.path().join("ocr-models"),
+                    )
+                    .env("HF_HUB_CACHE", root.path().join("hub"))
+                    .env_remove(crate::cache_dir::MODEL_PATH_ENV);
+            },
+        );
+    }
+
+    #[cfg(all(auto_rotate, not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    #[ignore = "run in an isolated subprocess by the_orientation_probe_reads_the_ocr_model_folder"]
+    fn orientation_probe_in_the_ocr_folder_child() {
+        let Some(root) = crate::utils::test_support::child_test_root(OCR_FOLDER_ROOT) else {
+            return;
+        };
+
+        assert_eq!(orientation_cached(false, None), Some(Ok(false)));
+        populate(
+            &root.join("ocr-models"),
+            "xberg-io/paddleocr-onnx-models",
+            "bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8",
+            &["v2/classifiers/PP-LCNet_x1_0_doc_ori.onnx"],
+        );
+        assert_eq!(orientation_cached(false, None), Some(Ok(true)));
+    }
+
     #[test]
     fn a_model_that_cannot_be_resolved_fails() {
         let config: ExtractionConfig = serde_json::from_value(serde_json::json!({"ner": {}})).unwrap();
