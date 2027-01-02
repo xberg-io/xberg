@@ -1,59 +1,179 @@
-name: CI Rust
+name: Prove redaction after the deadline
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      product_head:
+        description: Signed candidate commit on the exact main parent
+        required: true
+        type: string
+      proof_tree:
+        description: Exact signed workflow-only proof tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  redaction-deadline:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/proof/6258-redaction-deadline' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BASE: 1c9b17183f73bff24f4cd134ab21b9520fe9e4fb
+      PRODUCT_TREE: 9c4fe5d460abf901c3c397638f08f44828732a40
+      NEGATIVE_TREE: 096be4355b693195ae16f43e7852046cc580f5fe
+      PRODUCT_HEAD: ${{ inputs.product_head }}
+      PROOF_TREE: ${{ inputs.proof_tree }}
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact product and single proof overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha='^[0-9a-f]{40}$'
+          [[ "$PRODUCT_HEAD" =~ $sha && "$PROOF_TREE" =~ $sha ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git show -s --format=%P HEAD)" = "$PRODUCT_HEAD"
+          test "$(git show -s --format=%P "$PRODUCT_HEAD")" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = e1dce6679855597d6316b9e4cf6342a18fffd983
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$PRODUCT_HEAD" HEAD)" = .github/workflows/ci-rust.yaml
+          test_file=crates/xberg/src/core/pipeline/execution/time_limit_tests.rs
+          test "$(git diff --name-only "$BASE" "$PRODUCT_HEAD")" = "$test_file"
+          test "$(git rev-parse "$PRODUCT_HEAD:$test_file")" = a9e7857645dbf58e446bd2dcec1f5fdad89944ed
+          test "$(git rev-parse "$PRODUCT_HEAD:crates/xberg/src/core/pipeline/execution.rs")" = 4e4b005d3670e217f9e573ea06317767f48976d3
+          test -z "$(git status --porcelain)"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 6258-redaction-deadline
+          install-llvm-cov: "false"
+          use-sccache: "true"
+
+      - name: Run stock behavior and the exact temporary mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6258.XXXXXX")"
+          production=crates/xberg/src/core/pipeline/execution.rs
+          test_file=crates/xberg/src/core/pipeline/execution/time_limit_tests.rs
+          mutated=0
+          cleanup() {
+            if [[ "$mutated" == 1 ]]; then git restore --source="$PRODUCT_HEAD" --staged --worktree -- "$production"; fi
+            rm -rf -- "$dir"
+          }
+          trap cleanup EXIT
+          git switch --quiet --detach "$PRODUCT_HEAD"
+          test "$(git write-tree)" = "$PRODUCT_TREE"
+          cat > "$dir/mutation.patch" <<'PATCH6258'
+          diff --git a/crates/xberg/src/core/pipeline/execution.rs b/crates/xberg/src/core/pipeline/execution.rs
+          --- a/crates/xberg/src/core/pipeline/execution.rs
+          +++ b/crates/xberg/src/core/pipeline/execution.rs
+          @@ -91,8 +91,5 @@
+                           // Redaction always runs: dropping it would return the text it exists to remove. ~keep
+          -                let is_builtin_redaction = _builtin_redaction.is_some_and(|builtin| Arc::ptr_eq(builtin, processor));
+          -                if !is_builtin_redaction
+          -                    && time_limit.is_some_and(crate::cancellation::CancellationToken::time_limit_reached)
+          -                {
+          +                if time_limit.is_some_and(crate::cancellation::CancellationToken::time_limit_reached) {
+                               skipped_after_time_limit.push(processor_name);
+                               continue;
+                           }
+          PATCH6258
+          printf '%s  %s\n' a4187818d19743fcf64f7bf19efe60ad42e88c5d11f64ee3f0687223179497d7 \
+            "$dir/mutation.patch" | sha256sum --check --status
+
+          module=core::pipeline::execution::time_limit_tests
+          positive=the_builtin_redaction_processor_still_runs_after_the_limit_is_requested
+          skipped=processors_not_yet_started_when_the_limit_is_requested_are_skipped_and_named
+          ordinary=processors_all_run_when_the_limit_is_not_reached
+          profile=(test --locked -p xberg --no-default-features --features "tokio-runtime,redaction" --lib)
+          run_case() {
+            local lane="$1" case_name="$2" selected=0 status=0
+            local name="$module::$case_name" stem="$dir/$lane-$case_name"
+            cargo "${profile[@]}" -- --exact "$name" --list --color never \
+              > "$stem.list" 2> "$stem.build" || selected=$?
+            printf '%s\n' "$selected" > "$stem.list.status"
+            if [[ "$selected" == 0 ]] && grep -Fxq "$name: test" "$stem.list" \
+              && grep -Fxq '1 test, 0 benchmarks' "$stem.list"; then
+              cargo "${profile[@]}" -- --exact "$name" --show-output --test-threads=1 --color never \
+                > "$stem.out" 2> "$stem.err" || status=$?
+            else
+              status=125
+              touch "$stem.out" "$stem.err"
+            fi
+            printf '%s\n' "$status" > "$stem.status"
+          }
+
+          for case_name in "$positive" "$skipped" "$ordinary"; do run_case candidate "$case_name"; done
+          git apply --check --index "$dir/mutation.patch"
+          git apply --index "$dir/mutation.patch"
+          mutated=1
+          test "$(git write-tree)" = "$NEGATIVE_TREE"
+          test "$(git diff --cached --name-only "$PRODUCT_HEAD")" = "$production"
+          test "$(git rev-parse ":$production")" = 6736dfb328b26d0850d3f6422e35a084aaeb7cac
+          test "$(git rev-parse ":$test_file")" = a9e7857645dbf58e446bd2dcec1f5fdad89944ed
+          git diff --quiet
+          for case_name in "$positive" "$skipped" "$ordinary"; do run_case mutation "$case_name"; done
+          git restore --source="$PRODUCT_HEAD" --staged --worktree -- "$production"
+          mutated=0
+          test "$(git write-tree)" = "$PRODUCT_TREE"
+          test -z "$(git status --porcelain)"
+
+          python3 - "$dir" "$module" "$positive" "$skipped" "$ordinary" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          root, module, positive, skipped, ordinary = sys.argv[1:]
+          counts = {"candidate": 0, "mutation": 0}
+          for lane in counts:
+              for case_name in (positive, skipped, ordinary):
+                  stem = Path(root) / f"{lane}-{case_name}"
+
+                  def read(extension):
+                      return Path(f"{stem}.{extension}").read_text(errors="replace")
+
+                  name = f"{module}::{case_name}"
+                  listed = (int(read("list.status")) == 0
+                            and read("list").splitlines().count(f"{name}: test") == 1
+                            and read("list").splitlines().count("1 test, 0 benchmarks") == 1)
+                  stdout = read("out")
+                  collected = stdout.splitlines().count("running 1 test") == 1
+                  exit_code = int(read("status"))
+                  expected_red = lane == "mutation" and case_name == positive
+                  expected_result = "FAILED" if expected_red else "ok"
+                  expected_summary = ("test result: FAILED. 0 passed; 1 failed; 0 ignored;"
+                                      if expected_red else "test result: ok. 1 passed; 0 failed; 0 ignored;")
+                  result = stdout.splitlines().count(f"test {name} ... {expected_result}") == 1
+                  summary = sum(line.startswith(expected_summary) for line in stdout.splitlines()) == 1
+                  complete = stdout + "\n" + read("err")
+                  marker = re.findall(r"^assertion `left == right` failed: 6258-redaction-content-control: [^\n]+\n"
+                                      r"\s*left: \"the secret word\"\n\s*right: \"the \[REDACTED\] word\"$",
+                                      complete, re.M)
+                  compiler = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]", complete + "\n" + read("build"), re.M)))
+                  qualified = (listed and collected and result and summary and not compiler
+                               and exit_code == (101 if expected_red else 0)
+                               and len(marker) == int(expected_red))
+                  counts[lane] += int(qualified)
+                  print(f"proof6258 lane={lane} selector={case_name} listed={int(listed)} collected={int(collected)} "
+                        f"exit={exit_code} expected_red={int(expected_red)} marker={len(marker)} qualified={int(qualified)} "
+                        f"compiler_codes={','.join(compiler) or 'none'}")
+          print(f"proof6258 candidate={counts['candidate']}/3 mutation={counts['mutation']}/3")
+          sys.exit(0 if counts == {"candidate": 3, "mutation": 3} else 1)
+          PY
