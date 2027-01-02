@@ -429,11 +429,48 @@ fn a_ruled_table_under_opaque_paint_is_not_printed() {
     }
 }
 
+fn proof6274_public_route(route: &str, document: &ExtractedDocument) {
+    use sha2::{Digest, Sha256};
+
+    let ocr = usize::from(document.metadata.ocr_used);
+    let tables = document.tables.len();
+    let elements = document
+        .elements
+        .iter()
+        .filter(|element| element.element_type == ElementType::Table)
+        .count();
+    let markdown = markdown_tables(&document.content);
+    let content = hex::encode(Sha256::digest(document.content.as_bytes()));
+    let first_anchor = usize::from(document.content.contains("Description"));
+    let second_anchor = usize::from(document.content.contains("Operand 3"));
+    eprintln!(
+        "proof6274 public route={route} ocr={ocr} tables={tables} table_elements={elements} markdown={markdown} first_anchor={first_anchor} second_anchor={second_anchor} digest={content}"
+    );
+    for (index, table) in document.tables.iter().enumerate().take(8) {
+        let rows = table.cells.len();
+        let columns = table.cells.iter().map(Vec::len).max().unwrap_or(0);
+        let frame = usize::from(table.bounding_box.is_some());
+        let cells = serde_json::to_vec(&table.cells).expect("serializable cells");
+        let digest = hex::encode(Sha256::digest(cells));
+        eprintln!("proof6274 public_table route={route} index={index} rows={rows} columns={columns} frame={frame} digest={digest}");
+    }
+}
+
 fn assert_two_ruled_tables_are_printed(ocr_mode: OcrMode) {
     let pdf = two_ruled_tables();
 
     let elements = extract(&pdf, ocr_mode.clone(), OutputFormat::Plain, ResultFormat::ElementBased);
     let markdown = extract(&pdf, ocr_mode, OutputFormat::Markdown, ResultFormat::Unified);
+
+    if std::env::var_os("XBERG_PROOF_6274").is_some() {
+        use sha2::{Digest, Sha256};
+
+        let fixture = hex::encode(Sha256::digest(&pdf));
+        let model = hex::encode(Sha256::digest(xberg_tesseract::bundled_eng_traineddata().expect("bundled English")));
+        eprintln!("proof6274 pins fixture={fixture} english={model}");
+        proof6274_public_route("plain", &elements);
+        proof6274_public_route("markdown", &markdown);
+    }
 
     assert!(elements.metadata.ocr_used, "OCR reads the page");
     assert_eq!(elements.tables.len(), 2);
