@@ -45,8 +45,8 @@ The full-registry counts are verified against published claims by
 
 ## Extractor modules
 
-- Office: DOCX, PPTX, PPT, DOC, XLSX/XLS, ODT, ODP, iWork, HWP/HWPX, and WordPerfect under
-  `extractors/{docx,pptx,ppt,doc,excel,odt,odp,hwp,hwpx,wordperfect}.rs` and `extractors/iwork/`.
+- Office: DOCX, PPTX, PPT, DOC, XLSX/XLS, ODT, ODP, iWork, HWP/HWPX, OneNote, and WordPerfect under
+  `extractors/{docx,pptx,ppt,doc,excel,odt,odp,hwp,hwpx,onenote,wordperfect}.rs` and `extractors/iwork/`.
 - Markup: Markdown, text, RST, Org, RTF, AsciiDoc, Typst, and Djot under
   `extractors/{markdown,text,rst,orgmode,asciidoc,typst}.rs` and `extractors/{rtf,djot_format}/`.
 - Academic: LaTeX, BibTeX, JATS, Jupyter, DocBook, EPUB, and FictionBook under

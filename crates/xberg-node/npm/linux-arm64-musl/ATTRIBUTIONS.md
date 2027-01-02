@@ -282,6 +282,19 @@ Test documents derived from the `numbers-parser` test suite:
 
 ---
 
+## Apache Tika OneNote Test Fixtures
+
+Two OneNote section files from the Apache Tika test suite:
+
+- **Source**: <https://github.com/apache/tika> (commit `547ce4af36acac6006c4112351d575ead0a45595`)
+- **License**: Apache-2.0
+- **Copyright**: The Apache Software Foundation
+- **Usage**: Test documents only (no code copied)
+- **Modifications**: None
+- **Location**: `crates/xberg/tests/fixtures/onenote/`
+
+---
+
 ## yake-rust
 
 YAKE keyword extraction algorithm vendored into xberg:
