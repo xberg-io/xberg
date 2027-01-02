@@ -668,7 +668,8 @@ impl<'doc> TextExtractor<'doc> {
                     Some(lead_threshold) if idx == 0 => lead_threshold,
                     _ => self.calculate_adaptive_tj_threshold(),
                 };
-                gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap)
+                // The half-cell rule measures the whole gap after the glyph, letter spacing included. ~keep
+                gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap - pull.letters)
             }
         };
         if word_gap {

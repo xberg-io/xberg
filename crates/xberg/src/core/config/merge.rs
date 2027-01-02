@@ -36,6 +36,7 @@ const REPLACED_POINTERS: &[&str] = &[
     "/ocr_switches",
     "/structured_extraction/schema",
     "/ocr/backend_options",
+    "/images/archive_member_image_ocr",
 ];
 
 /// Tagged enums and their tag key. An override that names another variant replaces the value, so
@@ -749,6 +750,21 @@ mod tests {
             result.chunking.unwrap().sizing,
             crate::core::config::ChunkSizing::Characters
         ));
+    }
+
+    #[test]
+    fn archive_image_ocr_rules_replace_the_whole_map() {
+        let base = base_from(json!({
+            "images": {"archive_member_image_ocr": {"application/pdf": false, "application/docx": true}}
+        }));
+        let result = merged(&base, json!({"images": {"archive_member_image_ocr": {}}}));
+        assert!(
+            result
+                .images
+                .expect("image options")
+                .archive_member_image_ocr
+                .is_empty()
+        );
     }
 
     #[test]

@@ -67,6 +67,8 @@ pub(super) struct ImageExtractionConfigWire {
     text_layer_image_policy: TextLayerImagePolicy,
     #[serde(default)]
     text_layer_max_image_dimension: Option<u32>,
+    #[serde(default)]
+    archive_member_image_ocr: std::collections::HashMap<String, bool>,
     #[serde(default, rename = "include_data_base64")]
     _legacy_include_data_base64: Option<bool>,
 }
@@ -94,6 +96,7 @@ impl TryFrom<ImageExtractionConfigWire> for ImageExtractionConfig {
             svg: wire.svg,
             text_layer_image_policy: wire.text_layer_image_policy,
             text_layer_max_image_dimension: wire.text_layer_max_image_dimension,
+            archive_member_image_ocr: super::types::normalize_archive_image_ocr_rules(&wire.archive_member_image_ocr)?,
         })
     }
 }

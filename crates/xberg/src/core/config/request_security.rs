@@ -67,9 +67,36 @@ fn ocr_no_wider_than(operator: &Value, run: &Value) -> bool {
     let disabled = |config: &Value| ocr_mode_name(config) == "disabled";
     // Each default is the one that holds while there is an `ocr` section, as there is wherever a
     // VLM OCR stage runs.
-    let embedded = |config: &Value| {
-        !disabled(config) && on(config, "/ocr_embedded_images", true) && on(config, "/images/run_ocr_on_images", true)
+    let rules = |config: &Value| match config
+        .pointer("/images/archive_member_image_ocr")
+        .filter(|value| !value.is_null())
+    {
+        Some(value) => serde_json::from_value::<std::collections::HashMap<String, bool>>(value.clone())
+            .ok()
+            .and_then(|rules| super::extraction::normalize_archive_image_ocr_rules(&rules).ok()),
+        None => Some(std::collections::HashMap::new()),
     };
+    let (Some(operator_rules), Some(run_rules)) = (rules(operator), rules(run)) else {
+        return false;
+    };
+    let embedded = |config: &Value, rule: Option<bool>| {
+        !disabled(config)
+            && on(config, "/ocr_embedded_images", true)
+            && rule.unwrap_or_else(|| on(config, "/images/run_ocr_on_images", true))
+    };
+    let image_selection_is_narrower = [None]
+        .into_iter()
+        .chain(operator_rules.keys().chain(run_rules.keys()).map(Some))
+        .all(|mime| {
+            let operator_rule = mime.and_then(|mime| operator_rules.get(mime).copied());
+            let run_rule = mime.and_then(|mime| run_rules.get(mime).copied());
+            embedded(operator, operator_rule) || !embedded(run, run_rule)
+        });
+    let archived_pdf_inline = |config: &Value, rule: Option<&bool>| {
+        !disabled(config) && on(config, "/pdf_options/ocr_inline_images", false) && rule != Some(&false)
+    };
+    let pdf_inline_selection_is_narrower = archived_pdf_inline(operator, operator_rules.get("application/pdf"))
+        || !archived_pdf_inline(run, run_rules.get("application/pdf"));
     let text_layer_policy = |config: &Value| {
         config
             .pointer("/images/text_layer_image_policy")
@@ -80,7 +107,8 @@ fn ocr_no_wider_than(operator: &Value, run: &Value) -> bool {
     let requested_policy = text_layer_policy(run);
     let images_per_page = |config: &Value| config.pointer("/images/max_images_per_page").and_then(Value::as_u64);
     ocr_mode_no_wider_than(operator, run)
-        && (embedded(operator) || !embedded(run))
+        && image_selection_is_narrower
+        && pdf_inline_selection_is_narrower
         && images_per_page(operator)
             .is_none_or(|bound| images_per_page(run).is_some_and(|requested| requested <= bound))
         && [

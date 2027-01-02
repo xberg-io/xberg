@@ -139,6 +139,9 @@ pub(super) struct TjPull {
     /// A positive `Tc` as wide as a word gap that the offsets take back between the letters of a
     /// word ([`TextExtractor::tj_taken_back_tracking`]), or 0.
     pub(super) tracking: f32,
+    /// The letter spacing that the offsets put after every glyph ([`TextExtractor::tj_letter_spacing`]),
+    /// or 0.
+    pub(super) letters: f32,
 }
 
 /// A pull an array took back, with the `Tc` and font size it was taken back under. ~keep
@@ -227,9 +230,13 @@ impl<'doc> TextExtractor<'doc> {
         let pull = -state.char_space * 1000.0 / state.font_size;
         if state.char_space >= 0.0 || state.font_size <= 0.0 || !pull.is_finite() {
             self.tj_pull_carry = None;
-            return TjPull {
+            let pull = TjPull {
                 tracking: self.tj_taken_back_tracking(array),
                 ..TjPull::default()
+            };
+            return TjPull {
+                letters: self.tj_letter_spacing(array, pull),
+                ..pull
             };
         }
         let simple_font = state
@@ -248,6 +255,7 @@ impl<'doc> TextExtractor<'doc> {
             lead,
             lead_index: lead_offset_index(array),
             tracking: 0.0,
+            letters: 0.0,
         };
         if !simple_font {
             self.tj_pull_carry = None;
@@ -325,9 +333,12 @@ impl<'doc> TextExtractor<'doc> {
 
     /// The `TJ` offset at `index` of `array` as the word-boundary threshold judges it, in thousandths of
     /// an em: the first nonzero offset after a glyph also takes back `pull`, the
-    /// [`Self::tj_compensated_pull`] of the array, which the pen moved once after that glyph. ~keep
+    /// [`Self::tj_compensated_pull`] of the array, which the pen moved once after that glyph, and leaves
+    /// out the letter spacing of the array. ~keep
     pub(super) fn tj_offset_glyph_gap(array: &[TextElement], index: usize, offset: f32, pull: TjPull) -> f32 {
-        if pull.glyph > 0.0 && glyph_before_offset(array, index).is_some() {
+        if pull.letters > 0.0 && glyph_before_offset(array, index).is_some() {
+            letter_spacing::gap_past_letter_spacing(offset, pull.letters)
+        } else if pull.glyph > 0.0 && glyph_before_offset(array, index).is_some() {
             offset + pull.glyph
         } else if pull.lead > 0.0 && pull.lead_index == Some(index) {
             offset + pull.lead

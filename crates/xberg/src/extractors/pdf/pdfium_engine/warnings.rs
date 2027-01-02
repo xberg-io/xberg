@@ -41,7 +41,10 @@ const GAPS: &[Gap] = &[
         message: "the pdfium backend cannot apply ocr_strategy scanned_pages; no OCR was run",
     },
     Gap {
-        requested: |config| pdf_option(config, |pdf| pdf.ocr_inline_images),
+        requested: |config| {
+            config.runtime.archive_member_image_ocr_override != Some(false)
+                && pdf_option(config, |pdf| pdf.ocr_inline_images)
+        },
         message: "the pdfium backend cannot apply pdf_options.ocr_inline_images; images were not read",
     },
     Gap {
@@ -198,6 +201,21 @@ mod tests {
     #[test]
     fn should_not_warn_when_nothing_unsupported_is_requested() {
         assert!(messages(&quiet_config()).is_empty());
+    }
+
+    #[test]
+    fn archive_member_inline_ocr_veto_suppresses_its_warning_but_direct_pdf_keeps_it() {
+        let mut config = quiet_config();
+        config.pdf_options.as_mut().unwrap().ocr_inline_images = true;
+        config.runtime.archive_member_image_ocr_override = Some(false);
+        assert!(messages(&config).is_empty());
+
+        config.runtime.archive_member_image_ocr_override = None;
+        config.ocr_mode = crate::OcrMode::Disabled;
+        assert_eq!(
+            messages(&config).as_slice(),
+            ["the pdfium backend cannot apply pdf_options.ocr_inline_images; images were not read"]
+        );
     }
 
     #[test]
