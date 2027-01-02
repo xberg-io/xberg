@@ -1,59 +1,369 @@
-name: CI Rust
+name: Proof 5867 Go byte passing
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed workflow overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-5867-go-current-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  go-byte-passing:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5867-go-current'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      PRODUCT: 3c9dc3bb2b0b8458df060a0beb3c4853d9128c97
+      PRODUCT_TREE: 440d77bda5630f6a6e3c07ab850162a86dc00118
+      PROOF_TREE: ${{ inputs.proof_tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact product and one workflow overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PROOF_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA $PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$PRODUCT" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(sed -n 's/^alef_version = "\(.*\)"$/\1/p' alef.toml)" = 1.6.0
+          printf 'proof5867 source=%s tree=%s\n' "$PRODUCT" "$PRODUCT_TREE"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install-args: go
+
+      - uses: xberg-io/actions/check-toolchain@v1
+
+      - name: Setup Rust for the Go FFI
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5867-go-current
+          target: x86_64-unknown-linux-gnu
+
+      - name: Install FFI system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: 1.32.0
+          strategy: system
+
+      - name: Build the pinned Go FFI
+        id: ffi
+        uses: xberg-io/actions/build-rust-ffi@v1
+        with:
+          crate-name: xberg-ffi
+
+      - name: Stage and hash the same-source Linux Go FFI
+        id: stage
+        env:
+          NATIVE_ARTIFACT: ${{ steps.ffi.outputs.shared-library-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'printf "proof5867 stage_failure_line=%s\n" "$LINENO" >&2' ERR
+          test "$(uname -m)" = x86_64
+          test -n "$NATIVE_ARTIFACT"
+          test -s "$NATIVE_ARTIFACT"
+          test "$(realpath "$NATIVE_ARTIFACT")" = "$(realpath target/release/libxberg_ffi.so)"
+          cmp -s crates/xberg-ffi/include/xberg.h packages/go/include/xberg.h
+          bash scripts/stage_go_native_local.sh
+          stage="$PWD/packages/go/.lib/linux-x86_64"
+          cmp -s "$NATIVE_ARTIFACT" "$stage/libxberg_ffi.so"
+          soname="$(readelf -d "$stage/libxberg_ffi.so" | sed -nE 's/.*\(SONAME\).*\[([^]]+)\].*/\1/p')"
+          test "$soname" = libxberg_ffi.so.1
+          ln -s libxberg_ffi.so "$stage/$soname"
+          scratch="$(mktemp -d "$RUNNER_TEMP/5867-go-current.XXXXXXXX")"
+          printf 'GO_PROOF_DIR=%s\nGO_PROOF_LIB=%s\n' "$scratch" "$stage/$soname" >> "$GITHUB_ENV"
+          printf 'LD_LIBRARY_PATH=%s\n' "$stage${ORT_LIB_LOCATION:+:$ORT_LIB_LOCATION}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          printf 'proof5867 ffi_stage=1 soname=%s sha256=%s\n' "$soname" "$(sha256sum "$stage/libxberg_ffi.so" | cut -d' ' -f1)"
+
+      - name: Compile and run exactly six generated byte-input E2E cases
+        id: fixtures
+        env:
+          MOCK_SERVER_URL: http://127.0.0.1:1
+        working-directory: e2e/go
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$GO_PROOF_DIR"
+          status=0
+          go test -c -o "$dir/go-e2e.test" . > "$dir/test-build.out" 2> "$dir/test-build.err" || status=$?
+          printf 'proof5867 fixture_build_exit=%s\n' "$status"
+          if [[ "$status" != 0 ]]; then
+            grep -Eo 'cannot find -lxberg_ffi|undefined reference|fatal error: xberg[.]h|no required module provides package|undefined: [A-Za-z0-9_]+' \
+              "$dir/test-build.err" | sort -u | head -20 || true
+            exit "$status"
+          fi
+          expected='^(Test_ApiExtractBytesInput|Test_ApiExtractBatchBytes|Test_ApiExtractBatchBytesWithConfig|Test_ExtractBatchBytesHappy|Test_ExtractBatchBytesInvalidMime|Test_ExtractBatchBytesMixedFormat)$'
+          list_status=0
+          "$dir/go-e2e.test" -test.list "$expected" > "$dir/test-list.out" 2> "$dir/test-list.err" || list_status=$?
+          status=0
+          LD_DEBUG=libs LD_DEBUG_OUTPUT="$dir/fixtures-loader" \
+            go tool test2json -t -p github.com/xberg-io/xberg/packages/go/e2e "$dir/go-e2e.test" \
+              -test.v=test2json -test.count=1 -test.run "$expected" > "$dir/test-events.jsonl" 2> "$dir/test-run.err" || status=$?
+          python3 - "$dir" "$list_status" "$status" "$GO_PROOF_LIB" <<'PY'
+          from collections import Counter
+          import json, os, re, sys
+          from pathlib import Path
+
+          root, list_exit, run_exit, library = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4])
+          expected = {
+              "Test_ApiExtractBytesInput", "Test_ApiExtractBatchBytes",
+              "Test_ApiExtractBatchBytesWithConfig", "Test_ExtractBatchBytesHappy",
+              "Test_ExtractBatchBytesInvalidMime", "Test_ExtractBatchBytesMixedFormat",
+          }
+          listed = (root / "test-list.out").read_text(errors="replace").splitlines()
+          counts = {name: Counter() for name in expected}
+          package = Counter()
+          unexpected = 0
+          safe_errors = set()
+          for name in ("test-list.err", "test-run.err"):
+              if "error while loading shared libraries:" in (root / name).read_text(errors="replace"):
+                  safe_errors.add("loader")
+          for row in (root / "test-events.jsonl").read_text(errors="replace").splitlines():
+              item = json.loads(row)
+              action, name = item.get("Action"), item.get("Test")
+              if name in counts:
+                  counts[name][action] += 1
+              elif name is None and action in {"pass", "fail", "skip"}:
+                  package[action] += 1
+              elif name is not None and action in {"run", "pass", "fail", "skip"}:
+                  unexpected += 1
+              if action == "output":
+                  output = item.get("Output", "")
+                  for needle, label in [
+                      ("error while loading shared libraries:", "loader"),
+                      ("config parse failed:", "input_parse"),
+                      ("call failed:", "native_call"),
+                      ("equals mismatch:", "golden_value"),
+                      ("panic:", "panic"),
+                  ]:
+                      if needle in output:
+                          safe_errors.add(label)
+          resolved = []
+          for trace in root.glob("fixtures-loader.*"):
+              resolved.extend(Path(path) for path in re.findall(
+                  r"(?m)calling init: (\S*/libxberg_ffi[.]so(?:[.]1)?)\s*$",
+                  trace.read_text(errors="replace"),
+              ))
+          loaded = len(resolved) == 1 and resolved[0].is_file() and os.path.samefile(resolved[0], library)
+          print(f"proof5867 fixture_list_exit={list_exit} fixture_run_exit={run_exit} "
+                f"listed_named={sum(name in expected for name in listed)} loaded_exact={int(loaded)} "
+                f"unexpected_test_events={unexpected} "
+                f"diagnostics={','.join(sorted(safe_errors)) or 'none'}")
+          for name, result in sorted(counts.items()):
+              print(f"proof5867 case={name} run={result['run']} pass={result['pass']} skip={result['skip']} fail={result['fail']}")
+          if (list_exit or run_exit or unexpected or Counter(listed) != Counter(expected) or not loaded
+              or package != Counter({"pass": 1})
+              or not all(result["run"] == result["pass"] == 1 and not (result["skip"] or result["fail"])
+                         for result in counts.values())):
+              raise SystemExit(1)
+          print("proof5867 generated_byte_cases=6")
+          PY
+
+      - name: Verify the 20 MB native calls and measure encoding only
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        working-directory: e2e/go
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$GO_PROOF_DIR"
+          cat > "$dir/byte-probe.go" <<'GO'
+          package main
+
+          import (
+            "crypto/sha256"
+            "encoding/json"
+            "fmt"
+            "runtime"
+            "strings"
+            "time"
+
+            xberg "github.com/xberg-io/xberg/packages/go/v2"
+          )
+
+          const inputSize = 20_000_000
+
+          type legacyInput struct {
+            Kind string `json:"kind"`
+            Bytes []int `json:"bytes"`
+            MimeType string `json:"mime_type"`
+          }
+
+          func directMetadata(input xberg.ExtractInput) []byte {
+            input.Bytes = nil
+            encoded := mustMarshal(input)
+            var fields map[string]json.RawMessage
+            if err := json.Unmarshal(encoded, &fields); err != nil { panic(err) }
+            delete(fields, "bytes")
+            return mustMarshal(fields)
+          }
+
+          func mustMarshal(value any) []byte {
+            encoded, err := json.Marshal(value)
+            if err != nil { panic(err) }
+            return encoded
+          }
+
+          func measure(name string, encode func() []byte) {
+            durations := make([]time.Duration, 3)
+            var wireBytes int
+            var allocated uint64
+            for run := range durations {
+              runtime.GC()
+              var before, after runtime.MemStats
+              runtime.ReadMemStats(&before)
+              started := time.Now()
+              encoded := encode()
+              durations[run] = time.Since(started)
+              runtime.ReadMemStats(&after)
+              wireBytes = len(encoded)
+              allocated += after.TotalAlloc - before.TotalAlloc
+            }
+            fmt.Printf("encoding=%s wire_bytes=%d median_ns=%d mean_alloc_bytes=%d\n",
+              name, wireBytes, median(durations), allocated/uint64(len(durations)))
+          }
+
+          func median(values []time.Duration) int64 {
+            if values[0] > values[1] { values[0], values[1] = values[1], values[0] }
+            if values[1] > values[2] { values[1], values[2] = values[2], values[1] }
+            if values[0] > values[1] { values[0], values[1] = values[1], values[0] }
+            return values[1].Nanoseconds()
+          }
+
+          func main() {
+            payload := []byte(strings.Repeat("x", inputSize))
+            kind := xberg.ExtractInputKindBytes
+            mime := "text/plain"
+            input := xberg.ExtractInput{Kind: &kind, Bytes: payload, MimeType: &mime}
+            digest := sha256.Sum256(payload)
+
+            legacyPayload := []byte("generated legacy integer-array input")
+            legacyInputJSON := mustMarshal(legacyInput{Kind: "bytes", Bytes: bytesAsInts(legacyPayload), MimeType: mime})
+            legacyBatch, err := xberg.ExtractBatchJSON("["+string(legacyInputJSON)+"]", xberg.ExtractionConfig{})
+            if err != nil { panic(err) }
+            if len(legacyBatch.Results) != 1 || legacyBatch.Results[0].Content != string(legacyPayload) {
+              panic("legacy integer-array batch JSON did not preserve the exact payload")
+            }
+
+            result, err := xberg.Extract(input, xberg.ExtractionConfig{})
+            if err != nil { panic(err) }
+            if len(result.Results) != 1 || len(result.Results[0].Content) != inputSize ||
+              sha256.Sum256([]byte(result.Results[0].Content)) != digest {
+              panic("single-input native byte-passing did not preserve the exact payload")
+            }
+
+            batch, err := xberg.ExtractBatch([]xberg.ExtractInput{input}, xberg.ExtractionConfig{})
+            if err != nil { panic(err) }
+            if len(batch.Results) != 1 || len(batch.Results[0].Content) != inputSize ||
+              sha256.Sum256([]byte(batch.Results[0].Content)) != digest {
+              panic("batch byte-passing did not preserve the exact payload")
+            }
+
+            base64JSON := mustMarshal(input)
+            directJSON := directMetadata(input)
+            legacyJSON := mustMarshal(legacyInput{Kind: "bytes", Bytes: bytesAsInts(payload), MimeType: mime})
+            if len(directJSON) == 0 || len(directJSON) >= 128 || len(base64JSON) <= inputSize ||
+              len(base64JSON) >= inputSize*2 || len(legacyJSON) <= len(base64JSON) {
+              panic("wire-size control did not distinguish legacy, Base64, and direct metadata paths")
+            }
+            measure("legacy_integer_array", func() []byte {
+              return mustMarshal(legacyInput{Kind: "bytes", Bytes: bytesAsInts(payload), MimeType: mime})
+            })
+            measure("base64_json", func() []byte { return mustMarshal(input) })
+            measure("direct_metadata", func() []byte { return directMetadata(input) })
+            fmt.Printf("legacy_integer_array_json=preserved input_bytes=%d output_bytes=%d sha256=%x base64_wire_bytes=%d direct_metadata_bytes=%d legacy_wire_bytes=%d direct_abi_bytes=%d\n",
+              inputSize, len(result.Results[0].Content), digest, len(base64JSON), len(directJSON), len(legacyJSON), inputSize+len(directJSON))
+          }
+
+          func bytesAsInts(payload []byte) []int {
+            values := make([]int, len(payload))
+            for index, value := range payload { values[index] = int(value) }
+            return values
+          }
+          GO
+          build_exit=0
+          go build -o "$dir/byte-probe" "$dir/byte-probe.go" > "$dir/probe-build.log" 2>&1 || build_exit=$?
+          printf 'proof5867 benchmark_build_exit=%s\n' "$build_exit"
+          if [[ "$build_exit" != 0 ]]; then
+            grep -Eo 'cannot find -lxberg_ffi|undefined reference|fatal error: xberg[.]h|no required module provides package|undefined: [A-Za-z0-9_]+' \
+              "$dir/probe-build.log" | sort -u | head -20 || true
+            exit "$build_exit"
+          fi
+          run_exit=0
+          LD_DEBUG=libs LD_DEBUG_OUTPUT="$dir/benchmark-loader" \
+            "$dir/byte-probe" > "$dir/probe-result.out" 2> "$dir/probe-result.err" || run_exit=$?
+          python3 - "$dir" "$run_exit" "$GO_PROOF_LIB" <<'PY'
+          from collections import Counter
+          from hashlib import sha256
+          import os, re, sys
+          from pathlib import Path
+
+          root, run_exit, library = Path(sys.argv[1]), int(sys.argv[2]), Path(sys.argv[3])
+          resolved = []
+          for trace in root.glob("benchmark-loader.*"):
+              resolved.extend(Path(path) for path in re.findall(
+                  r"(?m)calling init: (\S*/libxberg_ffi[.]so(?:[.]1)?)\s*$",
+                  trace.read_text(errors="replace"),
+              ))
+          loaded = len(resolved) == 1 and resolved[0].is_file() and os.path.samefile(resolved[0], library)
+          errors = (root / "probe-result.err").read_text(errors="replace")
+          labels = [label for message, label in [
+              ("error while loading shared libraries:", "loader"),
+              ("legacy integer-array batch JSON did not preserve", "legacy_result"),
+              ("single-input native byte-passing did not preserve", "direct_result"),
+              ("batch byte-passing did not preserve", "batch_result"),
+              ("wire-size control did not distinguish", "wire_size"),
+              ("panic:", "panic"),
+          ] if message in errors]
+          print(f"proof5867 benchmark_run_exit={run_exit} benchmark_loaded_exact={int(loaded)} "
+                f"diagnostics={','.join(labels) or 'none'}")
+          if run_exit or not loaded:
+              raise SystemExit(1)
+          output = (root / "probe-result.out").read_text(errors="replace")
+          measurements = re.findall(
+              r"(?m)^encoding=(legacy_integer_array|base64_json|direct_metadata) wire_bytes=(\d+) "
+              r"median_ns=(\d+) mean_alloc_bytes=(\d+)$", output,
+          )
+          receipt = re.findall(
+              r"(?m)^legacy_integer_array_json=preserved input_bytes=(\d+) output_bytes=(\d+) "
+              r"sha256=([0-9a-f]{64}) base64_wire_bytes=(\d+) direct_metadata_bytes=(\d+) "
+              r"legacy_wire_bytes=(\d+) direct_abi_bytes=(\d+)$", output,
+          )
+          kinds = ("legacy_integer_array", "base64_json", "direct_metadata")
+          if Counter(name for name, *_ in measurements) != Counter(kinds) or len(receipt) != 1:
+              raise SystemExit("proof5867 missing encoding measurement or payload receipt")
+          input_size, output_size, digest, base64, metadata, legacy, direct = receipt[0]
+          size = 20_000_000
+          if (int(input_size) != size or int(output_size) != size or digest != sha256(b"x" * size).hexdigest()
+              or not 0 < int(metadata) < 128 or not size < int(base64) < 2 * size
+              or int(legacy) <= int(base64) or int(direct) != size + int(metadata)):
+              raise SystemExit("proof5867 wrong payload digest or inconsistent encoding sizes")
+          expected_lengths = dict(zip(kinds, (legacy, base64, metadata), strict=True))
+          for name, wire_bytes, median_ns, mean_alloc_bytes in measurements:
+              if wire_bytes != expected_lengths[name] or min(int(median_ns), int(mean_alloc_bytes)) <= 0:
+                  raise SystemExit("proof5867 incomplete nonzero encoding measurement")
+              print(f"proof5867 encoding_only={name} measured_bytes={wire_bytes} "
+                    f"median_ns={median_ns} mean_alloc_bytes={mean_alloc_bytes}")
+          print(f"proof5867 legacy_json=1 direct_single=1 base64_batch=1 payload_bytes={size} "
+                f"sha256={digest} batch_base64_input_json_bytes={base64} direct_estimated_total_bytes={direct}")
+          PY
