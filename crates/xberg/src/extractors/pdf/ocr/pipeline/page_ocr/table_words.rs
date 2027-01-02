@@ -11,8 +11,8 @@ use crate::types::internal::table_grid::TableGridSidecar;
 use crate::types::{OcrCellWord, OcrTableRead, Table};
 
 /// The step of one page: [`drop_tables_held_by_another`], only for a read whose receipt says that its
-/// backend did not turn the raster. The places of the words of a turned read are parts of the turned
-/// raster, so all tables of such a read stay, and so do the tables of a read without a receipt.
+/// backend did not turn the raster. Its word places may be projected across the page's upright
+/// correction. Tables of backend-turned reads and reads without a receipt stay.
 ///
 /// A receipt that a later step builds by default also says that the raster was not turned. Such a
 /// read has no engine table with words: only the Tesseract backend records them, and it writes the
@@ -633,6 +633,53 @@ mod tests {
             }
             drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
             assert_eq!(tables.len(), 2);
+        }
+    }
+
+    #[test]
+    fn selected_upright_read_matches_only_the_table_at_the_projected_word_positions() {
+        use crate::ocr_receipt::OcrReadReceipt;
+
+        let values = [word("12", 1, 1), word("12", 1, 2)];
+        let turned = [90, 180, 270];
+        let far = u16::MAX;
+        for degrees in turned {
+            let processed = if degrees == 180 { (100, 200) } else { (200, 100) };
+            let mut read = crate::types::ExtractedDocument {
+                tables: vec![Arc::new(table(1, false, true, &values))],
+                ocr_read_receipt: Some(OcrReadReceipt {
+                    processed_size: Some(processed),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            assert!(super::super::super::undo_upright_raster_correction(
+                &mut read,
+                degrees,
+                processed.0,
+                processed.1,
+            ));
+
+            let projected = values.clone().map(|mut word| {
+                let [left, top, right, bottom] = word.bounds;
+                word.bounds = match degrees {
+                    90 => [top, far - right, bottom, far - left],
+                    180 => [far - right, far - bottom, far - left, far - top],
+                    270 => [far - bottom, left, far - top, right],
+                    _ => unreachable!(),
+                };
+                word
+            });
+            for (layout_words, expected_count) in [(&values, 2), (&projected, 1)] {
+                let mut tables = vec![Table::clone(&read.tables[0]), table(2, true, true, layout_words)];
+                drop_tables_of_an_unturned_read(read.ocr_read_receipt, &mut tables, &mut Vec::new(), 0);
+                assert_eq!(
+                    tables.len(),
+                    expected_count,
+                    "selected read corrected by {degrees} degrees"
+                );
+                assert_eq!(tables[0].cells, read.tables[0].cells);
+            }
         }
     }
 

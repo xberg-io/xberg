@@ -10761,6 +10761,12 @@ pub(super) fn undo_backend_raster_correction(
 
 #[cfg(pdf_ocr)]
 fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction: u16, dimensions: (u32, u32)) {
+    let has_selected_frame = result.ocr_read_receipt.is_some_and(|receipt| {
+        receipt.backend_rotation == crate::ocr_receipt::OcrBackendRotation::Unturned
+            && receipt.processed_size == Some(dimensions)
+            && dimensions.0 > 0
+            && dimensions.1 > 0
+    });
     rotate_processed_ocr_frame(result, correction, dimensions);
     let undo_point = |x, y| undo_auto_rotate_point(x, y, correction, f64::from(dimensions.0), f64::from(dimensions.1));
     let undo_bbox = |bbox: &mut crate::types::extraction::BoundingBox| {
@@ -10771,8 +10777,13 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
         bbox.y0 = y0.min(y1);
         bbox.y1 = y0.max(y1);
     };
-    // The words of the tables are placed like the word boxes below, and leave with them. ~keep
-    crate::types::tables::forget_ocr_cell_words(&mut result.tables);
+    // A selected native read can carry its table occurrences across the page's upright turn.
+    // Backend-auto-turned and legacy reads still lack the comparable witness required by the table matcher. ~keep
+    if has_selected_frame && matches!(correction, 90 | 180 | 270) {
+        crate::types::tables::undo_ocr_cell_word_rotation(&mut result.tables, correction);
+    } else {
+        crate::types::tables::forget_ocr_cell_words(&mut result.tables);
+    }
     if let Some(doc) = result.ocr_internal_document.as_mut() {
         // The word boxes are fractions of the raster as it was read, and are not turned back with the rest. ~keep
         doc.ocr_word_lines.clear();
