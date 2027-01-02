@@ -12,7 +12,7 @@ on:
         required: false
         type: string
       ref:
-        description: "Git ref (branch, tag, or commit) to build; defaults to the tag"
+        description: "Git ref to build. Publishing requires the signed release tag's commit."
         required: false
         type: string
       targets:
@@ -26,7 +26,7 @@ on:
         type: boolean
         default: false
       republish:
-        description: "Delete and re-create the tag on current HEAD before publishing"
+        description: "Rebuild the existing signed release tag without moving it"
         required: false
         type: boolean
         default: false
@@ -111,7 +111,7 @@ jobs:
       source_sha: ${{ steps.release-source.outputs.commit }}
       php_registry_core_available: ${{ steps.php-registry-core.outputs.available }}
       php_checkout_sha: ${{ steps.php-source.outputs.sha }}
-      target_sha: ${{ steps.meta.outputs.target_sha }}
+      target_sha: ${{ steps.release-source.outputs.commit }}
       matrix_ref: ${{ steps.meta.outputs.matrix_ref }}
       is_tag: ${{ steps.meta.outputs.is_tag }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
@@ -166,7 +166,7 @@ jobs:
         id: release-source
         uses: actions/checkout@v7
         with:
-          ref: ${{ ((inputs.republish == true || github.event.client_payload.republish == true) && (inputs.ref || github.event.client_payload.ref || github.event.repository.default_branch)) || inputs.ref || github.event.client_payload.ref || inputs.tag || github.event.client_payload.tag || ((inputs.dry_run == true || inputs.dry_run == 'true' || github.event.client_payload.dry_run == true || github.event.client_payload.dry_run == 'true') && github.sha) || github.ref }}
+          ref: ${{ ((inputs.republish == true || github.event.client_payload.republish == true) && (inputs.dry_run == true || inputs.dry_run == 'true' || github.event.client_payload.dry_run == true || github.event.client_payload.dry_run == 'true') && (inputs.ref || github.event.client_payload.ref || github.event.repository.default_branch)) || inputs.ref || github.event.client_payload.ref || inputs.tag || github.event.client_payload.tag || ((inputs.dry_run == true || inputs.dry_run == 'true' || github.event.client_payload.dry_run == true || github.event.client_payload.dry_run == 'true') && github.sha) || github.ref }}
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: true
@@ -210,43 +210,38 @@ jobs:
           echo "::error::no successful dry run of $COMMIT. Run: gh workflow run publish.yaml --ref $at_commit -f $tag_arg -f ref=$COMMIT -f dry_run=true, wait for it to succeed, then publish again"
           exit 1
 
-      # A republish deletes and recreates the tag, so the manifests are checked against it first. ~keep
-      - name: Read the version of the tag being republished
-        id: retag-version
-        if: >-
-          ${{ (inputs.republish == true || github.event.client_payload.republish == true) &&
-              inputs.dry_run != true && inputs.dry_run != 'true' &&
-              github.event.client_payload.dry_run != true && github.event.client_payload.dry_run != 'true' }}
-        shell: bash
-        env:
-          TAG: ${{ inputs.tag || github.event.client_payload.tag }}
-        run: |
-          set -euo pipefail
-          test -n "$TAG" || { echo "::error::a republish needs a tag"; exit 1; }
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Validate versions before retagging
-        if: >-
-          ${{ (inputs.republish == true || github.event.client_payload.republish == true) &&
-              inputs.dry_run != true && inputs.dry_run != 'true' &&
-              github.event.client_payload.dry_run != true && github.event.client_payload.dry_run != 'true' }}
-        uses: xberg-io/actions/validate-versions@v1
-        with:
-          version: ${{ steps.retag-version.outputs.version }}
-
-      - name: Retag for republish
-        if: >-
-          ${{ (inputs.republish == true || github.event.client_payload.republish == true) &&
-              inputs.dry_run != true && inputs.dry_run != 'true' &&
-              github.event.client_payload.dry_run != true && github.event.client_payload.dry_run != 'true' }}
-        uses: xberg-io/actions/retag-for-republish@v1
-        with:
-          tag: ${{ inputs.tag || github.event.client_payload.tag }}
-          token: ${{ steps.app-token.outputs.token }}
-
       - name: Resolve release metadata
         id: meta
         uses: xberg-io/actions/prepare-release-metadata@v1
+
+      - name: Require the signed release tag
+        if: steps.meta.outputs.dry_run != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.release-source.outputs.commit }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ref="refs/tags/$TAG"
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || ! git check-ref-format "$ref"; then
+            echo "::error::Release verification needs an exact Git tag and checkout commit"
+            exit 1
+          fi
+          tag_path="$(jq -nr --arg tag "$TAG" '$tag | @uri')"
+          if ! tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag_path" |
+            jq -er --arg ref "$ref" 'select(.ref == $ref and .object.type == "tag") |
+              .object.sha | select(type == "string" and test("^[0-9a-f]{40}$"))')"; then
+            echo "::error::Release tag must exist as an annotated tag"
+            exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" |
+            jq -e --arg object "$tag_object" --arg tag "$TAG" --arg commit "$COMMIT" \
+              '.sha == $object and .tag == $tag and .object.type == "commit" and .object.sha == $commit
+                and .verification.verified == true and .verification.reason == "valid"' >/dev/null; then
+            echo "::error::Release tag must have a verified signature and point to the checked-out commit"
+            exit 1
+          fi
 
       # The action points a dry run's build refs at the dispatch commit, whatever `ref` names. ~keep
       - name: Require a dry run to build the requested commit
@@ -409,7 +404,7 @@ jobs:
         uses: xberg-io/actions/publish-github-release@v1
         with:
           tag: ${{ steps.meta.outputs.tag }}
-          target: ${{ steps.meta.outputs.target_sha }}
+          target: ${{ steps.release-source.outputs.commit }}
           notes: "Release ${{ steps.meta.outputs.tag }}"
           draft: "true"
           prerelease: ${{ steps.meta.outputs.is_prerelease }}

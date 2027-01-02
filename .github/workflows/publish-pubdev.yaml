@@ -7,12 +7,11 @@ on:
   # LAST, after the main publish has uploaded the native libs to the GitHub release
   # (download_libs fetches them at runtime), e.g.
   #   gh workflow run publish-pubdev.yaml --ref v1.0.0-rc.NN
-  # The checkout ref defaults to the dispatched tag; override only to publish the
-  # same tag's tree from a different commit. ~keep
+  # The checkout must name the dispatched signed tag's commit. ~keep
   workflow_dispatch:
     inputs:
       ref:
-        description: "Optional checkout override; defaults to the dispatched tag. The run MUST be dispatched with --ref <tag>."
+        description: "Optional checkout ref at the dispatched signed tag's commit. Dispatch with --ref <tag>."
         required: false
         type: string
 
@@ -47,8 +46,36 @@ jobs:
       - uses: actions/checkout@v7
         id: release-source
         with:
-          ref: ${{ inputs.ref || github.ref_name }}
+          ref: ${{ inputs.ref || github.ref }}
           submodules: recursive
+
+      - name: Require the signed release tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.release-source.outputs.commit }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ref="refs/tags/$TAG"
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || ! git check-ref-format "$ref"; then
+            echo "::error::Release verification needs an exact Git tag and checkout commit"
+            exit 1
+          fi
+          tag_path="$(jq -nr --arg tag "$TAG" '$tag | @uri')"
+          if ! tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag_path" |
+            jq -er --arg ref "$ref" 'select(.ref == $ref and .object.type == "tag") |
+              .object.sha | select(type == "string" and test("^[0-9a-f]{40}$"))')"; then
+            echo "::error::Release tag must exist as an annotated tag"
+            exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" |
+            jq -e --arg object "$tag_object" --arg tag "$TAG" --arg commit "$COMMIT" \
+              '.sha == $object and .tag == $tag and .object.type == "commit" and .object.sha == $commit
+                and .verification.verified == true and .verification.reason == "valid"' >/dev/null; then
+            echo "::error::Release tag must have a verified signature and point to the checked-out commit"
+            exit 1
+          fi
 
       # Match publish.yaml using the resolved checkout commit, including a ref override. ~keep
       - name: Require a green dry run of this commit

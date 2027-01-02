@@ -2288,7 +2288,7 @@ def test_initial_release_checkout_pins_omitted_ref_dry_runs() -> None:
             }
             expected = (
                 (explicit_ref or "main")
-                if republish
+                if republish and any(value is True or value == "true" for value in (dry, payload_dry))
                 else explicit_ref
                 or tag
                 or (
@@ -2396,30 +2396,6 @@ def test_every_source_checkout_builds_the_commit_the_dry_run_records() -> None:
     assert checkouts_off_the_recorded_commit(mutated)[1]
 
 
-def test_release_retag_skips_boolean_and_string_dry_runs_in_both_channels() -> None:
-    step = prepare_step("Retag for republish")
-    raw = step.partition("        if:")[2].partition("        uses:")[0].strip().removeprefix(">-").strip()
-    expression = " ".join(raw.removeprefix("${{").removesuffix("}}").split())
-    mismatches = []
-    checked = 0
-    for republish in ((False, False), (True, False), (False, True), (True, True), ("true", False), (False, "true")):
-        for dry_input in (False, True, "false", "true", None):
-            for dry_payload in (False, True, "false", "true", None):
-                context = {
-                    "inputs": {"republish": republish[0], "dry_run": dry_input},
-                    "github": {"event": {"client_payload": {"republish": republish[1], "dry_run": dry_payload}}},
-                }
-                expected = any(value is True for value in republish) and not any(
-                    value is True or value == "true" for value in (dry_input, dry_payload)
-                )
-                actual = evaluate_condition(expression, context)
-                if actual != expected:
-                    mismatches.append((republish, dry_input, dry_payload, actual, expected))
-                checked += 1
-    assert checked == 150
-    assert not mismatches, mismatches
-
-
 def test_releases_are_serialised_per_tag_on_every_trigger() -> None:
     concurrency = yaml.safe_load(WORKFLOW.read_text())["concurrency"]
     assert concurrency == {
@@ -2429,24 +2405,68 @@ def test_releases_are_serialised_per_tag_on_every_trigger() -> None:
     }
 
 
-def test_republish_validates_versions_before_moving_the_tag() -> None:
-    steps = release_jobs(WORKFLOW)["prepare"]["steps"]
-    names = [step.get("name") for step in steps]
-    read = names.index("Read the version of the tag being republished")
-    validate = names.index("Validate versions before retagging")
-    retag = names.index("Retag for republish")
-    assert names.index("Checkout") < read < validate < retag
-    assert steps[validate]["uses"] == "xberg-io/actions/validate-versions@v1"
-    assert steps[validate]["with"] == {"version": "${{ steps.retag-version.outputs.version }}"}
-    assert steps[read]["if"] == steps[validate]["if"] == steps[retag]["if"]
+def test_real_publication_requires_the_exact_verified_annotated_tag() -> None:
+    name = "Require the signed release tag"
+    prepare = release_jobs(WORKFLOW)["prepare"]["steps"]
+    pubdev = release_jobs(PUBDEV_WORKFLOW)["publish-pub"]["steps"]
+    main = next(step for step in prepare if step.get("name") == name)
+    direct = next(step for step in pubdev if step.get("name") == name)
+    assert job_if_expression_of(main) == "steps.meta.outputs.dry_run != 'true'"
+    assert "if" not in direct
+    assert main["shell"] == direct["shell"] == "bash"
+    assert main["run"] == direct["run"]
+    assert main["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "COMMIT": "${{ steps.release-source.outputs.commit }}",
+        "TAG": "${{ steps.meta.outputs.tag }}",
+    }
+    assert direct["env"] == {**main["env"], "TAG": "${{ github.ref_name }}"}
+    assert not any("retag-for-republish@" in step.get("uses", "") for step in prepare)
 
+    tag, commit, tag_object, other = "v2.0.0-rc.1", "a" * 40, "b" * 40, "c" * 40
+    ref = {"ref": f"refs/tags/{tag}", "object": {"type": "tag", "sha": tag_object}}
+    obj = {
+        "sha": tag_object,
+        "tag": tag,
+        "object": {"type": "commit", "sha": commit},
+        "verification": {"verified": True, "reason": "valid"},
+    }
+    cases = (
+        ("verified", ref, obj, 0),
+        ("lightweight", {**ref, "object": {"type": "commit", "sha": commit}}, obj, 1),
+        ("other ref", {**ref, "ref": "refs/tags/v2.0.0-rc.2"}, obj, 1),
+        ("unknown object", {**ref, "object": {"type": "tag", "sha": other}}, obj, 1),
+        ("different object", ref, {**obj, "sha": other}, 1),
+        ("different tag name", ref, {**obj, "tag": "v2.0.0-rc.2"}, 1),
+        ("different commit", ref, {**obj, "object": {"type": "commit", "sha": other}}, 1),
+        ("noncommit target", ref, {**obj, "object": {"type": "tag", "sha": commit}}, 1),
+        ("unsigned", ref, {**obj, "verification": {"verified": False, "reason": "unsigned"}}, 1),
+        ("unverified", ref, {**obj, "verification": {"verified": False, "reason": "unknown_key"}}, 1),
+    )
     with tempfile.TemporaryDirectory() as directory:
-        output = Path(directory) / "output"
-        env = {**os.environ, "TAG": "v2.0.0-rc.1", "GITHUB_OUTPUT": str(output)}
-        result = run(["bash", "-c", steps[read]["run"]], Path(directory), env)
-        assert result.returncode == 0, result.stderr
-        assert output.read_text() == "version=2.0.0-rc.1\n"
-        assert run(["bash", "-c", steps[read]["run"]], Path(directory), {**env, "TAG": ""}).returncode != 0
+        root = Path(directory)
+        gh = root / "gh"
+        gh.write_text(
+            "#!/bin/sh\n"
+            'case "$2" in\n'
+            f"  repos/owner/repo/git/ref/tags/{tag}) cat ref.json ;;\n"
+            f"  repos/owner/repo/git/tags/{tag_object}) cat tag.json ;;\n"
+            "  *) exit 3 ;;\n"
+            "esac\n"
+        )
+        gh.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "owner/repo",
+            "COMMIT": commit,
+            "TAG": tag,
+        }
+        for name, ref_result, object_result, expected in cases:
+            (root / "ref.json").write_text(json.dumps(ref_result))
+            (root / "tag.json").write_text(json.dumps(object_result))
+            result = run(["bash", "-c", main["run"]], root, env)
+            assert result.returncode == expected, (name, result.stdout, result.stderr)
 
 
 def run_dry_run_gate(
@@ -2521,8 +2541,12 @@ def test_the_dry_run_gate_precedes_every_tag_and_release_mutation() -> None:
     assert prepare["permissions"] == {"contents": "read", "actions": "read"}
     names = [step.get("name") for step in prepare["steps"]]
     gate = names.index("Require a green dry run of this commit")
-    assert names.index("Checkout") < gate < names.index("Retag for republish")
-    assert gate < names.index("Ensure GitHub Release exists for tag")
+    signed = names.index("Require the signed release tag")
+    assert names.index("Checkout") < gate < names.index("Resolve release metadata") < signed
+    assert signed < names.index("Ensure GitHub Release exists for tag")
+    assert prepare["steps"][names.index("Ensure GitHub Release exists for tag")]["with"]["target"] == (
+        "${{ steps.release-source.outputs.commit }}"
+    )
     [upload] = [s for s in prepare["steps"] if "/upload-artifact@" in str(s.get("uses"))]
     assert upload["with"]["name"] == "publish-dry-run-${{ steps.meta.outputs.target_sha }}"
 
@@ -2558,12 +2582,13 @@ def test_direct_pubdev_requires_same_dry_run_proof_before_publishing() -> None:
     assert workflow["permissions"]["actions"] == "read"
     steps = workflow["jobs"]["publish-pub"]["steps"]
     checkout = next(step for step in steps if step.get("id") == "release-source")
+    signed = next(step for step in steps if step.get("name") == "Require the signed release tag")
     gate = next(step for step in steps if step.get("name") == "Require a green dry run of this commit")
     dart = next(step for step in steps if step.get("uses") == "dart-lang/setup-dart@v1")
     publisher = next(step for step in steps if step.get("uses") == "xberg-io/actions/publish-pub@v1")
-    assert steps.index(checkout) < steps.index(gate) < steps.index(dart) < steps.index(publisher)
+    assert steps.index(checkout) < steps.index(signed) < steps.index(gate) < steps.index(dart) < steps.index(publisher)
     assert checkout["uses"] == "actions/checkout@v7"
-    assert checkout["with"]["ref"] == "${{ inputs.ref || github.ref_name }}"
+    assert checkout["with"]["ref"] == "${{ inputs.ref || github.ref }}"
     assert "if" not in gate
     assert gate["env"] == {
         "GH_TOKEN": "${{ github.token }}",
