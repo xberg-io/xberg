@@ -411,6 +411,49 @@ fn detect_visual_run_kerning_tolerance() {
 }
 
 #[test]
+fn detect_visual_run_persian_extended_letters_visual_and_logical() {
+    // "پژوهشی" has 6 letters, 3 of which are Persian-specific extended letters
+    // (پ U+067E, ژ U+0698, ی U+06CC) — without U+0671..=U+06D3 in is_arabic_letter,
+    // only 3 main-block letters remained (< 4 threshold), misclassifying as Ambiguous.
+    let visual = [
+        ('ی', 0.0),
+        ('ش', 7.0),
+        ('ه', 14.0),
+        ('و', 21.0),
+        ('ژ', 28.0),
+        ('پ', 35.0),
+    ];
+    assert_eq!(detect_visual_order_run(&visual), RunOrder::Visual);
+
+    let logical = [
+        ('پ', 35.0),
+        ('ژ', 28.0),
+        ('و', 21.0),
+        ('ه', 14.0),
+        ('ش', 7.0),
+        ('ی', 0.0),
+    ];
+    assert_eq!(detect_visual_order_run(&logical), RunOrder::Logical);
+}
+
+#[test]
+fn detect_visual_run_persian_with_zwnj() {
+    // "می‌خواهم" in visual order with ZWNJ (U+200C) sharing x with the adjacent glyph:
+    // ZWNJ is filtered out as a non-letter while ی (U+06CC) is counted as an RTL letter.
+    let visual_with_zwnj = [
+        ('م', 0.0),
+        ('ه', 6.0),
+        ('ا', 12.0),
+        ('و', 18.0),
+        ('خ', 24.0),
+        ('\u{200C}', 24.0),
+        ('ی', 30.0),
+        ('م', 36.0),
+    ];
+    assert_eq!(detect_visual_order_run(&visual_with_zwnj), RunOrder::Visual);
+}
+
+#[test]
 fn wrap_rtl_isolates_pure_ltr_is_identity() {
     // Pure-LTR English in an LTR block — nothing to wrap, byte-
     // identical output. This is the no-regression contract: LTR-

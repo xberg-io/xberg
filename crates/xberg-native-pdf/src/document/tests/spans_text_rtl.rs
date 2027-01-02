@@ -414,3 +414,79 @@ fn test_normalize_arabic_mixed_text() {
     assert!(result.contains("World"));
     assert!(result.contains('\u{0627}'));
 }
+
+#[test]
+fn test_normalize_persian_presentation_forms_a() {
+    // پ (U+067E): ﭖ ﭗ ﭘ ﭙ
+    assert_eq!(
+        PdfDocument::normalize_arabic_presentation_forms("\u{FB56}\u{FB57}\u{FB58}\u{FB59}"),
+        "پپپپ"
+    );
+    // چ (U+0686): ﭺ ﭻ ﭼ ﭽ
+    assert_eq!(
+        PdfDocument::normalize_arabic_presentation_forms("\u{FB7A}\u{FB7B}\u{FB7C}\u{FB7D}"),
+        "چچچچ"
+    );
+    // ژ (U+0698): ﮊ ﮋ
+    assert_eq!(
+        PdfDocument::normalize_arabic_presentation_forms("\u{FB8A}\u{FB8B}"),
+        "ژژ"
+    );
+    // ک (U+06A9): ﮎ ﮏ ﮐ ﮑ
+    assert_eq!(
+        PdfDocument::normalize_arabic_presentation_forms("\u{FB8E}\u{FB8F}\u{FB90}\u{FB91}"),
+        "کککک"
+    );
+    // گ (U+06AF): ﮒ ﮓ ﮔ ﮕ
+    assert_eq!(
+        PdfDocument::normalize_arabic_presentation_forms("\u{FB92}\u{FB93}\u{FB94}\u{FB95}"),
+        "گگگگ"
+    );
+    // ۀ (U+06C0): ﮤ ﮥ
+    assert_eq!(
+        PdfDocument::normalize_arabic_presentation_forms("\u{FBA4}\u{FBA5}"),
+        "ۀۀ"
+    );
+    // ی (U+06CC): ﯼ ﯽ ﯾ ﯿ
+    assert_eq!(
+        PdfDocument::normalize_arabic_presentation_forms("\u{FBFC}\u{FBFD}\u{FBFE}\u{FBFF}"),
+        "یییی"
+    );
+
+    // Mixed Forms-A + Forms-B + ZWNJ Persian phrase: "پژوهش گچ می‌خواهم کتاب"
+    let preshaped = "\u{FB58}\u{FB8B}\u{FEED}\u{FEEB}\u{FEB6} \
+                     \u{FB94}\u{FB7B} \
+                     \u{FEE3}\u{FBFD}\u{200C}\u{FEA7}\u{FEEE}\u{FE8D}\u{FEEB}\u{FEE2} \
+                     \u{FB90}\u{FE98}\u{FE8E}\u{FE8F}";
+    assert_eq!(
+        PdfDocument::normalize_arabic_presentation_forms(preshaped),
+        "پژوهش گچ می\u{200C}خواهم کتاب"
+    );
+}
+
+#[test]
+fn test_presentation_forms_a_parity_with_rtl_detector() {
+    use crate::text::rtl_detector::normalize_arabic_contextual_form;
+    for cp in 0xFB50..=0xFDFFu32 {
+        let ch = char::from_u32(cp).unwrap();
+        let doc_norm = PdfDocument::normalize_arabic_presentation_forms(&ch.to_string());
+        let det_norm = char::from_u32(normalize_arabic_contextual_form(cp))
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            doc_norm, det_norm,
+            "Forms-A mismatch at U+{cp:04X}: spans_text={doc_norm:?} vs rtl_detector={det_norm:?}"
+        );
+    }
+}
+
+#[test]
+fn test_strip_interior_arabic_spaces_persian_letters() {
+    // Dual-joining Persian letters (ک U+06A9, پ U+067E, گ U+06AF): spurious interior cursive-join space is stripped.
+    assert_eq!(PdfDocument::strip_interior_arabic_spaces("ک تاب"), "کتاب");
+    assert_eq!(PdfDocument::strip_interior_arabic_spaces("پ ژوهش"), "پژوهش");
+    // Right-joining letters (ژ U+0698, ٶ U+0676, ٷ U+0677): following spaces may be real word breaks and stay intact.
+    assert_eq!(PdfDocument::strip_interior_arabic_spaces("پژ وهش"), "پژ وهش");
+    assert_eq!(PdfDocument::strip_interior_arabic_spaces("\u{0676} پ"), "\u{0676} پ");
+    assert_eq!(PdfDocument::strip_interior_arabic_spaces("\u{0677} پ"), "\u{0677} پ");
+}

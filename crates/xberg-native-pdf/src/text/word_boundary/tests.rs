@@ -856,3 +856,73 @@ fn test_is_ligature_internal_gap_actual_ligature_code() {
         "Should detect ligature internal gap when prev code is U+FB00"
     );
 }
+
+fn chars_from_str(text: &str) -> Vec<CharacterInfo> {
+    let mut x = 0.0f32;
+    text.chars()
+        .map(|c| {
+            let width = if c == '\u{200C}' { 0.0 } else { 5.0 };
+            let info = CharacterInfo {
+                code: c as u32,
+                glyph_id: None,
+                width,
+                x_position: x,
+                tj_offset: None,
+                font_size: 12.0,
+                is_ligature: false,
+                original_ligature: None,
+                protected_from_split: false,
+            };
+            x += width;
+            info
+        })
+        .collect()
+}
+
+#[test]
+fn test_persian_zwnj_compound_not_split_by_word_boundary_detector() {
+    let characters = chars_from_str("می\u{200C}خواهم");
+    let context = BoundaryContext::new(12.0);
+    let script = DocumentScript::detect_from_characters(&characters);
+    assert_eq!(script, DocumentScript::RTL);
+
+    let rtl_boundaries = WordBoundaryDetector::new()
+        .with_document_script(script)
+        .detect_word_boundaries(&characters, &context);
+    assert!(
+        rtl_boundaries.is_empty(),
+        "Persian ZWNJ word must have zero internal boundaries in RTL mode, got {rtl_boundaries:?}"
+    );
+
+    let mixed_boundaries = WordBoundaryDetector::new().detect_word_boundaries(&characters, &context);
+    assert!(
+        mixed_boundaries.is_empty(),
+        "Persian ZWNJ word must have zero internal boundaries in Mixed mode, got {mixed_boundaries:?}"
+    );
+}
+
+#[test]
+fn test_persian_zwnj_splits_at_adjacent_punctuation_and_spaces_while_keeping_digits() {
+    // Index map:
+    // 0..8: "می‌خواهم" (8 chars: م ی ZWNJ خ و ا ه م)
+    // 8: '،' (U+060C) -> boundary at 8
+    // 9: ' ' (U+0020) -> boundary at 9, and boundary after space at 10
+    // 10..15: "پژوهش" (5 chars) -> no internal boundaries
+    // 15: ' ' -> boundary at 15, and after space at 16
+    // 16..20: "١٤٠٣" (4 Arabic-Indic digits) -> no internal boundaries
+    let characters = chars_from_str("می\u{200C}خواهم، پژوهش ١٤٠٣");
+    let context = BoundaryContext::new(12.0);
+    let boundaries = WordBoundaryDetector::new()
+        .with_document_script(DocumentScript::RTL)
+        .detect_word_boundaries(&characters, &context);
+
+    assert_eq!(boundaries, vec![8, 9, 10, 15, 16]);
+
+    // Trailing ZWNJ right before Arabic comma ("کتاب‌، سلام") must still split before '،' and around space.
+    // 0..5: ک ت ا ب ZWNJ (no split before ZWNJ), 5: '،' (split at 5), 6: ' ' (split at 6 & 7), 7..11: سلام
+    let trailing_zwnj = chars_from_str("کتاب\u{200C}، سلام");
+    let trailing_boundaries = WordBoundaryDetector::new()
+        .with_document_script(DocumentScript::RTL)
+        .detect_word_boundaries(&trailing_zwnj, &context);
+    assert_eq!(trailing_boundaries, vec![5, 6, 7]);
+}
