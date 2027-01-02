@@ -1306,6 +1306,10 @@ file_safety = { exclude = [
   # shows them missing, or `poly lint .` goes red across ~133 files. ~keep
   "crates/xberg-ffi/include/**",
   "crates/xberg-ffi/src/lib.rs",
+  # ~keep generated files that are over the size limit; the generated-files job below checks them.
+  "crates/xberg-node/index.d.ts",
+  "docs-site/src/content/docs/reference/configuration.md",
+  "docs-site/src/content/docs/reference/types.md",
   "crates/xberg-node/src/lib.rs",
   "crates/xberg-php/src/lib.rs",
   "crates/xberg-php/stubs/**",
@@ -1405,6 +1409,27 @@ file_safety = { exclude = [
   "crates/xberg/tests/fixtures/pdf/wrong-script-tounicode-2830/arabic-and-bengali.pdf",
   "THIRD_PARTY_LICENSES.md",
   "crates/xberg/tests/fixtures/pdf/regression_pages_ocr/**",
+], jobs = [
+  # ~keep every enabled check, on everything the list above does not exclude.
+  { name = "file-safety" },
+  # ~keep alef writes each of these as one file above 500 KiB and has no split option, so they
+  # get every check except added_large_files. The case check compares only the files of its own job,
+  # so it has a job that sees every path, including folders that differ only in letter case.
+  { name = "file-safety-generated", checks = [
+    "executables_have_shebangs",
+    "merge_conflict",
+    "private_key",
+    "shebang_scripts_are_executable",
+  ], files = [
+    "crates/xberg-node/index.d.ts",
+    "docs-site/src/content/docs/reference/configuration.md",
+    "docs-site/src/content/docs/reference/types.md",
+  ], exclude = [] },
+  { name = "file-safety-case", checks = [
+    "case_conflict",
+  ], files = [
+    "**",
+  ], exclude = [] },
 ] }
 cargo = true
 commit = { stages = ["commit-msg"] }
