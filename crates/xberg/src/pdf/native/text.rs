@@ -10,6 +10,7 @@ use crate::pdf::error::{PdfError, Result};
 use crate::pdf::metadata::PdfExtractionMetadata;
 use crate::pdf::scan_detect::INVISIBLE_TEXT_MIN;
 use crate::pdf::structure::constants::{COALESCE_THRESHOLD, MAX_GLYPH_JITTER_PT, MIN_DISORDER_COUNT};
+use crate::pdf::structure::lines::numbers_cover_each_other;
 #[cfg(feature = "html")]
 use crate::pdf::text::contains_html_markup;
 use crate::pdf::text::fix_pdf_control_chars;
@@ -818,6 +819,28 @@ fn scan_layer_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
     line_wrap_hyphens::rejoin_line_wrap_hyphens(rebuild_lines(spans, true))
 }
 
+/// The text of a page whose lines [`scan_layer_text`] rebuilds, with the stacked cells of neighbouring rows
+/// joined as they were before #6187; `None` for any other page. The thresholds that tell a junk layer from a
+/// good one were measured on that text. ~keep
+#[cfg(ocr_native)]
+pub(crate) fn scan_layer_text_with_joined_cells(
+    doc: &xberg_native_pdf::PdfDocument,
+    page_index: usize,
+) -> Option<String> {
+    let spans = doc
+        .extract_spans_with_reading_order(page_index, ReadingOrder::ColumnAware)
+        .ok()?;
+    is_scan_word_layer(doc, page_index, &spans)
+        .then(|| line_wrap_hyphens::rejoin_line_wrap_hyphens(rebuild_lines_with(&spans, true, false)))
+}
+
+/// Whether the page's lines are rebuilt from the word strings of an invisible text layer. ~keep
+fn is_scan_word_layer(doc: &xberg_native_pdf::PdfDocument, page_index: usize, spans: &[TextSpan]) -> bool {
+    is_fragmented_span_list(spans)
+        && strings_are_words(spans)
+        && doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN
+}
+
 /// Rebuild readable text from a glyph-fragmented span list (issue #962).
 ///
 /// Algorithm:
@@ -834,6 +857,10 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
 /// exception holds; without it every seam is judged by its gap. Page x and y are not the reading
 /// order of a turned string, so those follow the level lines: see `append_turned_lines`.
 fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bool) -> String {
+    rebuild_lines_with(spans, between_words, true)
+}
+
+fn rebuild_lines_with(spans: &[TextSpan], between_words: bool, stacked_cells_apart: bool) -> String {
     if spans.is_empty() {
         return String::new();
     }
@@ -861,6 +888,10 @@ fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bo
         }
     }
 
+    let seams = SeamRules {
+        between_words,
+        stacked_cells_apart,
+    };
     let mut result = String::new();
     let mut first_line = true;
     for group in &mut groups {
@@ -878,7 +909,7 @@ fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bo
                 result.push('\n');
             }
             first_line = false;
-            append_rebuilt_line(&mut result, line, between_words, recovered.is_some(), &notes);
+            append_rebuilt_line(&mut result, line, &seams, recovered.is_some(), &notes);
         }
     }
     append_turned_lines(&mut result, turned, between_words);
@@ -888,7 +919,7 @@ fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bo
 fn append_rebuilt_line(
     result: &mut String,
     line: &[&TextSpan],
-    between_words: bool,
+    rules: &SeamRules,
     recovered_grid_row: bool,
     notes: &HashMap<&str, &TextSpan>,
 ) {
@@ -901,7 +932,8 @@ fn append_rebuilt_line(
                 gap: span.bbox.x - (prev.bbox.x + prev.bbox.width),
                 line_space_threshold,
                 script_boundary: needs_numeric_script_boundary(prev, span, notes, line.get(index + 1).copied()),
-                between_words,
+                between_words: rules.between_words,
+                stacked_cells_apart: rules.stacked_cells_apart,
             };
             // The recovered row has already proved that these decimal cells are distinct.
             if recovered_grid_row && scan_decimal_literal(prev.text.trim()) && scan_decimal_literal(span.text.trim()) {
@@ -942,6 +974,7 @@ fn append_turned_lines(result: &mut String, mut turned: Vec<&TextSpan>, between_
                     line_space_threshold: font_size * 0.5,
                     script_boundary: false,
                     between_words,
+                    stacked_cells_apart: true,
                 };
                 push_rebuild_seam(result, prev, span, &seam);
             } else if !result.is_empty() {
@@ -953,6 +986,12 @@ fn append_turned_lines(result: &mut String, mut turned: Vec<&TextSpan>, between_
     }
 }
 
+/// How a rebuild treats every seam of its page.
+struct SeamRules {
+    between_words: bool,
+    stacked_cells_apart: bool,
+}
+
 /// What one seam of the fragmented rebuild needs beside its two spans.
 struct Seam {
     gap: f32,
@@ -961,6 +1000,8 @@ struct Seam {
     script_boundary: bool,
     /// The strings of the page are words, so a seam is a word gap unless an exception holds.
     between_words: bool,
+    /// Two numbers that cover each other are two cells. Only the text that judges a layer joins them.
+    stacked_cells_apart: bool,
 }
 
 /// Writes the separator of one seam of the fragmented rebuild.
@@ -988,8 +1029,8 @@ fn push_rebuild_seam(result: &mut String, prev: &TextSpan, span: &TextSpan, seam
     } else if !result.ends_with(char::is_whitespace) && !span.text.starts_with(char::is_whitespace) {
         if !seam.between_words
             || continues_a_word(prev, span)
-            || (continues_a_number(prev, span) && !stacked_scan_decimal_words(prev, span, seam.gap))
-            || attaches_punctuation(prev, span)
+            || ((continues_a_number(prev, span) || attaches_punctuation(prev, span))
+                && !are_stacked_scan_numbers(prev, span, seam))
         {
             append_visual_word_gap(result, seam.gap, span.font_size);
         } else {
@@ -1020,15 +1061,21 @@ fn continues_a_word(prev: &TextSpan, span: &TextSpan) -> bool {
         || starts_with_combining_mark(&span.text)
 }
 
-/// Neighbouring columns can link distinct physical baselines into one reconstructed OCR row.
-fn stacked_scan_decimal_words(left: &TextSpan, right: &TextSpan, gap: f32) -> bool {
+/// Neighbouring columns can link distinct physical baselines into one reconstructed OCR row. Two numbers
+/// of one column then meet at a seam, and neither continues the other. Two plain decimals on distinct
+/// baselines are two cells at any overlap; other numbers, such as `3. 562` and `3, 573`, must cover each
+/// other ([`numbers_cover_each_other`]). ~keep
+fn are_stacked_scan_numbers(left: &TextSpan, right: &TextSpan, seam: &Seam) -> bool {
+    let gap = seam.gap;
+    if gap >= 0.0 || !is_horizontal_ltr(left) || !is_horizontal_ltr(right) {
+        return false;
+    }
     let line_tolerance = COALESCE_THRESHOLD.max(left.reading_order_height().max(right.reading_order_height()) * 0.5);
-    gap < 0.0
-        && is_horizontal_ltr(left)
-        && is_horizontal_ltr(right)
-        && (left.reading_order_y() - right.reading_order_y()).abs() > line_tolerance
-        && scan_decimal_literal(left.text.trim())
-        && scan_decimal_literal(right.text.trim())
+    (seam.stacked_cells_apart
+        && numbers_cover_each_other(&left.text, &right.text, -gap, left.bbox.width.min(right.bbox.width)))
+        || ((left.reading_order_y() - right.reading_order_y()).abs() > line_tolerance
+            && scan_decimal_literal(left.text.trim())
+            && scan_decimal_literal(right.text.trim()))
 }
 
 fn scan_decimal_literal(text: &str) -> bool {
@@ -4674,8 +4721,7 @@ fn extract_page_text_column_aware(
             span_count = page_text_data.spans.len(),
             "glyph fragmentation detected — rebuilding text from span positions (#962)"
         );
-        let scan_layer = strings_are_words(&page_text_data.spans)
-            && doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN;
+        let scan_layer = is_scan_word_layer(doc, page_index, &page_text_data.spans);
         let read = with_math_as_latex(doc, page_index, &page_text_data.spans);
         let rebuilt = if scan_layer {
             scan_layer_text(&read)

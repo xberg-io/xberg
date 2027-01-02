@@ -16,10 +16,9 @@ use xberg::{ExtractInput, ExtractionConfig, OcrConfig};
 const PAGE: &str = "pdf/regression_pages/nasa-naca-report-1135-p25.pdf";
 const PAGE_SHA256: &str = "1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0";
 /// Words of the junk layer in the native output. The rebuild of a scan's text layer writes spaces
-/// between its strings (#4803), but some table entries stay glued: 115 of these words hold two or
-/// more decimals of at least three digits. The layer draws `3 26` and `3 48` with no point between,
-/// and none is added. One stray underscore-number token is dropped (#5333). ~keep
-const NATIVE_WORDS: usize = 1123;
+/// between its strings (#4803) and between table entries of neighbouring rows that cover each other (#6187).
+/// The layer draws `3 26` and `3 48` with no point between, and none is added. ~keep
+const NATIVE_WORDS: usize = 2493;
 const FETCH_HINT: &str = "The corpus is fetched with: python3 test_documents/scripts/fetch_corpus.py";
 
 fn page_bytes() -> Vec<u8> {
@@ -132,6 +131,11 @@ async fn a_tight_preview_budget_keeps_the_native_layer_of_the_ccitt_scan() {
     .await;
     assert!(!automatic.metadata.ocr_used);
     assert_eq!(words(&automatic).len(), NATIVE_WORDS);
+    // The fractions that the corpus check missed while neighbouring table rows were joined (#6187).
+    let numbers: std::collections::HashSet<_> = automatic.content.split(|c: char| !c.is_alphanumeric()).collect();
+    for fraction in ["313", "323", "343", "463", "573", "583", "823", "853", "863"] {
+        assert!(numbers.contains(fraction), "{fraction} is not a number of its own");
+    }
 }
 
 #[tokio::test]

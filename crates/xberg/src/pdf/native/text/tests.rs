@@ -109,6 +109,7 @@ fn scan_word_rebuild_separates_overlapping_stacked_decimals_with_outer_whitespac
         line_space_threshold: 5.0,
         script_boundary: false,
         between_words: true,
+        stacked_cells_apart: true,
     };
     let mut output = left.text.clone();
     push_rebuild_seam(&mut output, &left, &right, &seam);
@@ -125,6 +126,7 @@ fn scan_word_rebuild_keeps_authored_whitespace_between_overlapping_stacked_decim
         line_space_threshold: 5.0,
         script_boundary: false,
         between_words: true,
+        stacked_cells_apart: true,
     };
     let mut output = left.text.clone();
     push_rebuild_seam(&mut output, &left, &right, &seam);
@@ -168,6 +170,34 @@ fn scan_word_rebuild_separates_overlapping_decimals_on_distinct_baselines() {
         cell("2.13", 221.0, 666.0),
     ];
     assert_eq!(scan_layer_text(&cells), "0.5 1,0 0,8 1.02 1,58 1,58 1.58 3.37 2.13");
+}
+
+#[test]
+fn scan_word_rebuild_separates_stacked_cells_that_are_not_plain_decimals() {
+    // Cells of one column of the NASA page of #6187, in page-x order.
+    let cells = [
+        span_with_width("3. 562", 192.0, 217.0, 12.0, 4.0, 4.0),
+        span_with_width("3, 573", 192.0, 211.0, 12.0, 4.0, 4.0),
+        span_with_width("3.583", 192.0, 205.0, 9.0, 4.0, 4.0),
+        span_with_width("3.", 192.0, 200.0, 3.0, 4.0, 4.0),
+    ];
+    let joined = |stacked_cells_apart| {
+        let mut output = cells[0].text.clone();
+        for pair in cells.windows(2) {
+            let seam = Seam {
+                gap: pair[1].bbox.x - pair[0].bbox.right(),
+                line_space_threshold: 2.0,
+                script_boundary: false,
+                between_words: true,
+                stacked_cells_apart,
+            };
+            push_rebuild_seam(&mut output, &pair[0], &pair[1], &seam);
+            output.push_str(&pair[1].text);
+        }
+        output
+    };
+    assert_eq!(joined(true), "3. 562 3, 573 3.583 3.");
+    assert_eq!(joined(false), "3. 5623, 5733.5833.");
 }
 
 #[test]
