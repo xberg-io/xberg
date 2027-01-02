@@ -153,7 +153,7 @@ pub fn is_right_joining_arabic(code: u32) -> bool {
         0x062F | 0x0630 |
         0x0631 | 0x0632 |
         0x0648 |
-        0x0671..=0x0673 | 0x0675 |
+        0x0671..=0x0673 | 0x0675..=0x0677 |
         0x0688..=0x0699 |
         0x06C0 | 0x06C3..=0x06CB | 0x06CD | 0x06CF |
         0x06D2 | 0x06D3 |
@@ -384,9 +384,13 @@ pub fn should_split_at_rtl_boundary(
         return Some(true);
     }
 
-    // Rule 8 (early): Number sequences - no boundaries between digits
+    // Rule 8 (early): Number sequences - no boundaries between digits unless an
+    // explicit RTL TJ word gap (Rule 5: < -50) separates distinct numeric fields.
     // This must come before the RTL check because Western digits (0-9) are not RTL ~keep
     if is_arabic_number(prev_code) && is_arabic_number(curr_code) {
+        if (prev_is_rtl || curr_is_rtl) && prev_char.tj_offset.is_some_and(|offset| offset < -50) {
+            return Some(true);
+        }
         return Some(false);
     }
 
@@ -518,7 +522,7 @@ mod tests {
     #[test]
     fn test_right_joining_arabic() {
         for r in [
-            0x0627, 0x0622, 0x0623, 0x0625, 0x062F, 0x0630, 0x0631, 0x0632, 0x0648, 0x0629,
+            0x0627, 0x0622, 0x0623, 0x0625, 0x062F, 0x0630, 0x0631, 0x0632, 0x0648, 0x0629, 0x0676, 0x0677,
         ] {
             assert!(is_right_joining_arabic(r), "{r:#06X} should be right-joining");
         }
@@ -595,6 +599,33 @@ mod tests {
         }
         assert!(!is_arabic_number(0x066A)); // Arabic percent sign
         assert!(!is_arabic_number(0x066B)); // Arabic decimal separator
+    }
+
+    #[test]
+    fn test_rtl_digit_tj_word_gap_splits_distinct_numeric_fields() {
+        // Explicit RTL TJ word gaps (< -50) must still separate Arabic-Indic and Persian numeric fields.
+        for (first, second) in [(0x0661, 0x0662), (0x06F1, 0x06F2)] {
+            let mut prev_gap = make_test_char(first);
+            prev_gap.tj_offset = Some(-500);
+            let curr = make_test_char(second);
+            assert_eq!(should_split_at_rtl_boundary(&prev_gap, &curr, None), Some(true));
+
+            let mut prev_kern = make_test_char(first);
+            prev_kern.tj_offset = Some(-20);
+            assert_eq!(should_split_at_rtl_boundary(&prev_kern, &curr, None), Some(false));
+
+            let prev_plain = make_test_char(first);
+            assert_eq!(should_split_at_rtl_boundary(&prev_plain, &curr, None), Some(false));
+        }
+
+        // Pure ASCII digit sequences (non-RTL) keep prior behavior.
+        let mut ascii_prev = make_test_char(b'1' as u32);
+        ascii_prev.tj_offset = Some(-500);
+        let ascii_curr = make_test_char(b'2' as u32);
+        assert_eq!(
+            should_split_at_rtl_boundary(&ascii_prev, &ascii_curr, None),
+            Some(false)
+        );
     }
 
     #[test]

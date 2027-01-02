@@ -485,6 +485,8 @@ fn test_strip_interior_arabic_spaces_persian_letters() {
     // Dual-joining Persian letters (ک U+06A9, پ U+067E, گ U+06AF): spurious interior cursive-join space is stripped.
     assert_eq!(PdfDocument::strip_interior_arabic_spaces("ک تاب"), "کتاب");
     assert_eq!(PdfDocument::strip_interior_arabic_spaces("پ ژوهش"), "پژوهش");
-    // Right-joining Persian letter (ژ U+0698): space after ژ may be a real word break and is preserved.
+    // Right-joining letters (ژ U+0698, ٶ U+0676, ٷ U+0677): following spaces may be real word breaks and stay intact.
     assert_eq!(PdfDocument::strip_interior_arabic_spaces("پژ وهش"), "پژ وهش");
+    assert_eq!(PdfDocument::strip_interior_arabic_spaces("\u{0676} پ"), "\u{0676} پ");
+    assert_eq!(PdfDocument::strip_interior_arabic_spaces("\u{0677} پ"), "\u{0677} پ");
 }
