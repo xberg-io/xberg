@@ -513,9 +513,10 @@ fn infer_orientation(session: &dyn InferenceSession, image: &RgbImage) -> Result
 
 /// Resolve the model cache directory for the auto-rotate model.
 ///
-/// The folder that `XBERG_OCR_MODEL_CACHE_DIR` names is used only when it already holds the model.
-/// Otherwise this is the standard Hugging Face cache, so a read-only OCR folder without the model
-/// does not stop a download.
+/// The folder that `XBERG_OCR_MODEL_CACHE_DIR` names is used only when it holds the model with the
+/// pinned checksum. Otherwise this is the standard Hugging Face cache, so an OCR folder with no
+/// model or a damaged one hides no good copy and stops no download. On Unix the load that follows
+/// reuses the checksum of a file that did not change.
 ///
 /// Not available on `wasm32` — there is no Hugging Face cache on that target.
 /// Used by native OCR backends that support whole-image automatic rotation. ~keep
@@ -524,7 +525,15 @@ pub(crate) fn resolve_cache_dir() -> PathBuf {
     crate::cache_dir::ocr_model_cache_override(None)
         .ok()
         .flatten()
-        .filter(|folder| model_cached(folder).unwrap_or(false))
+        .filter(|folder| {
+            crate::models::download::hf_folder_holds_verified(
+                folder,
+                HF_REPO_ID,
+                REMOTE_FILENAME,
+                HF_REPO_REVISION,
+                SHA256,
+            )
+        })
         .unwrap_or_else(hf_hub::resolve_cache_dir)
 }
 
@@ -533,6 +542,22 @@ pub(crate) fn resolve_cache_dir() -> PathBuf {
 pub(crate) fn model_cached(cache_dir: &std::path::Path) -> Result<bool> {
     crate::models::download::hf_files_cached(HF_REPO_ID, &[REMOTE_FILENAME], Some(HF_REPO_REVISION), Some(cache_dir))
         .map_err(|e| XbergError::model_load("auto-rotate", e.to_string()))
+}
+
+/// Put a stand-in for the classifier under `cache_dir`. An intact one passes the checksum in this
+/// process; a damaged one fails it. ~keep
+#[cfg(all(test, not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+pub(crate) fn write_stand_in_model(cache_dir: &std::path::Path, intact: bool) {
+    let model = cache_dir
+        .join(format!("models--{}", HF_REPO_ID.replace('/', "--")))
+        .join("snapshots")
+        .join(HF_REPO_REVISION)
+        .join(REMOTE_FILENAME);
+    std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+    std::fs::write(&model, b"stand-in orientation model").unwrap();
+    if intact {
+        crate::models::download::accept_checksum_for_test(&model, SHA256);
+    }
 }
 
 /// Apply PP-LCNet's resize-short transform and return center/start/end crops.
@@ -695,19 +720,10 @@ mod tests {
 
     /// Run `child` offline with an OCR model folder and a separate Hugging Face cache under one root.
     #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
-    fn run_with_ocr_folder(child: &str, model_in_ocr_folder: bool) {
+    fn run_with_ocr_folder(child: &str) {
         let root = tempfile::TempDir::new().unwrap();
         let ocr_folder = root.path().join("ocr-models");
         std::fs::create_dir_all(&ocr_folder).unwrap();
-        if model_in_ocr_folder {
-            let model = ocr_folder
-                .join(format!("models--{}", HF_REPO_ID.replace('/', "--")))
-                .join("snapshots")
-                .join(HF_REPO_REVISION)
-                .join(REMOTE_FILENAME);
-            std::fs::create_dir_all(model.parent().unwrap()).unwrap();
-            std::fs::write(model, b"stand-in orientation model").unwrap();
-        }
 
         crate::utils::test_support::run_child_test(
             &format!("doc_orientation::detector::tests::{child}"),
@@ -724,13 +740,21 @@ mod tests {
         );
     }
 
+    /// The lookup, the detector that a Tesseract run uses and the offline load agree on `folder`.
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    fn assert_model_comes_from(folder: &std::path::Path) {
+        assert_eq!(resolve_cache_dir(), folder);
+        #[cfg(ocr_native)]
+        assert!(matches!(&tesseract_detector(None).source, ModelSource::CacheDir(used) if used == folder));
+        DocOrientationDetector::ensure_model(folder).unwrap();
+    }
+
     #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
     #[test]
     fn the_orientation_model_is_read_from_the_ocr_model_folder() {
-        run_with_ocr_folder("orientation_model_in_the_ocr_folder_child", true);
+        run_with_ocr_folder("orientation_model_in_the_ocr_folder_child");
     }
 
-    /// The stand-in file fails its checksum, which proves that the fetch found it. ~keep
     #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
     #[test]
     #[ignore = "run in an isolated subprocess by the_orientation_model_is_read_from_the_ocr_model_folder"]
@@ -738,18 +762,34 @@ mod tests {
         let Some(root) = crate::utils::test_support::child_test_root(OCR_FOLDER_ROOT) else {
             return;
         };
+        write_stand_in_model(&root.join("ocr-models"), true);
 
-        assert_eq!(resolve_cache_dir(), root.join("ocr-models"));
-        let found = DocOrientationDetector::ensure_model(&resolve_cache_dir())
-            .unwrap_err()
-            .to_string();
-        assert!(found.contains("failed checksum verification"), "{found}");
+        assert_model_comes_from(&root.join("ocr-models"));
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    fn a_damaged_model_in_the_ocr_folder_does_not_hide_a_good_one() {
+        run_with_ocr_folder("damaged_model_in_the_ocr_folder_child");
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    #[ignore = "run in an isolated subprocess by a_damaged_model_in_the_ocr_folder_does_not_hide_a_good_one"]
+    fn damaged_model_in_the_ocr_folder_child() {
+        let Some(root) = crate::utils::test_support::child_test_root(OCR_FOLDER_ROOT) else {
+            return;
+        };
+        write_stand_in_model(&root.join("ocr-models"), false);
+        write_stand_in_model(&root.join("hub"), true);
+
+        assert_model_comes_from(&root.join("hub"));
     }
 
     #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
     #[test]
     fn an_ocr_folder_without_the_model_keeps_the_hugging_face_cache() {
-        run_with_ocr_folder("orientation_model_missing_from_the_ocr_folder_child", false);
+        run_with_ocr_folder("orientation_model_missing_from_the_ocr_folder_child");
     }
 
     #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
@@ -760,13 +800,15 @@ mod tests {
             return;
         };
 
-        assert_eq!(resolve_cache_dir(), root.join("hub"));
+        write_stand_in_model(&root.join("hub"), true);
+
+        assert_model_comes_from(&root.join("hub"));
     }
 
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     #[test]
     fn the_warning_for_a_missing_model_keeps_its_first_words() {
-        run_with_ocr_folder("missing_model_warning_child", false);
+        run_with_ocr_folder("missing_model_warning_child");
     }
 
     /// Log checks outside this crate search for these words. ~keep

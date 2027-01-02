@@ -812,13 +812,9 @@ mod tests {
             return;
         };
 
+        crate::doc_orientation::detector::write_stand_in_model(&root.join("ocr-models"), false);
         assert_eq!(orientation_cached(false, None), Some(Ok(false)));
-        populate(
-            &root.join("ocr-models"),
-            "xberg-io/paddleocr-onnx-models",
-            "bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8",
-            &["v2/classifiers/PP-LCNet_x1_0_doc_ori.onnx"],
-        );
+        crate::doc_orientation::detector::write_stand_in_model(&root.join("ocr-models"), true);
         assert_eq!(orientation_cached(false, None), Some(Ok(true)));
     }
 
