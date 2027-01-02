@@ -203,6 +203,8 @@ pub(crate) use pipeline::accepted_single_page_first_pass;
 #[allow(unused_imports)]
 pub(crate) use pipeline::extract_with_ocr;
 #[cfg(feature = "ocr-pipeline")]
+pub(super) use pipeline::run_ocr_pipeline_with_discard;
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) use pipeline::{
     OcrRunResult, PageOcrHints, apply_numeric_repair_to_whole_document_ocr,
     extract_with_ocr_with_page_hints_and_evidence, numeric_repair_enabled, run_ocr_pipeline,

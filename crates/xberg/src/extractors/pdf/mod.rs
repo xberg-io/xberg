@@ -1850,16 +1850,18 @@ async fn run_whole_document_ocr_pipeline(
     if ocr::uses_default_ocr_pipeline(ocr_config)
         && crate::plugins::registry::backend_is(&ocr_config.backend, crate::plugins::registry::TESSERACT)
     {
-        let (text, tables, elements, document, usage, page_texts, rasters, formulas, preprocessing, confidence) =
-            Box::pin(ocr::extract_full_document_ocr_pipeline_per_page(
-                content,
-                config,
-                path,
-                page_ocr_hints,
-                #[cfg(feature = "layout-detection")]
-                prepared_layout_inputs,
-            ))
-            .await?;
+        let (
+            (text, tables, elements, document, usage, page_texts, rasters, formulas, preprocessing, confidence),
+            discard,
+        ) = Box::pin(ocr::extract_full_document_ocr_pipeline_per_page(
+            content,
+            config,
+            path,
+            page_ocr_hints,
+            #[cfg(feature = "layout-detection")]
+            prepared_layout_inputs,
+        ))
+        .await?;
         #[cfg(feature = "formula-recognition")]
         let (mut document, mut formulas, mut usage) = (document, formulas, usage);
         #[cfg(feature = "formula-recognition")]
@@ -1891,22 +1893,25 @@ async fn run_whole_document_ocr_pipeline(
             layout_gate_audit: ocr_layout_gate_decisions,
             layout_warning,
             layout_render_warnings: layout_glyph_drop_warnings,
-            discarded_visible_native_page: false,
+            discard,
         });
     }
 
     let (
-        mut text,
-        mut ocr_tables,
-        ocr_elements,
-        mut pipeline_doc,
-        llm_usage,
-        mut ocr_pts,
-        pipeline_rasters,
-        pipeline_formulas,
-        preprocessing,
-        pipeline_ocr_confidence,
-    ) = Box::pin(ocr::run_ocr_pipeline(
+        (
+            mut text,
+            mut ocr_tables,
+            ocr_elements,
+            mut pipeline_doc,
+            llm_usage,
+            mut ocr_pts,
+            pipeline_rasters,
+            pipeline_formulas,
+            preprocessing,
+            pipeline_ocr_confidence,
+        ),
+        discard,
+    ) = Box::pin(ocr::run_ocr_pipeline_with_discard(
         Some(content),
         #[cfg(feature = "layout-detection")]
         ocr_images,
@@ -1962,7 +1967,7 @@ async fn run_whole_document_ocr_pipeline(
         layout_gate_audit: ocr_layout_gate_decisions,
         layout_warning,
         layout_render_warnings: layout_glyph_drop_warnings,
-        discarded_visible_native_page: false,
+        discard,
     })
 }
 
@@ -2138,7 +2143,7 @@ async fn run_ocr_with_layout_pages(
             preprocessing,
             ocr_confidence,
         ),
-        discarded_visible_native_page,
+        discard,
     ) = {
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let first_pass = accepted_first_pass;
@@ -2205,7 +2210,7 @@ async fn run_ocr_with_layout_pages(
         layout_gate_audit: ocr_layout_gate_decisions,
         layout_warning,
         layout_render_warnings: layout_glyph_drop_warnings,
-        discarded_visible_native_page,
+        discard,
     })
 }
 

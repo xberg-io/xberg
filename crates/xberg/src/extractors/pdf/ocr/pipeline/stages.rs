@@ -301,6 +301,7 @@ fn select_pipeline_stage<'a>(
             #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             region_replay_raster: read_evidence.region_replay_raster,
             band_redrawn_rows: read_evidence.band_redrawn_rows,
+            discarded_visible_native_page: read_evidence.discarded_visible_native_page,
             ..Default::default()
         }
     };

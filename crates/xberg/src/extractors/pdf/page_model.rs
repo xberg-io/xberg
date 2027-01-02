@@ -70,7 +70,16 @@ pub(crate) struct WholePageOcr {
     pub(crate) layout_gate_audit: super::OcrLayoutGateDecisions,
     pub(crate) layout_warning: Option<crate::types::ProcessingWarning>,
     pub(crate) layout_render_warnings: Vec<crate::types::ProcessingWarning>,
-    pub(crate) discarded_visible_native_page: bool,
+    pub(crate) discard: WholeReadDiscard,
+}
+
+/// Intentional noise discards owned by the selected whole-document read.
+#[cfg(feature = "ocr-pipeline")]
+#[derive(Debug, Default)]
+pub(crate) struct WholeReadDiscard {
+    pub(crate) pages: Vec<u32>,
+    /// The one-page automatic read proved the native line is visibly painted.
+    pub(crate) visible_native_page: bool,
 }
 
 /// The native text of a document with the OCR reads of its selected pages applied.

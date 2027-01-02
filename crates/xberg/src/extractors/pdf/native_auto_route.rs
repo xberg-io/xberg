@@ -1052,7 +1052,7 @@ fn adopt_whole_read(
         layout_gate_audit: gate_audit,
         layout_warning,
         layout_render_warnings: layout_glyph_drop_warnings,
-        discarded_visible_native_page,
+        discard,
     } = read;
     routing.llm_usage.extend(llm_usage);
     if let Some(warning) = layout_warning {
@@ -1061,9 +1061,8 @@ fn adopt_whole_read(
     for warning in layout_glyph_drop_warnings {
         crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
     }
-    // A blank OCR read replaces nothing: keeping the native page text matches the mixed
-    // route's blank-page rejection and the forced route's restore of discarded reads. Page
-    // rasters carry no text, so they do not make a read any less blank. ~keep
+    // A read with no recognized text can leave its native layer in place. After an intentional
+    // noise discard, only the separately certified visible native line can take over. ~keep
     let ocr_read_is_blank = !ocr_pts.is_empty()
         && ocr_pts.iter().all(|text| text.trim().is_empty())
         && ocr_tbls.is_empty()
@@ -1071,14 +1070,15 @@ fn adopt_whole_read(
         && formulas.is_empty();
     // A check that is switched off flags no page.
     let specific = &pdf_metadata.pdf_specific;
-    let untrusted_pages: Vec<u32> = [&specific.fabricated_text_pages, &specific.implausible_text_pages]
+    let mut untrusted_pages: Vec<u32> = [&specific.fabricated_text_pages, &specific.implausible_text_pages]
         .into_iter()
         .flatten()
         .flatten()
         .chain(refused_layer_pages)
         .copied()
         .collect();
-    let preserve_native_after_discard = (discarded_visible_native_page || ocr_read_is_blank)
+    let preserve_native_after_discard = (discard.visible_native_page
+        || (discard.pages.is_empty() && ocr_read_is_blank))
         && !super::native_text_holds_no_content(&native_text)
         && untrusted_pages.is_empty();
     if preserve_native_after_discard {
@@ -1096,6 +1096,7 @@ fn adopt_whole_read(
         routing.page_rasters = ocr_rstrs;
         (native_text, ExtractionMethod::Native)
     } else {
+        untrusted_pages.extend(discard.pages);
         restore_discarded_pages(
             sources,
             &untrusted_pages,

@@ -2,7 +2,7 @@
 //! does not use.
 
 use super::*;
-use crate::extractors::pdf::page_model::{MixedOcrPages, WholePageOcr};
+use crate::extractors::pdf::page_model::{MixedOcrPages, WholePageOcr, WholeReadDiscard};
 use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
 use crate::types::{LlmUsage, OcrPageFailure};
 
@@ -32,12 +32,22 @@ fn whole_read(discarded_visible_native_page: bool) -> WholePageOcr {
         layout_gate_audit: (None, None),
         layout_warning: None,
         layout_render_warnings: Vec::new(),
-        discarded_visible_native_page,
+        discard: WholeReadDiscard {
+            pages: if discarded_visible_native_page {
+                vec![1]
+            } else {
+                Vec::new()
+            },
+            visible_native_page: discarded_visible_native_page,
+        },
     }
 }
 
 fn retry_run(failures: Vec<OcrPageFailure>) -> ocr::MixedOcrRun {
     ocr::MixedOcrRun {
+        discarded_pipeline_pages: Vec::new(),
+        #[cfg(ocr_native)]
+        single_tesseract_discard: false,
         pages: MixedOcrPages {
             text: "retry".to_string(),
             results_map: Default::default(),
@@ -149,11 +159,10 @@ fn a_rejected_targeted_retry_keeps_its_usage() {
     assert_eq!(sources(&routing), ["vlm_region"]);
 }
 
-/// Three pages of native text and a whole read that returns nothing for the last two, with page 3
-/// flagged as unreadable native text.
+/// A blank page can keep its native text, but an intentional discard or untrusted layer cannot.
 #[test]
 fn an_empty_page_of_a_whole_read_keeps_its_trusted_native_text() {
-    let native = ["page one native", "Signed: Jane Doe", "garbled"];
+    let native = ["page one native", "Signed: Jane Doe", "garbled", "hidden title"];
     let native_text = native.join("\n\n");
     let mut boundaries = Vec::new();
     let mut start = 0;
@@ -186,7 +195,8 @@ fn an_empty_page_of_a_whole_read_keeps_its_trusted_native_text() {
         boundaries: Some(&boundaries),
     };
     let mut read = whole_read(false);
-    read.page_texts = vec!["page one read".to_string(), String::new(), String::new()];
+    read.page_texts = vec!["page one read".to_string(), String::new(), String::new(), String::new()];
+    read.discard.pages = vec![4];
     read.text = ocr::join_run_pages(&read.page_texts, None, 0);
     let mut routing = OcrRoutingState::default();
 
@@ -198,12 +208,14 @@ fn an_empty_page_of_a_whole_read_keeps_its_trusted_native_text() {
         "{text:?}"
     );
     assert!(!text.contains("garbled"), "{text:?}");
+    assert!(!text.contains("hidden title"), "{text:?}");
     assert_eq!(
         routing.document_page_texts,
         Some(vec![
             "page one read".to_string(),
             "Signed: Jane Doe".to_string(),
-            String::new()
+            String::new(),
+            String::new(),
         ])
     );
 }
