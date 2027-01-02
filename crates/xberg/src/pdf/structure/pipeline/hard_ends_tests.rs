@@ -763,6 +763,63 @@ fn hard_end_splits_a_short_list_that_ends_in_commas_or_in_no_mark() {
 }
 
 #[test]
+fn hard_end_keeps_paired_unmarked_panels_but_splits_disjoint_or_comma_lists() {
+    for (mark, vertical_offset, expected_hard) in [("", 0.0, false), ("", 140.0, true), (",", 0.0, true)] {
+        let entries = short_entries(mark);
+        let mut page = lone_paragraph(&borrowed(&entries));
+        let mut right = lone_paragraph(&borrowed(&entries));
+        for line in &mut right[0].lines {
+            let segment = &mut line.segments[0];
+            let word = segment.leading_word_advance();
+            segment.x = 300.0;
+            segment.baseline_y -= vertical_offset;
+            segment.set_leading_word(word);
+        }
+        page.append(&mut right);
+
+        mark_hard_ends(&mut page);
+
+        for panel in &page {
+            let mut expected = [expected_hard; SHORT_ENTRIES.len()];
+            expected[SHORT_ENTRIES.len() - 1] = false;
+            assert_eq!(
+                paragraph_marks(panel),
+                expected,
+                "{mark:?}, vertical offset {vertical_offset}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hard_end_splits_a_bare_list_beside_aligned_numeric_or_wide_rows() {
+    for entries in [
+        [("1250", 44.0, 25.0); SHORT_ENTRIES.len()],
+        [("a line from a longer unmarked text block", 150.0, 8.0); SHORT_ENTRIES.len()],
+    ] {
+        let mut page = lone_paragraph(&SHORT_ENTRIES);
+        let mut right = lone_paragraph(&entries);
+        for line in &mut right[0].lines {
+            let segment = &mut line.segments[0];
+            let word = segment.leading_word_advance();
+            segment.x = 300.0;
+            segment.set_leading_word(word);
+        }
+        page.append(&mut right);
+
+        mark_hard_ends(&mut page);
+
+        assert_eq!(
+            paragraph_marks(&page[0]),
+            [true, true, true, true, true, true, true, false],
+            "adjacent entry {:?} must not suppress the left list",
+            entries[0]
+        );
+        assert_eq!(paragraph_marks(&page[1]), [false; SHORT_ENTRIES.len()]);
+    }
+}
+
+#[test]
 fn hard_end_splits_a_comma_list_whose_last_entry_ends_in_a_stop() {
     let mut entries = short_entries(",");
     entries[7].0 = "hasp and staple.".to_string();
