@@ -20,9 +20,11 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00
 #[cfg(any(feature = "html", feature = "office", feature = "notebook"))]
 const PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==";
 
+type ObservedImageDimensions = Arc<Mutex<Vec<(u32, u32)>>>;
+
 struct FixedTextOcrBackend {
     name: &'static str,
-    observed_dimensions: Option<Arc<Mutex<Vec<(u32, u32)>>>>,
+    observed_dimensions: Option<ObservedImageDimensions>,
 }
 
 #[async_trait]
@@ -91,10 +93,7 @@ fn register_backend(name: &'static str) -> BackendGuard {
 }
 
 #[cfg(all(feature = "archives", feature = "pdf", feature = "office"))]
-fn register_backend_with_dimensions(
-    name: &'static str,
-    observed_dimensions: Arc<Mutex<Vec<(u32, u32)>>>,
-) -> BackendGuard {
+fn register_backend_with_dimensions(name: &'static str, observed_dimensions: ObservedImageDimensions) -> BackendGuard {
     register_ocr_backend(Arc::new(FixedTextOcrBackend {
         name,
         observed_dimensions: Some(observed_dimensions),
