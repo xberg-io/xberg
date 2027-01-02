@@ -1,59 +1,51 @@
-name: CI Rust
-
+name: Proof 6282 workflow inventory controls
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      proof_tree:
+        description: Exact proof overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  inventory-controls:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6282-native-inventory-ci-step'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PROOF_TREE: ${{ inputs.proof_tree }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Execute the proposed native inventory guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 1934ddb5cdb2e0f614e2b48aa45615531d3fb848
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF_TREE"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD:.github/workflows/ci-focused-pr.yaml)" = b9e399518f185294e799659f2d03489403f8e74c
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          workflow = Path(".github/workflows/ci-focused-pr.yaml").read_text()
+          step = (
+              "      - name: Check native regression test inventory guards\n"
+              "        if: matrix.suite == 'pdf-regression-pages'\n"
+              "        run: "
+          )
+          if workflow.count(step) != 1:
+              raise SystemExit("expected exactly one native inventory step")
+          command = workflow.split(step, 1)[1].splitlines()[0]
+          expected = "bash scripts/ci/rust/test-regression-page-inventory.sh"
+          if command != expected or workflow.count(f'      - "{expected.split()[1]}"\n') != 1:
+              raise SystemExit("unexpected command or path filter")
+          result = subprocess.run(command.split(), check=True, capture_output=True, text=True)
+          print(result.stdout.strip())
+          if result.stdout.count("Regression page inventory controls passed (7 scenarios)") != 1:
+              raise SystemExit("missing seven-scenario receipt")
+          PY
