@@ -1,59 +1,341 @@
-name: CI Rust
-
+name: Proof 6274 retained OCR grids
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
+    inputs:
+      overlay_tree:
+        description: Signed workflow-only overlay tree
+        required: true
+        type: string
 permissions:
   contents: read
-
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  compare-platform:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6274-retained-grid'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    env:
+      OVERLAY_TREE: ${{ inputs.overlay_tree }}
+      PROOF_OS: ${{ matrix.os }}
+      RUSTFLAGS: "-D warnings"
+      XBERG_PROOF_6274: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify exact proof and workflow-only ancestry
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=c1c3c1c2b5129f9b4073da44635be0e8ed993d50
+          source=crates/xberg/tests/pdf_read_page_tables.rs
+          [[ "$OVERLAY_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$base^{tree}")" = 25edf3034b3051ed3eba356290d82e81f74adc89
+          test "$(git show -s --format=%P HEAD)" = "$(git rev-parse HEAD^)"
+          test "$(git show -s --format=%P HEAD^)" = "$base"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$OVERLAY_TREE"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = ba971d642ad81c599bbb37cc2bd523369ebc12bf
+          test "$(git rev-parse "HEAD:$source")" = 9ae8fd8b43edd44a1ad2edc5d2f7de55eada6839
+          expected=$(cat <<'PATHS'
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/finish.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages/layout_tables.rs
+          crates/xberg/src/ocr/processor/execution.rs
+          crates/xberg/src/ocr_receipt.rs
+          crates/xberg/tests/pdf_read_page_tables.rs
+          PATHS
+          )
+          test "$(git diff --name-only HEAD^^ HEAD^ | LC_ALL=C sort)" = "$expected"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          test -z "$(git status --porcelain)"
+      - name: Free Linux disk space
+        if: runner.os == 'Linux'
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+      - name: Set up Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-proof-6274-retained-${{ matrix.os }}
+          use-sccache: "true"
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+      - name: Set up ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          add-macos-rpath: "false"
+      - name: Set up Tesseract cache
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ${{ matrix.os }}
+      - name: Build once and execute all four exact controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=crates/xberg/tests/pdf_read_page_tables.rs
+          trap 'git show "HEAD:$source" > "$source"' EXIT
+          cat >> "$source" <<'RUST'
+
+          #[test]
+          fn proof6274_native_disabled_uses_the_same_ruled_page() {
+              use sha2::{Digest, Sha256};
+
+              let pdf = two_ruled_tables();
+              let fixture = hex::encode(Sha256::digest(&pdf));
+              let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
+              let model = hex::encode(Sha256::digest(english));
+              eprintln!("proof6274 pins fixture={fixture} english={model}");
+              let plain = extract(&pdf, OcrMode::Disabled, OutputFormat::Plain, ResultFormat::ElementBased);
+              let markdown = extract(&pdf, OcrMode::Disabled, OutputFormat::Markdown, ResultFormat::Unified);
+              proof6274_public_route("plain", &plain);
+              proof6274_public_route("markdown", &markdown);
+              assert!(!plain.metadata.ocr_used && !markdown.metadata.ocr_used);
+              assert_eq!(plain.extraction_method, Some(xberg::ExtractionMethod::Native));
+              assert_eq!(markdown.extraction_method, Some(xberg::ExtractionMethod::Native));
+              assert!(plain.content.contains("Description") && plain.content.contains("Operand 3"));
+              assert!(markdown.content.contains("Description") && markdown.content.contains("Operand 3"));
+          }
+          RUST
+          echo "runner-only native companion blob=$(git hash-object "$source")"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import tempfile
+
+          report = {"os": os.environ["PROOF_OS"], "lanes": {}, "build": "started"}
+          out = Path(os.environ["RUNNER_TEMP"]) / "proof6274-summary.json"
+          full = "full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng"
+          pins = re.compile(r"proof6274 pins fixture=([a-f0-9]{64}) english=([a-f0-9]{64})")
+          public = re.compile(r"proof6274 public route=(plain|markdown) ocr=([01]) tables=(\d+) table_elements=(\d+) markdown=(\d+) first_anchor=([01]) second_anchor=([01]) digest=([a-f0-9]{64})")
+          grid = re.compile(r"proof6274 public_table route=(plain|markdown) index=(\d+) rows=(\d+) columns=(\d+) frame=([01]) digest=([a-f0-9]{64})")
+          fixture = "aa9901b62db57fd8aaa1152f3793268f05ce6d99b1b1dd608fa60c5be6b747b8"
+          english = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+          cases = {
+              "native": "proof6274_native_disabled_uses_the_same_ruled_page",
+              "auto": "an_automatic_read_of_a_correct_text_layer_prints_both_ruled_tables",
+              "force": "a_forced_read_prints_both_ruled_tables",
+              "opaque": "a_ruled_table_under_opaque_paint_is_not_printed",
+          }
+
+          received = re.compile(r"(?:test [a-z_]+ \.\.\. )?proof6274-internal (.*)")
+          boundary = re.compile(r"boundary event=(begin|end) route=(plain|markdown)")
+          bools = r"(?:true|false)"
+          shape = r"rows=\d+ cols=\d+"
+          phase = r"(?:selected|before_place|before_overlap|after_overlap|pipeline_output)"
+          scalars = [re.compile(item) for item in (
+              rf"engine page=\d+ raster=\d+x\d+ words=\d+ regions=\d+ turned={bools} page_down={bools}",
+              rf"region page=\d+ index=\d+ accepted={bools} {shape} rejected={bools} stopped={bools}",
+              rf"engine_output enabled={bools} vertical={bools} count=\d+",
+              rf"engine_table page=\d+ index=\d+ {shape} positioned={bools}",
+              rf"selected page=\d+ render=\d+x\d+ processed=\d+x\d+ typed={bools} "
+              rf"rotation=(?:None|Some\((?:Unturned|Clockwise90|HalfTurn|Clockwise270|Undone|Unmapped|Unrecorded)\)) "
+              rf"psm=-?\d+ raster_owned={bools}",
+              rf"layout_input detection={bools} candidates=\d+ elements=\d+ mapped={bools} tatr={bools}",
+              rf"layout page=\d+ recognized=\d+ rejected=\d+ grids=\d+ twin={bools}",
+              rf"layout_table page=\d+ index=\d+ {shape} grid={bools}",
+              rf"tables phase={phase} page=\d+ count=\d+",
+              rf"table phase={phase} page=\d+ index=\d+ {shape} positioned={bools} words=\d+ complete={bools}",
+              rf"sidecar page=\d+ index=\d+ {shape} positioned=\d+",
+          )]
+
+          def internal_receipts(lines):
+              opened = None
+              finished = []
+              records = {"plain": [], "markdown": []}
+              for line in lines:
+                  if not (match := received.fullmatch(line)):
+                      continue
+                  scalar = match[1]
+                  if mark := boundary.fullmatch(scalar):
+                      kind, route = mark.groups()
+                      if kind == "begin":
+                          if opened is not None or route in finished:
+                              return None
+                          opened = route
+                      elif opened != route:
+                          return None
+                      else:
+                          finished.append(route)
+                          opened = None
+                  elif opened is None or len(records[opened]) == 128 or not any(p.fullmatch(scalar) for p in scalars):
+                      return None
+                  else:
+                      records[opened].append(scalar)
+              return records if opened is None and finished == ["plain", "markdown"] else None
+
+
+          def record():
+              out.write_text(json.dumps(report, sort_keys=True) + "\n")
+              print(out.read_text(), flush=True)
+
+          with tempfile.TemporaryFile() as build_log:
+              build = subprocess.run(
+                  ["cargo", "test", "--locked", "-p", "xberg", "--features", full,
+                   "--test", "pdf_read_page_tables", "--no-run", "--message-format=json"],
+                  stdout=build_log, stderr=subprocess.STDOUT, timeout=5000,
+              )
+              build_log.seek(0)
+              executables, error_codes = set(), set()
+              for raw in build_log:
+                  try:
+                      row = json.loads(raw)
+                  except (ValueError, UnicodeError):
+                      continue
+                  if row.get("reason") == "compiler-message":
+                      message = row["message"]
+                      code = (message.get("code") or {}).get("code", "")
+                      if message.get("level") == "error" and re.fullmatch(r"E\d{4}|[a-z_]{1,60}", code):
+                          error_codes.add(code)
+                  if (row.get("reason") == "compiler-artifact" and row.get("executable")
+                      and row.get("target", {}).get("name") == "pdf_read_page_tables"
+                      and row.get("profile", {}).get("test")):
+                      executables.add(row["executable"])
+              report["compiler_codes"] = sorted(error_codes)
+              report["build_status"] = build.returncode
+              if build.returncode or len(executables) != 1:
+                  report["build"] = "cargo-failed" if build.returncode else "test-executable-missing"
+                  record()
+                  raise SystemExit(1)
+              report["build"] = "ready"
+              binary = executables.pop()
+
+          source = "crates/xberg/tests/pdf_read_page_tables.rs"
+          first_grid_lines = [number for number, line in enumerate(Path(source).read_text().splitlines(), 1)
+                              if line.strip() == "assert_eq!(elements.tables.len(), 2);"]
+          assert len(first_grid_lines) == 1, "first public grid assertion is ambiguous"
+          first_grid_panic = re.compile(rf"pdf_read_page_tables\.rs:{first_grid_lines[0]}:\d+:")
+          for label, name in cases.items():
+              result = {"status": "discovery-failed"}
+              report["lanes"][label] = result
+              listed = subprocess.run([binary, "--list", "--exact", name], capture_output=True,
+                                      text=True, errors="replace", timeout=30)
+              if listed.returncode or listed.stdout.splitlines().count(name + ": test") != 1:
+                  continue
+              env = dict(os.environ)
+              if label in {"auto", "force"}:
+                  env["XBERG_PROOF_6274_INTERNAL"] = "1"
+              try:
+                  run = subprocess.run([binary, "--exact", "--show-output", "--test-threads=1", name],
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                       text=True, errors="replace", timeout=180, env=env)
+              except subprocess.TimeoutExpired:
+                  result["status"] = "test-timeout"
+                  continue
+              lines = run.stdout.splitlines()
+              collected_result = [line for line in lines if line.startswith("test result: ")]
+              ok = len(collected_result) == 1 and collected_result[0].startswith(
+                  "test result: ok. 1 passed; 0 failed; 0 ignored;"
+              ) and run.returncode == 0
+              failed = len(collected_result) == 1 and collected_result[0].startswith(
+                  "test result: FAILED. 0 passed; 1 failed; 0 ignored;"
+              ) and run.returncode == 101
+              collected = lines.count("running 1 test") == 1
+              result.update(collected=collected, exit=run.returncode)
+              expected = [m.groups() for line in lines if (m := pins.fullmatch(line))]
+              summaries = [m.groups() for line in lines if (m := public.fullmatch(line))]
+              cells = [m.groups() for line in lines if (m := grid.fullmatch(line))]
+              if label in {"auto", "force"}:
+                  result["internal"] = internal_receipts(lines)
+              result["routes"] = summaries
+              result["grids"] = cells
+              valid = label == "opaque"
+              if label != "opaque" and expected == [(fixture, english)]:
+                  result["fixture"], result["english"] = expected[0]
+                  valid = [row[0] for row in summaries] == ["plain", "markdown"]
+                  for row in summaries:
+                      indices = [int(cell[1]) for cell in cells if cell[0] == row[0]]
+                      valid &= indices == list(range(min(int(row[2]), 8)))
+              if not collected or not (ok or failed):
+                  result["status"] = "missing-named-result"
+              elif failed and not valid:
+                  result["status"] = "named-failure-before-receipts"
+              elif failed:
+                  result["status"] = "named-failure-with-receipts"
+                  result["first_public_grid_count_failed"] = (
+                      label in {"auto", "force"} and int(summaries[0][2]) != 2
+                      and summaries[0][1] == "1"
+                      and any(first_grid_panic.search(line) for line in lines)
+                  )
+              elif not valid or run.returncode:
+                  result["status"] = "invalid-receipts"
+              else:
+                  result["status"] = "passed"
+
+          record()
+          if any(result["status"] != "passed" for result in report["lanes"].values()):
+              raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: proof6274-${{ matrix.os }}
+          path: ${{ runner.temp }}/proof6274-summary.json
+          if-no-files-found: warn
+  qualify:
+    needs: compare-platform
+    if: always() && !cancelled() && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6274-retained-grid'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: proof6274-*
+          path: receipts
+      - name: Qualify both internal traces and the known public outcomes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          reports = [json.loads(path.read_text()) for path in Path("receipts").glob("*/proof6274-summary.json")]
+          assert sorted(row["os"] for row in reports) == ["macos-26", "ubuntu-24.04"], "missing platform receipt"
+          for report in reports:
+              os_name = report["os"]
+              assert report["build"] == "ready", f"{os_name}: {report['build']}"
+              lanes = report["lanes"]
+              assert set(lanes) == {"native", "auto", "force", "opaque"}, "incorrect lane inventory"
+              assert all(result["collected"] for result in lanes.values()), "missing exact named collection"
+              assert all(lanes[control]["status"] == "passed" for control in ("native", "opaque")), "native/opaque control failed"
+              for label in ("native", "auto", "force"):
+                  lane = lanes[label]
+                  assert lane["fixture"] == "aa9901b62db57fd8aaa1152f3793268f05ce6d99b1b1dd608fa60c5be6b747b8"
+                  assert lane["english"] == "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+                  if os_name == "ubuntu-24.04" and label != "native":
+                      assert lane["status"] == "named-failure-with-receipts" and lane["exit"] == 101
+                      assert lane["first_public_grid_count_failed"]
+                  else:
+                      assert lane["status"] == "passed" and lane["exit"] == 0
+                  for route, ocr, count, *_ in lane["routes"]:
+                      want_ocr = int(label == "force" or (label == "auto" and route == "plain"))
+                      want_missing = os_name == "ubuntu-24.04" and want_ocr
+                      wanted_shapes = [(26, 5)] if want_missing else [(8, 5), (26, 5)]
+                      published = sorted((int(row[2]), int(row[3])) for row in lane["grids"] if row[0] == route)
+                      assert int(ocr) == want_ocr and int(count) == len(wanted_shapes) and published == wanted_shapes
+                      if label == "native":
+                          continue
+                      assert lane["internal"] is not None, f"{os_name} {label}: unqualified trace boundaries"
+                      records = lane["internal"][route]
+                      if not want_ocr:
+                          assert not records, "native Markdown unexpectedly entered the OCR trace"
+                          continue
+                      assert any(row.startswith("engine_output ") for row in records), f"{os_name} {label} {route}: no engine output receipt"
+                      assert any(row.startswith("selected ") for row in records), f"{os_name} {label} {route}: no selected frame receipt"
+                      assert any(row.startswith("tables phase=pipeline_output ") for row in records), f"{os_name} {label} {route}: no retained output"
+                      phases = ("engine_table ", "table phase=selected ", "layout_table ", "table phase=before_place ",
+                                "table phase=before_overlap ", "table phase=after_overlap ", "table phase=pipeline_output ")
+                      detected = {phase.strip(): int(any(
+                          row.startswith(phase) and " rows=8 cols=5 " in row for row in records
+                      )) for phase in phases}
+                      print(f"proof6274 {os_name} {label} {route} exact8x5={json.dumps(detected, sort_keys=True)}")
+          print("proof6274 independent_platforms=2 public_cases=8 witnessed_ocr_routes=6 known_public_red_preserved=1")
+          PY
