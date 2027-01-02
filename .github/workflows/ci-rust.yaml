@@ -1,59 +1,101 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+    inputs:
+      proof_tree:
+        description: Exact signed proof overlay tree
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  focused-lint:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/proof/6255-focused-lint' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact product and one-path overlay
+        env:
+          PROOF: ${{ inputs.proof_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=1c9b17183f73bff24f4cd134ab21b9520fe9e4fb
+          [[ "$PROOF" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$PROOF"
+          product=$(git rev-parse HEAD^)
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git show -s --format=%P "$product")" = "$base"
+          test "$(git rev-parse "$product^{tree}")" = ebf8a89e6ce05169faf30f6abf930cddf4ecd66d
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          printf 'PRODUCT=%s\nBASE=%s\n' "$product" "$base" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6255-focused-lint
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Reproduce and clear the OCR target lint
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6255.XXXXXX")"
+          flags=(clippy --locked -p xberg --no-default-features --features
+            "archives,pdf,office,ocr,tokio-runtime" --test embedded_image_ocr_output
+            --message-format=json -- -D clippy::type_complexity)
+          for mode in before after; do
+            ref="$BASE"
+            if [[ "$mode" == after ]]; then ref="$PRODUCT"; fi
+            git switch --quiet --detach "$ref"
+            status=0
+            cargo "${flags[@]}" > "$dir/$mode.jsonl" 2> "$dir/$mode.stderr" || status=$?
+            printf '%s\n' "$status" > "$dir/$mode.status"
+          done
+          python3 - "$dir" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          folder = Path(sys.argv[1])
+          target = "embedded_image_ocr_output"
+          for mode in ("before", "after"):
+              status = int((folder / f"{mode}.status").read_text())
+              records = [json.loads(row) for row in (folder / f"{mode}.jsonl").read_text().splitlines() if row.startswith("{")]
+              errors = [r for r in records if r.get("reason") == "compiler-message" and r["message"]["level"] == "error"]
+              lint = [r for r in errors if (r["message"].get("code") or {}).get("code") == "clippy::type_complexity"
+                      and r.get("target", {}).get("name") == target
+                      and any(s["is_primary"] and s["file_name"].endswith("tests/embedded_image_ocr_output.rs")
+                              for s in r["message"]["spans"])]
+              unrelated = [r for r in errors if r not in lint and r["message"].get("spans")]
+              artifacts = [r for r in records if r.get("reason") == "compiler-artifact" and r["target"]["name"] == target
+                           and "test" in r["target"]["kind"]]
+              done = [r["success"] for r in records if r.get("reason") == "build-finished"]
+              print(f"proof6255 lane={mode} exit={status} expected_lint={len(lint)} unrelated_errors={len(unrelated)} "
+                    f"target_artifacts={len(artifacts)} finish_records={len(done)}")
+              if mode == "before":
+                  assert status == 101 and len(lint) == 1 and not unrelated and done == [False]
+              else:
+                  assert status == 0 and not errors and len(artifacts) == 1 and done == [True]
+          print("proof6255 baseline_red=1 candidate_green=1")
+          PY
