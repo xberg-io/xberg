@@ -2194,6 +2194,132 @@ fn prose_without_a_page_corridor_still_joins_across_the_corridor_4499() {
     assert!(joined, "the prose runs on into the right column, got {texts:?}");
 }
 
+/// The rest of a printed row stays in the paragraph of the words before it, though a script sets the two
+/// a few points apart and the page has a stack of lines that starts at the same left edge.
+#[test]
+fn the_rest_of_a_row_after_a_raised_script_is_not_a_column_break() {
+    let page = vec![
+        left_line("Show which of the two", 120.0, 140.0),
+        left_line("sums is the greater of", 120.0, 129.0),
+        column_seg("2", 160.0, 5.0, 133.0),
+        column_seg("both terms of the series", 307.0, 120.0, 129.0),
+        column_seg("in the second example", 307.0, 120.0, 118.0),
+    ];
+    assert_eq!(page_column_corridor(&page), None);
+
+    let texts: Vec<String> = blocks_to_paragraphs(page, &[], &[])
+        .iter()
+        .map(paragraph_segment_text)
+        .collect();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("sums is the greater of") && text.contains("both terms of the series")),
+        "the row was cut after its script, got {texts:?}"
+    );
+}
+
+/// The left column of a page with no corridor, and a right column that opens with `right_first`.
+fn columns_without_a_page_corridor(left: Vec<SegmentData>, right_first: &str) -> Vec<String> {
+    let mut page = left;
+    page.push(column_seg(right_first, 307.0, COLUMN_JOIN_FULL, 140.0));
+    page.push(column_seg(
+        "lagoon mast nectar oasis pebble",
+        307.0,
+        COLUMN_JOIN_FULL,
+        129.0,
+    ));
+    assert_eq!(page_column_corridor(&page), None);
+    blocks_to_paragraphs(page, &[], &[])
+        .iter()
+        .map(paragraph_segment_text)
+        .collect()
+}
+
+/// A sentence whose next word is a name goes on at the top of the next column with a capital.
+#[test]
+fn prose_that_goes_on_with_a_name_joins_without_a_page_corridor() {
+    let texts = columns_without_a_page_corridor(
+        vec![
+            left_line("The premium is paid by each person who is", 120.0, 140.0),
+            left_line("enrolled in the second part of the national", 120.0, 129.0),
+            left_line("programme of the", 60.0, 118.0),
+        ],
+        "Medicare insurance fund and its",
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("programme of the") && text.contains("Medicare insurance")),
+        "the sentence was cut at the column break, got {texts:?}"
+    );
+}
+
+/// A word list stays apart from a list beside it that opens with its own capitalised title.
+#[test]
+fn word_list_panels_that_open_in_a_capital_stay_apart_without_a_page_corridor() {
+    let texts = columns_without_a_page_corridor(
+        vec![
+            left_line("Nouns", 30.0, 140.0),
+            left_line("harbor meadow lantern", 108.0, 129.0),
+            left_line("bridge cellar dune", 83.5, 118.0),
+            left_line("quarry", 30.0, 107.0),
+        ],
+        "Verbs carry anchor",
+    );
+    assert!(
+        !texts
+            .iter()
+            .any(|text| text.contains("quarry") && text.contains("Verbs carry")),
+        "the two lists were joined, got {texts:?}"
+    );
+}
+
+/// A sentence that ends at the foot of the left column does not run on into the next one.
+#[test]
+fn a_finished_sentence_does_not_join_without_a_page_corridor() {
+    let texts = columns_without_a_page_corridor(
+        vec![
+            left_line("The premium is paid by each person who is", 120.0, 140.0),
+            left_line("enrolled in the second part of the national", 120.0, 129.0),
+            left_line("programme.", 60.0, 118.0),
+        ],
+        "Medicare insurance fund and its",
+    );
+    assert!(
+        !texts
+            .iter()
+            .any(|text| text.contains("programme.") && text.contains("Medicare insurance")),
+        "a finished paragraph was joined to the next column, got {texts:?}"
+    );
+}
+
+/// A paragraph gap under a one-line entry stands on a page with no corridor: the entry is no wrapped text,
+/// and the line that starts higher beside it is not its next line.
+#[test]
+fn a_one_line_entry_keeps_its_paragraph_gap_without_a_page_corridor() {
+    let page = vec![
+        left_line("The forms are listed by", 120.0, 162.0),
+        left_line("number and by their", 120.0, 151.0),
+        left_line("name.", 40.0, 140.0),
+        left_line("Withholding of Tax", 120.0, 100.0),
+        column_seg("computer, phone, and mail.", 307.0, 120.0, 162.0),
+        column_seg("office hours", 307.0, 120.0, 151.0),
+    ];
+    assert_eq!(page_column_corridor(&page), None);
+
+    let texts: Vec<String> = blocks_to_paragraphs(page, &[], &[130.0])
+        .iter()
+        .map(paragraph_segment_text)
+        .collect();
+    assert!(
+        !texts
+            .iter()
+            .any(|text| text.contains("Withholding of Tax") && text.contains("computer, phone")),
+        "the entry was joined over a paragraph gap, got {texts:?}"
+    );
+}
+
 /// Two lines of a left-hand column that reach the corridor and open in no capital.
 fn uncapitalised_full_lines() -> Vec<SegmentData> {
     vec![
