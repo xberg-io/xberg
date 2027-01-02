@@ -39,9 +39,60 @@ struct ParsedMailbox {
     warnings: Vec<ProcessingWarning>,
 }
 
+#[cfg(all(test, async_native))]
+mod offload_probe {
+    use std::sync::Mutex;
+    use std::thread::ThreadId;
+
+    #[derive(Default)]
+    struct Probe {
+        armed_for: Option<usize>,
+        runs: Vec<ThreadId>,
+    }
+
+    static PROBE: Mutex<Probe> = Mutex::new(Probe {
+        armed_for: None,
+        runs: Vec::new(),
+    });
+
+    pub(super) fn arm(input_len: usize) {
+        let mut probe = PROBE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            probe.armed_for.is_none(),
+            "an Mbox offload observation is already armed"
+        );
+        assert!(
+            probe.runs.is_empty(),
+            "the previous Mbox offload observation was not consumed"
+        );
+        probe.armed_for = Some(input_len);
+    }
+
+    pub(super) fn record(input_len: usize) {
+        let mut probe = PROBE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if probe.armed_for == Some(input_len) {
+            probe.runs.push(std::thread::current().id());
+        }
+    }
+
+    pub(super) fn take(input_len: usize) -> Vec<ThreadId> {
+        let mut probe = PROBE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(
+            probe.armed_for,
+            Some(input_len),
+            "the Mbox offload observation was not armed"
+        );
+        probe.armed_for = None;
+        std::mem::take(&mut probe.runs)
+    }
+}
+
 /// Split conventional mbox envelopes and undo mboxrd's escaped body lines.
 /// Keep the original line endings for the MIME parser.
 fn parse_messages(content: &[u8], config: &ExtractionConfig, include_nested: bool) -> Result<ParsedMailbox> {
+    #[cfg(all(test, async_native))]
+    offload_probe::record(content.len());
+
     let limits = config.security_limits.clone().unwrap_or_default();
     let cancel = config.runtime.cancel_token.as_ref();
     if content.len() > limits.max_archive_size {
@@ -268,6 +319,84 @@ mod tests {
             crate::core::mime::detect_mime_type_from_bytes(MAILBOX).unwrap(),
             "application/mbox"
         );
+    }
+
+    #[cfg(async_native)]
+    #[test]
+    fn mbox_extraction_uses_the_cpu_offload_threshold_for_borrowed_and_shared_inputs() {
+        use crate::core::runtime::{OFFLOAD_MIN_TEXT_BYTES, block_on_shared_runtime};
+        use std::thread;
+
+        #[derive(Clone, Copy, Debug)]
+        enum Route {
+            Borrowed,
+            Shared,
+        }
+
+        fn ordinary_mailbox_of_len(len: usize) -> Vec<u8> {
+            let mut mailbox = b"From alice@example.org Sat Jan  1 00:00:00 2022\n\
+From: Alice <alice@example.org>\n\
+Subject: Ordinary mailbox\n\n"
+                .to_vec();
+            assert!(len >= mailbox.len(), "the requested size must fit the message headers");
+            let line = b"Ordinary mailbox line.\n";
+            while mailbox.len() + line.len() <= len {
+                mailbox.extend_from_slice(line);
+            }
+            mailbox.resize(len, b'x');
+            mailbox
+        }
+
+        for (len, should_offload) in [(OFFLOAD_MIN_TEXT_BYTES - 1, false), (OFFLOAD_MIN_TEXT_BYTES, true)] {
+            let mailbox = ordinary_mailbox_of_len(len);
+            assert_eq!(mailbox.len(), len);
+            for route in [Route::Borrowed, Route::Shared] {
+                let config = ExtractionConfig::default();
+                offload_probe::arm(len);
+                let outcome = block_on_shared_runtime(async {
+                    let caller = thread::current().id();
+                    let result = match route {
+                        Route::Borrowed => {
+                            MboxExtractor
+                                .extract_content(&mailbox, "application/mbox", &config)
+                                .await
+                        }
+                        Route::Shared => {
+                            MboxExtractor
+                                .extract_shared(bytes::Bytes::copy_from_slice(&mailbox), "application/mbox", &config)
+                                .await
+                        }
+                    };
+                    (caller, result)
+                });
+                let observed_threads = offload_probe::take(len);
+                let (caller, document) = outcome.expect("the shared runtime is available");
+                let document = document.expect("the generated mailbox is valid");
+                assert_eq!(
+                    observed_threads.len(),
+                    1,
+                    "{route:?} must produce exactly one fresh parser observation"
+                );
+                let ran_on = observed_threads[0];
+
+                assert_eq!(
+                    ran_on != caller,
+                    should_offload,
+                    "{route:?} input at {len} bytes must follow the configured threshold"
+                );
+                assert_eq!(
+                    document.metadata.additional[crate::types::metadata_keys::MESSAGE_COUNT],
+                    1
+                );
+                assert!(
+                    document
+                        .elements
+                        .iter()
+                        .any(|element| element.text.contains("Ordinary mailbox line.")),
+                    "the real parser must retain ordinary message content"
+                );
+            }
+        }
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

@@ -968,6 +968,7 @@ mod offload {
         "hwpx-extractor",
         "image-extractor",
         "markdown-extractor",
+        "mbox-extractor",
         "mhtml-extractor",
         "odt-extractor",
         "pdf-extractor",
