@@ -308,6 +308,7 @@ impl DocOrientationDetector {
         match self.get_or_init_session() {
             Ok(_) => true,
             Err(error) => {
+                // Keep the words "Page orientation model": log checks outside this crate search for them. ~keep
                 tracing::warn!(
                     "Page orientation model {REMOTE_FILENAME} is not available; \
                      turned pages are read as they are: {error}"
@@ -510,13 +511,30 @@ fn infer_orientation(session: &dyn InferenceSession, image: &RgbImage) -> Result
     orientation_from_probabilities(&probabilities)
 }
 
-/// Resolve the standard Hugging Face cache directory for the auto-rotate model.
+/// Resolve the model cache directory for the auto-rotate model.
+///
+/// The folder that `XBERG_OCR_MODEL_CACHE_DIR` names is used only when it holds the model with the
+/// pinned checksum. Otherwise this is the standard Hugging Face cache, so an OCR folder with no
+/// model or a damaged one hides no good copy and stops no download. On Unix the load that follows
+/// reuses the checksum of a file that did not change.
 ///
 /// Not available on `wasm32` — there is no Hugging Face cache on that target.
 /// Used by native OCR backends that support whole-image automatic rotation. ~keep
 #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
 pub(crate) fn resolve_cache_dir() -> PathBuf {
-    hf_hub::resolve_cache_dir()
+    crate::cache_dir::ocr_model_cache_override(None)
+        .ok()
+        .flatten()
+        .filter(|folder| {
+            crate::models::download::hf_folder_holds_verified(
+                folder,
+                HF_REPO_ID,
+                REMOTE_FILENAME,
+                HF_REPO_REVISION,
+                SHA256,
+            )
+        })
+        .unwrap_or_else(hf_hub::resolve_cache_dir)
 }
 
 /// Whether the classifier is cached under `cache_dir`. Reads no network.
@@ -524,6 +542,22 @@ pub(crate) fn resolve_cache_dir() -> PathBuf {
 pub(crate) fn model_cached(cache_dir: &std::path::Path) -> Result<bool> {
     crate::models::download::hf_files_cached(HF_REPO_ID, &[REMOTE_FILENAME], Some(HF_REPO_REVISION), Some(cache_dir))
         .map_err(|e| XbergError::model_load("auto-rotate", e.to_string()))
+}
+
+/// Put a stand-in for the classifier under `cache_dir`. An intact one passes the checksum in this
+/// process; a damaged one fails it. ~keep
+#[cfg(all(test, not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+pub(crate) fn write_stand_in_model(cache_dir: &std::path::Path, intact: bool) {
+    let model = cache_dir
+        .join(format!("models--{}", HF_REPO_ID.replace('/', "--")))
+        .join("snapshots")
+        .join(HF_REPO_REVISION)
+        .join(REMOTE_FILENAME);
+    std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+    std::fs::write(&model, b"stand-in orientation model").unwrap();
+    if intact {
+        crate::models::download::accept_checksum_for_test(&model, SHA256);
+    }
 }
 
 /// Apply PP-LCNet's resize-short transform and return center/start/end crops.
@@ -679,6 +713,122 @@ mod tests {
         let hit = DocOrientationDetector::ensure_model(&cache).unwrap_err().to_string();
         assert!(hit.contains("failed checksum verification"), "{hit}");
         assert!(hit.contains(&format!("@{revision}")), "{hit}");
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    const OCR_FOLDER_ROOT: &str = "XBERG_DOC_ORI_OCR_FOLDER_ROOT";
+
+    /// Run `child` offline with an OCR model folder and a separate Hugging Face cache under one root.
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    fn run_with_ocr_folder(child: &str) {
+        let root = tempfile::TempDir::new().unwrap();
+        let ocr_folder = root.path().join("ocr-models");
+        std::fs::create_dir_all(&ocr_folder).unwrap();
+
+        crate::utils::test_support::run_child_test(
+            &format!("doc_orientation::detector::tests::{child}"),
+            OCR_FOLDER_ROOT,
+            root.path(),
+            |command| {
+                command
+                    .env(crate::cache_dir::OCR_MODEL_CACHE_DIR_ENV, &ocr_folder)
+                    .env("HF_HUB_CACHE", root.path().join("hub"))
+                    .env("HF_HUB_OFFLINE", "1")
+                    .env_remove("HUGGINGFACE_HUB_OFFLINE")
+                    .env_remove(crate::cache_dir::MODEL_PATH_ENV);
+            },
+        );
+    }
+
+    /// The lookup, the detector that a Tesseract run uses and the offline load agree on `folder`.
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    fn assert_model_comes_from(folder: &std::path::Path) {
+        assert_eq!(resolve_cache_dir(), folder);
+        #[cfg(ocr_native)]
+        assert!(matches!(&tesseract_detector(None).source, ModelSource::CacheDir(used) if used == folder));
+        DocOrientationDetector::ensure_model(folder).unwrap();
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    fn the_orientation_model_is_read_from_the_ocr_model_folder() {
+        run_with_ocr_folder("orientation_model_in_the_ocr_folder_child");
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    #[ignore = "run in an isolated subprocess by the_orientation_model_is_read_from_the_ocr_model_folder"]
+    fn orientation_model_in_the_ocr_folder_child() {
+        let Some(root) = crate::utils::test_support::child_test_root(OCR_FOLDER_ROOT) else {
+            return;
+        };
+        write_stand_in_model(&root.join("ocr-models"), true);
+
+        assert_model_comes_from(&root.join("ocr-models"));
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    fn a_damaged_model_in_the_ocr_folder_does_not_hide_a_good_one() {
+        run_with_ocr_folder("damaged_model_in_the_ocr_folder_child");
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    #[ignore = "run in an isolated subprocess by a_damaged_model_in_the_ocr_folder_does_not_hide_a_good_one"]
+    fn damaged_model_in_the_ocr_folder_child() {
+        let Some(root) = crate::utils::test_support::child_test_root(OCR_FOLDER_ROOT) else {
+            return;
+        };
+        write_stand_in_model(&root.join("ocr-models"), false);
+        write_stand_in_model(&root.join("hub"), true);
+
+        assert_model_comes_from(&root.join("hub"));
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    fn an_ocr_folder_without_the_model_keeps_the_hugging_face_cache() {
+        run_with_ocr_folder("orientation_model_missing_from_the_ocr_folder_child");
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(feature = "ocr", sceptre_ocr)))]
+    #[test]
+    #[ignore = "run in an isolated subprocess by an_ocr_folder_without_the_model_keeps_the_hugging_face_cache"]
+    fn orientation_model_missing_from_the_ocr_folder_child() {
+        let Some(root) = crate::utils::test_support::child_test_root(OCR_FOLDER_ROOT) else {
+            return;
+        };
+
+        write_stand_in_model(&root.join("hub"), true);
+
+        assert_model_comes_from(&root.join("hub"));
+    }
+
+    #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    #[test]
+    fn the_warning_for_a_missing_model_keeps_its_first_words() {
+        run_with_ocr_folder("missing_model_warning_child");
+    }
+
+    /// Log checks outside this crate search for these words. ~keep
+    #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    #[test]
+    #[ignore = "run in an isolated subprocess by the_warning_for_a_missing_model_keeps_its_first_words"]
+    fn missing_model_warning_child() {
+        let Some(root) = crate::utils::test_support::child_test_root(OCR_FOLDER_ROOT) else {
+            return;
+        };
+        let log = root.join("log");
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(std::sync::Mutex::new(std::fs::File::create(&log).unwrap()))
+            .finish();
+
+        let detector = DocOrientationDetector::with_acceleration(resolve_cache_dir(), None);
+        assert!(!tracing::subscriber::with_default(subscriber, || detector.prepare_fetching()));
+
+        let log = std::fs::read_to_string(log).unwrap();
+        assert!(log.contains("Page orientation model "), "{log}");
     }
 
     #[cfg(any(inference_ort, feature = "tract"))]

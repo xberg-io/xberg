@@ -1110,6 +1110,42 @@ pub(crate) fn hf_files_cached(
     Ok(true)
 }
 
+/// Whether `folder` itself, not the model store, holds the file with this checksum. Reads no network.
+/// A copy that cannot be read or fails the checksum is logged and counts as absent.
+#[cfg(all(auto_rotate, any(feature = "ocr", sceptre_ocr)))]
+pub(crate) fn hf_folder_holds_verified(
+    folder: &Path,
+    repo_id: &str,
+    remote_filename: &str,
+    revision: &str,
+    expected_sha256: &str,
+) -> bool {
+    let cached = hf_client(Some(folder))
+        .and_then(|api| hf_cached_in_client(&api, repo_id, remote_filename, Some(revision)))
+        .and_then(|cached| match cached {
+            Some(path) => verify_sha256(&path, expected_sha256, remote_filename).map(|()| true),
+            None => Ok(false),
+        });
+    cached.unwrap_or_else(|error| {
+        tracing::warn!(folder = %folder.display(), %error, "Ignoring an unusable model file");
+        false
+    })
+}
+
+/// Record the file at `path` as hashed to `sha256`, so a small stand-in passes for a pinned model. ~keep
+#[cfg(all(test, auto_rotate, any(feature = "ocr", sceptre_ocr)))]
+pub(crate) fn accept_checksum_for_test(path: &Path, sha256: &str) {
+    let stamp = VerifiedStamp::of(&std::fs::metadata(path).unwrap()).unwrap();
+    remember_verified(
+        path,
+        Verified {
+            stamp,
+            sha256: sha256.to_string(),
+            reusable: true,
+        },
+    );
+}
+
 /// Whether the files a tokenizer-based model load resolves are cached: the model, its sibling
 /// files, and `tokenizer.json` and `config.json` from the model's directory or the repository
 /// root. Reads no network.
